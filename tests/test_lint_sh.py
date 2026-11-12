@@ -424,6 +424,13 @@ terraform {
                 "Auto",
                 {"sync": "Sync Modules"},
             ),
+            "e2e-pr.yml": (
+                "Stage E2E PR Plan",
+                {
+                    "targets": "Select Regimes",
+                    "e2e": "Plan (${{ matrix.regime }})",
+                },
+            ),
         }
         wf_dir = self.repo_root / ".github" / "workflows"
         actual_files = {p.name for p in wf_dir.glob("*.yml")}
