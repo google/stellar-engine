@@ -15,9 +15,9 @@
  */
 
 variable "allowed_firewall_ports" {
-  description = "Allowed firewall ports. Postgresql used 5432."
+  description = "Deprecated and ignored. The blueprint no longer creates a VPC firewall rule."
   type        = list(number)
-  default     = [5432]
+  default     = null
 }
 
 variable "database_instance_tier" {
@@ -57,13 +57,15 @@ variable "enable_pgaudit" {
 }
 
 variable "firewall_name" {
-  description = "Firewall name."
+  description = "Deprecated and ignored. The blueprint no longer creates a VPC firewall rule."
   type        = string
+  default     = null
 }
 
 variable "firewall_source_range" {
-  description = "Firewall source IP range."
-  type        = list(any)
+  description = "Deprecated and ignored. The blueprint no longer creates a VPC firewall rule."
+  type        = list(string)
+  default     = null
 }
 
 variable "kms_key_name" {
@@ -172,6 +174,23 @@ variable "network_name" {
 variable "network_project_id" {
   description = "Project that the Compute Engine VPC is located."
   type        = string
+}
+
+variable "psc_config" {
+  description = "Private Service Connect configuration. When set, the instance uses Private Service Connect instead of Private Services Access, so the network needs no Private Services Access connection. List in allowed_consumer_projects each project that hosts a Private Service Connect endpoint for the instance. Leave null to use Private Services Access."
+  type = object({
+    allowed_consumer_projects = list(string)
+  })
+  default = null
+
+  validation {
+    condition = (
+      var.psc_config == null
+      ? true
+      : length(coalesce(var.psc_config.allowed_consumer_projects, [])) > 0
+    )
+    error_message = "Set psc_config.allowed_consumer_projects to at least one project, because only endpoints in the listed projects can connect to the instance."
+  }
 }
 
 variable "region" {

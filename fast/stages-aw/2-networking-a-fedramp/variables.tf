@@ -352,7 +352,7 @@ variable "groups" {
 
 variable "kms_protection_level" {
   # tfdoc:variable:source 0-bootstrap
-  description = "KMS protection level."
+  description = "Cloud KMS protection level from 0-bootstrap outputs. This stage creates no KMS keys and does not read this value today; it retains the variable for compatibility with the `0-bootstrap.auto.tfvars.json` file and uses it only if the stage creates KMS keys again."
   type        = string
   nullable    = true
   default     = null
@@ -361,6 +361,12 @@ variable "kms_protection_level" {
 variable "logging" {
   description = "Logging configuration."
   type        = any
+  default     = null
+}
+
+variable "manage_oslogin_metadata" {
+  description = "Set the `enable-oslogin` metadata key on the hub and spoke host projects from this stage. Null sets it only when `assured_workloads.regime` is `IL4`, `IL5`, or unset, because Stage 0 enforces `compute.requireOsLogin` for every other regime and that constraint sets the key on new projects."
+  type        = bool
   default     = null
 }
 

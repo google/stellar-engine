@@ -30,6 +30,9 @@ The following diagram illustrates the high-level design of created resources and
   - [Using delayed billing association for Google Cloud Projects](#using-delayed-billing-association-for-google-cloud-projects)
   - [Running the stage](#running-the-stage)
   - [Disabling overpermissive service accounts](#disabling-overpermissive-service-accounts)
+    - [Environment folders account](#environment-folders-account)
+    - [CI/CD service accounts](#cicd-service-accounts)
+  - [Verifying service account lockdown](#verifying-service-account-lockdown)
   - [Deleting the bootstrap project](#deleting-the-bootstrap-project)
 - [Customizations](#customizations)
   - [KMS keys](#kms-keys)
@@ -180,6 +183,7 @@ You can also run this script with the following flags
   - bootstrap, resman, networking, security
   - bootstrap-r, resman-r, networking-r, security-r for the read-only plan accounts
   - data-platform-dev, data-platform-prod, gcve-dev, gcve-prod, gke-dev, gke-prod, project-factory-dev, project-factory-prod, each also with an `-r` suffix for its read-only plan account
+  - envs for the `prod-resman-envs-0` account, which holds `roles/owner` on every environment folder
   - sandbox, teams, and one `team-<name>` value for each entry in `team_folders`
 
 Without the `sa` flag, the script covers every value in this list. It skips the accounts of branches that are not deployed. Re-enable the accounts of a branch before you run that branch again.
@@ -196,6 +200,73 @@ Some common troubleshooting steps:
 chmod +x sa_lockdown.sh
 ```
 - Ensure the user running the command has the Service Account Admin role
+
+#### Environment folders account
+
+Stage 1 creates the `prod-resman-envs-0` account when `fast_features.envs` is `true`, and grants it `roles/owner` on every environment folder. The script disables this account through the `envs` key that Stage 1 writes under `service_accounts` in `1-resman.auto.tfvars.json`.
+
+A tfvars file that an earlier Stage 1 release wrote has no `envs` key, so the script skips the account without a message. To lock down a deployment in that state, use one of the following options:
+
+- Run `./sa_lockdown.sh --enable --sa resman`, apply Stage 1 again so that it writes the `envs` key, refresh the `1-resman.auto.tfvars.json` file in this directory if it is a copy, then run `./sa_lockdown.sh` again.
+- Disable the account directly:
+
+```bash
+gcloud iam service-accounts disable \
+  <prefix>-prod-resman-envs-0@<iac-core-project-id>.iam.gserviceaccount.com \
+  --project <iac-core-project-id>
+```
+
+Run `./validation.sh` afterward. The script prints a `FAILED` line for the account while the account is still enabled.
+
+#### CI/CD service accounts
+
+The script does not disable the CI/CD service accounts that the `0-bootstrap` and `1-resman` stages create when you set `cicd_repositories`. The IDs of these accounts end in `-1` for apply pipelines and in `-1r` for plan pipelines, such as `bootstrap-1`, `resman-1r`, `prod-resman-net-1`, and `prod-teams-<name>-1`. The stages do not write these accounts to the tfvars files that the script reads, and `validation.sh` does not check them.
+
+The script leaves these accounts enabled for the following reasons:
+
+- A CI/CD account holds no administrative role of its own. It acts on the deployment by impersonating its matching `-0` or `-0r` account through `roles/iam.serviceAccountTokenCreator`. Google Cloud rejects that impersonation while the target account is disabled, so the default run already blocks every pipeline from acting on the deployment.
+- A Day-2 GitOps pipeline works again after you re-enable its target account alone, for example with `./sa_lockdown.sh --enable --sa networking`.
+
+A CI/CD account that stays enabled keeps the following direct grants:
+
+- `roles/logging.logWriter` on the IaC core project
+- `roles/storage.objectViewer` on the outputs bucket, which holds the provider, tfvars, and workflow files of the stages
+- `roles/source.reader` on its repository, when the repository type is `sourcerepo`
+- The Workload Identity Federation binding that lets its external repository obtain tokens for the account
+
+Disable these accounts as well when the deployment runs no CI/CD pipeline after the lockdown, or when the authorization boundary requires every automation identity to be disabled. List the accounts, review the list, and disable each account:
+
+```bash
+gcloud iam service-accounts list --project <iac-core-project-id> \
+  --filter="email ~ '-1r?@'" --format="value(email)"
+gcloud iam service-accounts disable <account-email> --project <iac-core-project-id>
+```
+
+The filter also matches any other account in the project whose ID ends in `-1` or `-1r`, so review each email before you disable the account. Enable the account again with `gcloud iam service-accounts enable` before the pipeline runs.
+
+### Verifying service account lockdown
+
+After running `sa_lockdown.sh`, verify that the deployment service accounts in the IaC core project are disabled:
+
+```bash
+./validation.sh
+```
+
+The script checks the same accounts that `sa_lockdown.sh` disables by default, which are the apply accounts, the read-only plan accounts, the Stage 1 branch accounts, and the `team-<name>` accounts. Run the script from this directory so that it also checks the accounts listed in the tfvars files that `sa_lockdown.sh` reads.
+
+When multiple `-prod-iac-core-0` projects exist in the same organization (multi-tenant or multi-enclave deployments), target a single enclave using one of the following mutually exclusive flags:
+
+- `--prefix PREFIX`: filters project discovery to `^<PREFIX>-prod-iac-core-0$`.
+- `--project PROJECT_ID`: checks the specified IaC core project ID directly without running `gcloud projects list`.
+
+```bash
+./validation.sh --prefix myencl
+./validation.sh --project myencl-prod-iac-core-0
+```
+
+With either flag, the script skips the tfvars accounts that are not in the selected project and prints a warning for them.
+
+The script exits with status `0` only when every checked account is disabled. It exits with status `1` when an account is still enabled, when it finds no account to check, or when a `gcloud` or `jq` call fails, so a pipeline can stop on an incomplete lockdown.
 
 ### Deleting the bootstrap project
 
@@ -348,28 +419,28 @@ Some references that might be useful in setting up this stage
 | [alert_email](variables.tf#L17) | Email to receive log alerts. | <code>string</code> | ✓ |  |
 | [automation](variables.tf#L35) | Automation resources created by the bootstrap stage. | <code>object&#40;&#123;&#8230;&#125;&#41;</code> | ✓ |  |
 | [billing_account](variables.tf#L43) | Billing account id. If billing account is not part of the same org set `is_org_level` to false. | <code>object&#40;&#123;&#8230;&#125;&#41;</code> | ✓ |  |
-| [common_services_folder](variables.tf#L65) | Common services folder where non-tenant related resources should be kept. | <code>string</code> | ✓ |  |
-| [envs_folders](variables.tf#L83) | List of environments to be created for projects to go into. | <code>map&#40;object&#40;&#123;&#8230;&#125;&#41;&#41;</code> | ✓ |  |
-| [folder_ids](variables.tf#L135) | Folder name => id mappings, the 'security' folder name must exist. | <code>object&#40;&#123;&#8230;&#125;&#41;</code> | ✓ |  |
-| [organization](variables.tf#L217) | Organization details. | <code>object&#40;&#123;&#8230;&#125;&#41;</code> | ✓ |  |
-| [prefix](variables.tf#L233) | Prefix used for resources that need unique names. Use 9 characters or less. | <code>string</code> | ✓ |  |
-| [regions](variables.tf#L250) | Region definitions. Inherited from 0-bootstrap outputs. Must be specified in bootstrap terraform.tfvars. | <code>object&#40;&#123;&#8230;&#125;&#41;</code> | ✓ |  |
-| [service_accounts](variables.tf#L259) | Automation service accounts that can assign the encrypt/decrypt roles on keys. | <code>object&#40;&#123;&#8230;&#125;&#41;</code> | ✓ |  |
-| [tenant_accounts](variables.tf#L274) | Base Tenant accounts that are created for each folder, provided as a combination of environment and tenant. | <code>map&#40;object&#40;&#123;&#8230;&#125;&#41;&#41;</code> | ✓ |  |
+| [envs_folders](variables.tf#L84) | List of environments to be created for projects to go into. | <code>map&#40;object&#40;&#123;&#8230;&#125;&#41;&#41;</code> | ✓ |  |
+| [folder_ids](variables.tf#L136) | Folder name => id mappings, the 'security' folder name must exist. | <code>object&#40;&#123;&#8230;&#125;&#41;</code> | ✓ |  |
+| [organization](variables.tf#L218) | Organization details. | <code>object&#40;&#123;&#8230;&#125;&#41;</code> | ✓ |  |
+| [prefix](variables.tf#L234) | Prefix used for resources that need unique names. Use 9 characters or less. | <code>string</code> | ✓ |  |
+| [regions](variables.tf#L251) | Region definitions. Inherited from 0-bootstrap outputs. Must be specified in bootstrap terraform.tfvars. | <code>object&#40;&#123;&#8230;&#125;&#41;</code> | ✓ |  |
+| [service_accounts](variables.tf#L260) | Automation service accounts that can assign the encrypt/decrypt roles on keys. | <code>object&#40;&#123;&#8230;&#125;&#41;</code> | ✓ |  |
+| [tenant_accounts](variables.tf#L275) | Base Tenant accounts that are created for each folder, provided as a combination of environment and tenant. | <code>map&#40;object&#40;&#123;&#8230;&#125;&#41;&#41;</code> | ✓ |  |
 | [assured_workloads](variables.tf#L23) | Configuration for Assured Workloads. | <code>object&#40;&#123;&#8230;&#125;&#41;</code> |  | <code>&#123;&#125;</code> |
 | [billing_override](variables.tf#L56) | Optional billing override configuration. If set, disables service account impersonation for project billing linkage and runs under the user account using the specified quota projects. | <code>object&#40;&#123;&#8230;&#125;&#41;</code> |  | <code>null</code> |
-| [custom_roles](variables.tf#L71) | Custom roles defined at the org level, in key => id format. | <code>object&#40;&#123;&#8230;&#125;&#41;</code> |  | <code>null</code> |
-| [essential_contacts](variables.tf#L91) | Email or map of emails to notification category lists used for essential contacts, unset if null or empty. | <code>any</code> |  | <code>&#123;&#125;</code> |
-| [factories_config](variables.tf#L105) | Paths to folders that enable factory functionality. | <code>object&#40;&#123;&#8230;&#125;&#41;</code> |  | <code>&#123;&#125;</code> |
-| [fast_features](variables.tf#L119) | Selective control for top-level FAST features. | <code>object&#40;&#123;&#8230;&#125;&#41;</code> |  | <code>&#123;&#125;</code> |
-| [gcp_ranges](variables.tf#L143) | GCP address ranges configuration. | <code>any</code> |  | <code>null</code> |
-| [groups](variables.tf#L150) | IAM groups configuration. | <code>any</code> |  | <code>null</code> |
-| [kms_keys](variables.tf#L157) | KMS keys to create, keyed by name. | <code>map&#40;object&#40;&#123;&#8230;&#125;&#41;&#41;</code> |  | <code>&#123;&#125;</code> |
-| [kms_protection_level](variables.tf#L200) | Protection level (HSM or SOFTWARE) applied to every key in kms_keys that does not set its own version_template. | <code>string</code> |  | <code>null</code> |
-| [logging](variables.tf#L207) | Log writer identities for organization / folders. | <code>object&#40;&#123;&#8230;&#125;&#41;</code> |  | <code>null</code> |
-| [outputs_location](variables.tf#L227) | Path where providers, tfvars files, and lists for the following stages are written. Leave empty to disable. | <code>string</code> |  | <code>null</code> |
-| [regime_mapping](variables.tf#L243) | Compliance regime shorthand mapping. | <code>any</code> |  | <code>null</code> |
-| [vpc_sc](variables.tf#L285) | VPC SC configuration. Setting `perimeter_default.dry_run_spec` keeps the perimeter enforced and trials the overridden attributes in the dry-run spec. | <code>object&#40;&#123;&#8230;&#125;&#41;</code> |  | <code>&#123;&#125;</code> |
+| [common_services_folder](variables.tf#L65) | Common services folder where non-tenant related resources should be kept. | <code>string</code> |  | <code>null</code> |
+| [custom_roles](variables.tf#L72) | Custom roles defined at the org level, in key => id format. | <code>object&#40;&#123;&#8230;&#125;&#41;</code> |  | <code>null</code> |
+| [essential_contacts](variables.tf#L92) | Email or map of emails to notification category lists used for essential contacts, unset if null or empty. | <code>any</code> |  | <code>&#123;&#125;</code> |
+| [factories_config](variables.tf#L106) | Paths to folders that enable factory functionality. | <code>object&#40;&#123;&#8230;&#125;&#41;</code> |  | <code>&#123;&#125;</code> |
+| [fast_features](variables.tf#L120) | Selective control for top-level FAST features. | <code>object&#40;&#123;&#8230;&#125;&#41;</code> |  | <code>&#123;&#125;</code> |
+| [gcp_ranges](variables.tf#L144) | GCP address ranges configuration. | <code>any</code> |  | <code>null</code> |
+| [groups](variables.tf#L151) | IAM groups configuration. | <code>any</code> |  | <code>null</code> |
+| [kms_keys](variables.tf#L158) | KMS keys to create, keyed by name. | <code>map&#40;object&#40;&#123;&#8230;&#125;&#41;&#41;</code> |  | <code>&#123;&#125;</code> |
+| [kms_protection_level](variables.tf#L201) | Protection level (HSM or SOFTWARE) applied to every key in kms_keys that does not set its own version_template. | <code>string</code> |  | <code>null</code> |
+| [logging](variables.tf#L208) | Log writer identities for organization / folders. | <code>object&#40;&#123;&#8230;&#125;&#41;</code> |  | <code>null</code> |
+| [outputs_location](variables.tf#L228) | Path where providers, tfvars files, and lists for the following stages are written. Leave empty to disable. | <code>string</code> |  | <code>null</code> |
+| [regime_mapping](variables.tf#L244) | Compliance regime shorthand mapping. | <code>any</code> |  | <code>null</code> |
+| [vpc_sc](variables.tf#L286) | VPC SC configuration. Setting `perimeter_default.dry_run_spec` keeps the perimeter enforced and trials the overridden attributes in the dry-run spec. | <code>object&#40;&#123;&#8230;&#125;&#41;</code> |  | <code>&#123;&#125;</code> |
 
 ## Outputs
 

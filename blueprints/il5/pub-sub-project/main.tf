@@ -25,6 +25,24 @@ resource "google_project_service" "pubsub_api" {
   disable_on_destroy = false
 }
 
+# Enabling the API does not create the Pub/Sub service agent on a new project,
+# and the key grant below fails with "Service account ... does not exist"
+# until the agent exists.
+resource "google_project_service_identity" "pubsub_sa" {
+  provider   = google-beta
+  project    = var.main_project_id
+  service    = "pubsub.googleapis.com"
+  depends_on = [google_project_service.pubsub_api]
+}
+
+# IAM does not recognize a new service agent right away, so a grant issued
+# right after the agent is created can fail on the first apply.
+resource "time_sleep" "pubsub_sa_propagation" {
+  create_duration = "60s"
+
+  depends_on = [google_project_service_identity.pubsub_sa]
+}
+
 data "google_kms_key_ring" "default" {
   name     = var.kms_keyring_name
   location = var.gcp_region
@@ -46,18 +64,11 @@ resource "google_service_account" "subscriber" {
   display_name = var.subscriber_name
 }
 
-resource "google_project_iam_member" "pubsub_publisher" {
-  project = var.main_project_id
-  role    = "roles/pubsub.publisher"
-  member  = google_service_account.publisher.member
-}
-
-resource "google_project_iam_member" "pubsub_subscriber" {
-  project = var.main_project_id
-  role    = "roles/pubsub.subscriber"
-  member  = google_service_account.subscriber.member
-}
-
+# Pub/Sub accepts roles/pubsub.publisher on a topic and roles/pubsub.subscriber
+# on a subscription, so neither role needs a project-level grant. The module
+# binds each role additively on the resource that the service account uses.
+# The subscriber role is not bound on the topic, where it only allows attaching
+# new subscriptions, which the subscriber service account does not create.
 module "pubsub" {
   source     = "../../../modules/pubsub"
   project_id = var.main_project_id
@@ -65,21 +76,43 @@ module "pubsub" {
   regions    = var.allowed_persistence_regions
 
   kms_key = data.google_kms_crypto_key.default.id
+  iam_bindings_additive = {
+    publisher = {
+      member = google_service_account.publisher.member
+      role   = "roles/pubsub.publisher"
+    }
+  }
+  subscriptions = {
+    for k, v in var.subscriptions : k => merge(v, {
+      iam_bindings_additive = {
+        "${k}-subscriber" = {
+          member = google_service_account.subscriber.member
+          role   = "roles/pubsub.subscriber"
+        }
+      }
+    })
+  }
   depends_on = [
     google_project_service.pubsub_api,
     google_kms_crypto_key_iam_member.kms_access
   ]
 }
 
+# Pub/Sub encrypts and decrypts messages through its service agent, so only the
+# service agent needs the key. The publisher and subscriber service accounts get
+# no access to the key. The for_each key stays the member string, so that the
+# grant keeps its state address on existing deployments.
 resource "google_kms_crypto_key_iam_member" "kms_access" {
   for_each = toset([
-    google_service_account.subscriber.member,
-    google_service_account.publisher.member,
     "serviceAccount:service-${data.google_project.current.number}@gcp-sa-pubsub.iam.gserviceaccount.com"
   ])
   crypto_key_id = data.google_kms_crypto_key.default.id
   role          = "roles/cloudkms.cryptoKeyEncrypterDecrypter"
   member        = each.key
-  depends_on    = [google_project_service.pubsub_api]
+  # The for_each key is built from the project number rather than from
+  # google_project_service_identity.pubsub_sa.member, which is unknown until
+  # apply. The plan stays valid on a new project, and the grant keeps its state
+  # address on existing deployments.
+  depends_on = [time_sleep.pubsub_sa_propagation]
 }
 
