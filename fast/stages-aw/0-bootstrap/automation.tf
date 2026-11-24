@@ -183,7 +183,6 @@ module "automation-project" {
       "iamcredentials.googleapis.com",
       "orgpolicy.googleapis.com",
       "pubsub.googleapis.com",
-      "securesourcemanager.googleapis.com",
       "servicenetworking.googleapis.com",
       "serviceusage.googleapis.com",
       "stackdriver.googleapis.com",
@@ -191,6 +190,7 @@ module "automation-project" {
       "storage.googleapis.com",
       "sts.googleapis.com"
     ],
+    length(local.ssm_repositories) > 0 ? ["securesourcemanager.googleapis.com"] : [],
     # enable specific service only after org policies have been applied
     var.bootstrap_user != null ? [] : [
       "cloudbuild.googleapis.com",

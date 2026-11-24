@@ -102,6 +102,10 @@ locals {
         resman      = module.automation-tf-resman-sa.email
         resman-r    = module.automation-tf-resman-r-sa.email
       }
+      ssm_instance = length(local.ssm_repositories) == 0 ? null : {
+        id       = local.ssm_instance_id
+        location = var.ssm_config.location
+      }
     }
     custom_roles         = var.deploy_org_resources.custom_roles ? local.custom_roles : null
     deploy_org_resources = var.deploy_org_resources

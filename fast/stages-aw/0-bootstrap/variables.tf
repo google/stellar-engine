@@ -115,6 +115,15 @@ variable "cicd_repositories" {
     ])
     error_message = "Invalid repository type, supported types: 'github' 'gitlab' or 'ssm'."
   }
+  validation {
+    condition = (
+      !contains(["IL4", "IL5"], var.assured_workloads.regime)
+      || !anytrue([
+        for k, v in coalesce(var.cicd_repositories, {}) : try(v.type, null) == "ssm"
+      ])
+    )
+    error_message = "Secure Source Manager ('ssm') is not supported in IL4 or IL5 compliance regimes. Use 'github' or 'gitlab' instead."
+  }
 }
 
 variable "custom_roles" {
@@ -431,6 +440,18 @@ variable "regions" {
   default = {
     primary = "us-east4"
   }
+}
+
+variable "ssm_config" {
+  description = "Optional Secure Source Manager instance configuration. Defaults location to 'us-central1' (in the US, SSM supports 'us-central1' and 'us-east1')."
+  type = object({
+    ca_pool_id = optional(string)
+    is_private = optional(bool, false)
+    kms_key    = optional(string)
+    location   = optional(string, "us-central1")
+  })
+  nullable = false
+  default  = {}
 }
 
 variable "workforce_identity_pool" {

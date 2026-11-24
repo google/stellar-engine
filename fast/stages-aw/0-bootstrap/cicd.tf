@@ -63,18 +63,27 @@ locals {
       "0-globals.auto.tfvars.json"
     ]
   }
+  ssm_repositories = {
+    for k, v in local.cicd_repositories : k => v if v.type == "ssm"
+  }
+  ssm_instance_id = "${local.prefix}-ssm-instance"
 }
 
 # secure source manager instance and repository
 
 module "automation-tf-cicd-repo" {
   source      = "../../../modules/secure-source-manager-instance"
+  for_each    = length(local.ssm_repositories) > 0 ? { 0 = true } : {}
   project_id  = module.automation-project.project_id
-  location    = "us-east1" #us-central1, us-east1
-  instance_id = "ssm-instance"
-
+  location    = var.ssm_config.location
+  instance_id = local.ssm_instance_id
+  kms_key     = var.ssm_config.kms_key
+  private_configs = {
+    is_private = var.ssm_config.is_private
+    ca_pool_id = var.ssm_config.ca_pool_id
+  }
   repositories = {
-    for k, v in local.cicd_repositories : v.name => {
+    for k, v in local.ssm_repositories : v.name => {
       description = "FAST Secure Source Manager repository for ${k} stage."
       initial_config = {
         default_branch = coalesce(v.branch, "main")
@@ -86,25 +95,26 @@ module "automation-tf-cicd-repo" {
           : module.automation-tf-resman-sa.iam_email
         ]
         "roles/securesourcemanager.repoReader" = concat(
-          [module.automation-tf-cicd-sa[k].iam_email],
+          [
+            module.automation-tf-cicd-sa[k].iam_email,
+            module.automation-tf-cicd-r-sa[k].iam_email,
+          ],
           k == "bootstrap"
           ? [module.automation-tf-bootstrap-r-sa.iam_email]
           : [module.automation-tf-resman-r-sa.iam_email]
         )
       }
-    } if v.type == "ssm"
+    }
   }
 }
 
 resource "google_cloudbuild_trigger" "automation_tf_cicd_trigger" {
-  for_each = {
-    for k, v in local.cicd_repositories : k => v if v.type == "ssm"
-  }
-  project = module.automation-project.project_id
-  name    = "fast-0-${each.key}"
+  for_each = local.ssm_repositories
+  project  = module.automation-project.project_id
+  name     = "fast-0-${each.key}"
 
   repository_event_config {
-    repository = module.automation-tf-cicd-repo.repositories[each.value.name].id
+    repository = module.automation-tf-cicd-repo[0].repositories[each.value.name].id
     push {
       branch = "^${coalesce(each.value.branch, "main")}$"
     }
@@ -146,7 +156,10 @@ module "automation-tf-cicd-sa" {
     }
   )
   iam_project_roles = {
-    (module.automation-project.project_id) = ["roles/logging.logWriter"]
+    (module.automation-project.project_id) = compact([
+      "roles/logging.logWriter",
+      each.value.type == "ssm" ? "roles/securesourcemanager.instanceAccessor" : null,
+    ])
   }
   iam_storage_roles = {
     (module.automation-tf-output-gcs.name) = ["roles/storage.objectViewer"]
@@ -176,7 +189,10 @@ module "automation-tf-cicd-r-sa" {
     }
   )
   iam_project_roles = {
-    (module.automation-project.project_id) = ["roles/logging.logWriter"]
+    (module.automation-project.project_id) = compact([
+      "roles/logging.logWriter",
+      each.value.type == "ssm" ? "roles/securesourcemanager.instanceAccessor" : null,
+    ])
   }
   iam_storage_roles = {
     (module.automation-tf-output-gcs.name) = ["roles/storage.objectViewer"]
