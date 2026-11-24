@@ -73,6 +73,12 @@ module "automation-project" {
         module.automation-tf-resman-sa.iam_email,
         module.automation-tf-resman-r-sa.iam_email
       ]
+      "roles/securesourcemanager.instanceRepositoryCreator" = [
+        module.automation-tf-resman-sa.iam_email
+      ]
+      "roles/securesourcemanager.repoCreator" = [
+        module.automation-tf-resman-sa.iam_email
+      ]
       "roles/storage.admin" = [
         module.automation-tf-resman-sa.iam_email
       ]
@@ -100,8 +106,12 @@ module "automation-project" {
         title       = "resman_delegated_grant"
         description = "Resource manager service account delegated grant."
         expression = format(
-          "api.getAttribute('iam.googleapis.com/modifiedGrantsByRole', []).hasOnly(['%s'])",
-          "roles/serviceusage.serviceUsageConsumer"
+          "api.getAttribute('iam.googleapis.com/modifiedGrantsByRole', []).hasOnly([%s])",
+          join(",", formatlist("'%s'", [
+            "roles/logging.logWriter",
+            "roles/securesourcemanager.instanceAccessor",
+            "roles/serviceusage.serviceUsageConsumer",
+          ]))
         )
       }
     }
