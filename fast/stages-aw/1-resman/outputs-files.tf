@@ -40,3 +40,10 @@ resource "local_file" "workflows" {
   filename        = "${local.outputs_location}/workflows/${replace(each.key, "_", "-")}-workflow.yaml"
   content         = try(each.value, null)
 }
+
+resource "local_file" "triggers" {
+  for_each        = var.outputs_location == null ? {} : merge(local.cicd_triggers, local.team_cicd_triggers)
+  file_permission = "0600"
+  filename        = "${local.outputs_location}/workflows/${replace(each.key, "_", "-")}-triggers.yaml"
+  content         = try(each.value, null)
+}

@@ -55,6 +55,10 @@ variable "automation" {
       resman   = string
       resman-r = string
     })
+    ssm_instance = optional(object({
+      id       = string
+      location = string
+    }))
   })
 }
 
@@ -169,6 +173,15 @@ variable "cicd_repositories" {
       )
     ])
     error_message = "Invalid repository type, supported types: 'github' 'gitlab' or 'ssm'."
+  }
+  validation {
+    condition = (
+      !contains(["IL4", "IL5"], coalesce(var.assured_workloads.regime, ""))
+      || !anytrue([
+        for k, v in coalesce(var.cicd_repositories, {}) : try(v.type, null) == "ssm"
+      ])
+    )
+    error_message = "Secure Source Manager ('ssm') is not supported in IL4 or IL5 compliance regimes. Use 'github' or 'gitlab' instead."
   }
 }
 
@@ -339,6 +352,15 @@ variable "team_folders" {
     }))
   }))
   default = null
+  validation {
+    condition = (
+      !contains(["IL4", "IL5"], coalesce(var.assured_workloads.regime, ""))
+      || !anytrue([
+        for k, v in coalesce(var.team_folders, {}) : try(v.cicd.type, null) == "ssm"
+      ])
+    )
+    error_message = "Secure Source Manager ('ssm') is not supported in IL4 or IL5 compliance regimes. Use 'github' or 'gitlab' instead."
+  }
 }
 
 variable "tenants" {

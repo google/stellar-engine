@@ -128,6 +128,16 @@ locals {
       tf_var_files = local.cicd_workflow_var_files.stage_2
     }
   }
+  cicd_triggers = {
+    for k, v in local.cicd_repositories : k => templatefile(
+      "${path.module}/templates/workflow-ssm-triggers.yaml",
+      merge(local.cicd_workflow_attrs[k], {
+        branch     = v.branch
+        project_id = var.automation.project_id
+        stage_name = k
+      })
+    ) if v.type == "ssm"
+  }
   cicd_workflows = {
     for k, v in local.cicd_repositories : k => templatefile(
       "${path.module}/templates/workflow-${v.type}.yaml",
@@ -350,6 +360,16 @@ locals {
       for k, v in module.branch-teams-team-sa : "team-${k}" => v.email
     },
   )
+  team_cicd_triggers = {
+    for k, v in local.team_cicd_repositories : k => templatefile(
+      "${path.module}/templates/workflow-ssm-triggers.yaml",
+      merge(local.team_cicd_workflow_attrs[k], {
+        branch     = v.cicd.branch
+        project_id = var.automation.project_id
+        stage_name = k
+      })
+    ) if v.cicd.type == "ssm"
+  }
   team_cicd_workflows = {
     for k, v in local.team_cicd_repositories : k => templatefile(
       "${path.module}/templates/workflow-${v.cicd.type}.yaml",

@@ -1,0 +1,37 @@
+# Copyright 2026 Google LLC
+#
+# Licensed under the Apache License, Version 2.0 (the "License");
+# you may not use this file except in compliance with the License.
+# You may obtain a copy of the License at
+#
+#      http://www.apache.org/licenses/LICENSE-2.0
+#
+# Unless required by applicable law or agreed to in writing, software
+# distributed under the License is distributed on an "AS IS" BASIS,
+# WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+# See the License for the specific language governing permissions and
+# limitations under the License.
+
+triggers:
+  %{~ if branch != null ~}
+  - name: fast-${replace(stage_name, "_", "-")}-plan
+    project: ${project_id}
+    configFilePath: .cloudbuild/workflow.yaml
+    eventType: pull_request
+    includedGitRefs: "^${trim(branch, "^$")}$"
+    serviceAccount: projects/${project_id}/serviceAccounts/${service_accounts.plan}
+    substitutions:
+      _COMMAND: plan
+      _TF_PROVIDERS_FILE: ${tf_providers_files.plan}
+  %{~ endif ~}
+  - name: fast-${replace(stage_name, "_", "-")}-apply
+    project: ${project_id}
+    configFilePath: .cloudbuild/workflow.yaml
+    eventType: push
+    %{~ if branch != null ~}
+    includedGitRefs: "^${trim(branch, "^$")}$"
+    %{~ endif ~}
+    serviceAccount: projects/${project_id}/serviceAccounts/${service_accounts.apply}
+    substitutions:
+      _COMMAND: apply
+      _TF_PROVIDERS_FILE: ${tf_providers_files.apply}
