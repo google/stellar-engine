@@ -16,78 +16,76 @@
 
 # tfdoc:file:description CI/CD resources for the data platform branch.
 
-# source repositories
+# secure source manager repositories
 
 module "branch-dp-dev-cicd-repo" {
-  source = "../../../modules/source-repository"
+  source = "../../../modules/secure-source-manager-instance"
   for_each = (
     try(local.cicd_repositories.data_platform_dev.type, null) == "ssm"
     ? { 0 = local.cicd_repositories.data_platform_dev }
     : {}
   )
-  project_id = var.automation.project_id
-  name       = each.value.name
-  iam = {
-    "roles/source.admin" = compact([
-      try(module.branch-dp-dev-sa[0].iam_email, "")
-    ])
-    "roles/source.reader" = compact([
-      try(module.branch-dp-dev-sa-cicd[0].iam_email, "")
-    ])
-  }
-  triggers = {
-    fast-03-dp-dev = {
-      filename = ".cloudbuild/workflow.yaml"
-      included_files = [
-        "**/*json", "**/*tf", "**/*yaml", ".cloudbuild/workflow.yaml"
-      ]
-      service_account = module.branch-dp-dev-sa-cicd[0].id
-      substitutions   = {}
-      template = {
-        project_id  = null
-        branch_name = each.value.branch == null ? null : "^${trim(each.value.branch, "^$")}$"
-        repo_name   = each.value.name
-        tag_name    = null
+  project_id      = var.automation.project_id
+  location        = local.ssm_instance.location
+  instance_id     = local.ssm_instance.id
+  instance_create = false
+  repositories = {
+    (each.value.name) = {
+      description = "FAST Secure Source Manager repository for data platform development stage."
+      initial_config = {
+        default_branch = coalesce(each.value.branch, "main")
+      }
+      iam = {
+        "roles/securesourcemanager.repoAdmin" = compact([
+          try(module.branch-dp-dev-sa[0].iam_email, "")
+        ])
+        "roles/securesourcemanager.repoReader" = compact([
+          try(module.branch-dp-dev-r-sa[0].iam_email, ""),
+          try(module.branch-dp-dev-sa-cicd[0].iam_email, ""),
+          try(module.branch-dp-dev-r-sa-cicd[0].iam_email, ""),
+        ])
       }
     }
   }
-  depends_on = [module.branch-dp-dev-sa-cicd]
+  depends_on = [
+    module.branch-dp-dev-sa-cicd,
+    module.branch-dp-dev-r-sa-cicd,
+  ]
 }
 
 module "branch-dp-prod-cicd-repo" {
-  source = "../../../modules/source-repository"
+  source = "../../../modules/secure-source-manager-instance"
   for_each = (
     try(local.cicd_repositories.data_platform_prod.type, null) == "ssm"
     ? { 0 = local.cicd_repositories.data_platform_prod }
     : {}
   )
-  project_id = var.automation.project_id
-  name       = each.value.name
-  iam = {
-    "roles/source.admin" = compact([
-      try(module.branch-dp-prod-sa[0].iam_email, "")
-    ])
-    "roles/source.reader" = compact([
-      try(module.branch-dp-prod-sa-cicd[0].iam_email, "")
-    ])
-  }
-  triggers = {
-    fast-03-dp-prod = {
-      filename = ".cloudbuild/workflow.yaml"
-      included_files = [
-        "**/*json", "**/*tf", "**/*yaml", ".cloudbuild/workflow.yaml"
-      ]
-      service_account = module.branch-dp-prod-sa-cicd[0].id
-      substitutions   = {}
-      template = {
-        project_id  = null
-        branch_name = each.value.branch == null ? null : "^${trim(each.value.branch, "^$")}$"
-        repo_name   = each.value.name
-        tag_name    = null
+  project_id      = var.automation.project_id
+  location        = local.ssm_instance.location
+  instance_id     = local.ssm_instance.id
+  instance_create = false
+  repositories = {
+    (each.value.name) = {
+      description = "FAST Secure Source Manager repository for data platform production stage."
+      initial_config = {
+        default_branch = coalesce(each.value.branch, "main")
+      }
+      iam = {
+        "roles/securesourcemanager.repoAdmin" = compact([
+          try(module.branch-dp-prod-sa[0].iam_email, "")
+        ])
+        "roles/securesourcemanager.repoReader" = compact([
+          try(module.branch-dp-prod-r-sa[0].iam_email, ""),
+          try(module.branch-dp-prod-sa-cicd[0].iam_email, ""),
+          try(module.branch-dp-prod-r-sa-cicd[0].iam_email, ""),
+        ])
       }
     }
   }
-  depends_on = [module.branch-dp-prod-sa-cicd]
+  depends_on = [
+    module.branch-dp-prod-sa-cicd,
+    module.branch-dp-prod-r-sa-cicd,
+  ]
 }
 
 # read-write (apply) SAs used by CI/CD workflows to impersonate automation SAs
@@ -100,14 +98,16 @@ module "branch-dp-dev-sa-cicd" {
     : {}
   )
   project_id   = var.automation.project_id
-  name         = "dev-resman-dp-1"
+  name         = "dev-resman-dp-cicd-1"
   display_name = "Terraform CI/CD data platform development service account."
-  prefix       = var.prefix
   iam = (
     each.value.type == "ssm"
-    # used directly from the cloud build trigger for source repos
+    # SSM repo SA: allow SSM service agent to mint tokens and allow self actAs for Cloud Build
     ? {
-      "roles/iam.serviceAccountUser" = local.automation_resman_sa_iam
+      "roles/iam.serviceAccountTokenCreator" = [local.ssm_service_agent_iam_email]
+      "roles/iam.serviceAccountUser" = [
+        "serviceAccount:dev-resman-dp-cicd-1@${var.automation.project_id}.iam.gserviceaccount.com"
+      ]
     }
     # impersonated via workload identity federation for external repos
     : {
@@ -126,7 +126,12 @@ module "branch-dp-dev-sa-cicd" {
     }
   )
   iam_project_roles = {
-    (var.automation.project_id) = ["roles/logging.logWriter"]
+    (var.automation.project_id) = each.value.type == "ssm" ? [
+      "roles/cloudbuild.builds.editor",
+      "roles/logging.logWriter",
+      "roles/securesourcemanager.instanceAccessor",
+      "roles/serviceusage.serviceUsageConsumer",
+    ] : ["roles/logging.logWriter"]
   }
   iam_storage_roles = {
     (var.automation.outputs_bucket) = ["roles/storage.objectViewer"]
@@ -141,14 +146,16 @@ module "branch-dp-prod-sa-cicd" {
     : {}
   )
   project_id   = var.automation.project_id
-  name         = "prod-resman-dp-1"
+  name         = "prod-resman-dp-cicd-1"
   display_name = "Terraform CI/CD data platform production service account."
-  prefix       = var.prefix
   iam = (
     each.value.type == "ssm"
-    # used directly from the cloud build trigger for source repos
+    # SSM repo SA: allow SSM service agent to mint tokens and allow self actAs for Cloud Build
     ? {
-      "roles/iam.serviceAccountUser" = local.automation_resman_sa_iam
+      "roles/iam.serviceAccountTokenCreator" = [local.ssm_service_agent_iam_email]
+      "roles/iam.serviceAccountUser" = [
+        "serviceAccount:prod-resman-dp-cicd-1@${var.automation.project_id}.iam.gserviceaccount.com"
+      ]
     }
     # impersonated via workload identity federation for external repos
     : {
@@ -167,7 +174,12 @@ module "branch-dp-prod-sa-cicd" {
     }
   )
   iam_project_roles = {
-    (var.automation.project_id) = ["roles/logging.logWriter"]
+    (var.automation.project_id) = each.value.type == "ssm" ? [
+      "roles/cloudbuild.builds.editor",
+      "roles/logging.logWriter",
+      "roles/securesourcemanager.instanceAccessor",
+      "roles/serviceusage.serviceUsageConsumer",
+    ] : ["roles/logging.logWriter"]
   }
   iam_storage_roles = {
     (var.automation.outputs_bucket) = ["roles/storage.objectViewer"]
@@ -184,13 +196,16 @@ module "branch-dp-dev-r-sa-cicd" {
     : {}
   )
   project_id   = var.automation.project_id
-  name         = "dev-resman-dp-1r"
+  name         = "dev-resman-dp-cicd-1r"
   display_name = "Terraform CI/CD data platform development service account (read-only)."
-  prefix       = var.prefix
   iam = (
     each.value.type == "ssm"
-    # build trigger for read-only SA is optionally defined by users
-    ? {}
+    # allow the SSM repo SA to launch PR plan builds as the read-only SA
+    ? {
+      "roles/iam.serviceAccountUser" = [
+        module.branch-dp-dev-sa-cicd[0].iam_email
+      ]
+    }
     # impersonated via workload identity federation for external repos
     : {
       "roles/iam.workloadIdentityUser" = [
@@ -203,7 +218,10 @@ module "branch-dp-dev-r-sa-cicd" {
     }
   )
   iam_project_roles = {
-    (var.automation.project_id) = ["roles/logging.logWriter"]
+    (var.automation.project_id) = each.value.type == "ssm" ? [
+      "roles/logging.logWriter",
+      "roles/securesourcemanager.instanceAccessor",
+    ] : ["roles/logging.logWriter"]
   }
   iam_storage_roles = {
     (var.automation.outputs_bucket) = ["roles/storage.objectViewer"]
@@ -218,13 +236,16 @@ module "branch-dp-prod-r-sa-cicd" {
     : {}
   )
   project_id   = var.automation.project_id
-  name         = "prod-resman-dp-1r"
+  name         = "prod-resman-dp-cicd-1r"
   display_name = "Terraform CI/CD data platform production service account (read-only)."
-  prefix       = var.prefix
   iam = (
     each.value.type == "ssm"
-    # build trigger for read-only SA is optionally defined by users
-    ? {}
+    # allow the SSM repo SA to launch PR plan builds as the read-only SA
+    ? {
+      "roles/iam.serviceAccountUser" = [
+        module.branch-dp-prod-sa-cicd[0].iam_email
+      ]
+    }
     # impersonated via workload identity federation for external repos
     : {
       "roles/iam.workloadIdentityUser" = [
@@ -237,7 +258,10 @@ module "branch-dp-prod-r-sa-cicd" {
     }
   )
   iam_project_roles = {
-    (var.automation.project_id) = ["roles/logging.logWriter"]
+    (var.automation.project_id) = each.value.type == "ssm" ? [
+      "roles/logging.logWriter",
+      "roles/securesourcemanager.instanceAccessor",
+    ] : ["roles/logging.logWriter"]
   }
   iam_storage_roles = {
     (var.automation.outputs_bucket) = ["roles/storage.objectViewer"]

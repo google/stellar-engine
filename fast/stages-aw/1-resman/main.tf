@@ -14,15 +14,6 @@
  * limitations under the License.
  */
 locals {
-  # convenience flags that express where billing account resides
-  automation_resman_sa = try(
-    data.google_client_openid_userinfo.provider_identity[0].email, null
-  )
-  automation_resman_sa_iam = (
-    local.automation_resman_sa == null
-    ? []
-    : ["serviceAccount:${local.automation_resman_sa}"]
-  )
   # service accounts that receive additional grants on networking/security
   branch_optional_sa_lists = {
     dp-dev    = compact([try(module.branch-dp-dev-sa[0].iam_email, "")])
@@ -131,8 +122,4 @@ locals {
     )
   }
   ssm_service_agent_iam_email = "serviceAccount:service-${var.automation.project_number}@gcp-sa-sourcemanager.iam.gserviceaccount.com"
-}
-
-data "google_client_openid_userinfo" "provider_identity" {
-  count = length(local.cicd_repositories) > 0 ? 1 : 0
 }
