@@ -114,9 +114,9 @@ module "automation-tf-cicd-sa" {
   source       = "../../../modules/iam-service-account"
   for_each     = local.cicd_repositories
   project_id   = module.automation-project.project_id
-  name         = "${each.key}-1"
+  name         = "${each.key}-cicd-1"
   display_name = "Terraform CI/CD ${each.key} service account."
-  prefix       = local.prefix
+  prefix       = local.environment
   iam = (
     each.value.type == "ssm"
     # SSM repo SA: allow SSM service agent to mint tokens and allow self actAs for Cloud Build
@@ -125,7 +125,7 @@ module "automation-tf-cicd-sa" {
         module.automation-project.service_agents["sourcemanager"].iam_email
       ]
       "roles/iam.serviceAccountUser" = [
-        "serviceAccount:${local.prefix}-${each.key}-1@${module.automation-project.project_id}.iam.gserviceaccount.com"
+        "serviceAccount:${local.environment}-${each.key}-cicd-1@${module.automation-project.project_id}.iam.gserviceaccount.com"
       ]
     }
     # impersonated via workload identity federation for external repos
@@ -163,9 +163,9 @@ module "automation-tf-cicd-r-sa" {
   source       = "../../../modules/iam-service-account"
   for_each     = local.cicd_repositories
   project_id   = module.automation-project.project_id
-  name         = "${each.key}-1r"
+  name         = "${each.key}-cicd-1r"
   display_name = "Terraform CI/CD ${each.key} service account (read-only)."
-  prefix       = local.prefix
+  prefix       = local.environment
   iam = (
     each.value.type == "ssm"
     # allow the SSM repo SA (<stage>-1) to launch PR plan builds as <stage>-1r
