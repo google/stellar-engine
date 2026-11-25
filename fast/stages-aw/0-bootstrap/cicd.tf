@@ -108,22 +108,6 @@ module "automation-tf-cicd-repo" {
   }
 }
 
-resource "google_cloudbuild_trigger" "automation_tf_cicd_trigger" {
-  for_each = local.ssm_repositories
-  project  = module.automation-project.project_id
-  name     = "fast-0-${each.key}"
-
-  repository_event_config {
-    repository = module.automation-tf-cicd-repo[0].repositories[each.value.name].id
-    push {
-      branch = "^${coalesce(each.value.branch, "main")}$"
-    }
-  }
-
-  filename        = ".cloudbuild/workflow.yaml"
-  service_account = module.automation-tf-cicd-sa[each.key].id
-}
-
 # SAs used by CI/CD workflows to impersonate automation SAs
 
 module "automation-tf-cicd-sa" {
@@ -135,8 +119,15 @@ module "automation-tf-cicd-sa" {
   prefix       = local.prefix
   iam = (
     each.value.type == "ssm"
-    # used directly from the cloud build trigger for source repos
-    ? {}
+    # SSM repo SA: allow SSM service agent to mint tokens and allow self actAs for Cloud Build
+    ? {
+      "roles/iam.serviceAccountTokenCreator" = [
+        module.automation-project.service_agents["sourcemanager"].iam_email
+      ]
+      "roles/iam.serviceAccountUser" = [
+        "serviceAccount:${local.prefix}-${each.key}-1@${module.automation-project.project_id}.iam.gserviceaccount.com"
+      ]
+    }
     # impersonated via workload identity federation for external repos
     : {
       "roles/iam.workloadIdentityUser" = [
@@ -156,10 +147,12 @@ module "automation-tf-cicd-sa" {
     }
   )
   iam_project_roles = {
-    (module.automation-project.project_id) = compact([
+    (module.automation-project.project_id) = each.value.type == "ssm" ? [
+      "roles/cloudbuild.builds.editor",
       "roles/logging.logWriter",
-      each.value.type == "ssm" ? "roles/securesourcemanager.instanceAccessor" : null,
-    ])
+      "roles/securesourcemanager.instanceAccessor",
+      "roles/serviceusage.serviceUsageConsumer",
+    ] : ["roles/logging.logWriter"]
   }
   iam_storage_roles = {
     (module.automation-tf-output-gcs.name) = ["roles/storage.objectViewer"]
@@ -175,8 +168,12 @@ module "automation-tf-cicd-r-sa" {
   prefix       = local.prefix
   iam = (
     each.value.type == "ssm"
-    # build trigger for read-only SA is optionally defined by users
-    ? {}
+    # allow the SSM repo SA (<stage>-1) to launch PR plan builds as <stage>-1r
+    ? {
+      "roles/iam.serviceAccountUser" = [
+        module.automation-tf-cicd-sa[each.key].iam_email
+      ]
+    }
     # impersonated via workload identity federation for external repos
     : {
       "roles/iam.workloadIdentityUser" = [

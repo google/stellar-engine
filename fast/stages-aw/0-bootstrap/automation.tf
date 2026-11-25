@@ -52,12 +52,6 @@ module "automation-project" {
         module.automation-tf-bootstrap-sa.iam_email,
         var.bootstrap_user != null ? "user:${var.bootstrap_user}" : null
       ])
-      "roles/cloudbuild.builds.editor" = [
-        module.automation-tf-resman-sa.iam_email
-      ]
-      "roles/cloudbuild.builds.viewer" = [
-        module.automation-tf-resman-r-sa.iam_email
-      ]
       # roles/iam.serviceAccountAdmin is granted conditionally in iam_bindings
       # to prevent modifying the privileged bootstrap-0 service account
       "roles/iam.serviceAccountViewer" = [
@@ -70,7 +64,6 @@ module "automation-project" {
         module.automation-tf-resman-r-sa.iam_email
       ]
       "roles/securesourcemanager.instanceAccessor" = [
-        module.automation-tf-resman-sa.iam_email,
         module.automation-tf-resman-r-sa.iam_email
       ]
       "roles/securesourcemanager.instanceRepositoryCreator" = [
@@ -108,6 +101,7 @@ module "automation-project" {
         expression = format(
           "api.getAttribute('iam.googleapis.com/modifiedGrantsByRole', []).hasOnly([%s])",
           join(",", formatlist("'%s'", [
+            "roles/cloudbuild.builds.editor",
             "roles/logging.logWriter",
             "roles/securesourcemanager.instanceAccessor",
             "roles/serviceusage.serviceUsageConsumer",
