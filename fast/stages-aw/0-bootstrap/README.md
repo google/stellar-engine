@@ -304,19 +304,21 @@ cicd_repositories = {
 }
 ```
 
-Set `type` to `github`, `gitlab`, or `ssm`. Applying Stage 0 writes pre-configured workflow files that authenticate via Workload Identity Federation (for external providers) or Secure Source Manager triggers using a dedicated CI/CD service account per repository.
+Set `type` to `github`, `gitlab`, or `ssm` (`ssm` is supported for `FEDRAMP_MODERATE` and `FEDRAMP_HIGH`, and is not supported for `IL4` or `IL5`; in the US, SSM supports `us-central1` and `us-east1`, defaulting to `us-central1` via `ssm_config.location`). Applying Stage 0 creates `prod-<stage>-cicd-1` (apply) and `prod-<stage>-cicd-1r` (plan) CI/CD service accounts and writes pre-configured workflow and trigger files.
 
 Complete the repository setup manually after `terraform apply`:
 
 - Create a central modules repository populated with the repository `modules/` directory and configure read access for CI/CD runners:
   - On GitHub, generate an SSH key pair, register the public key as a [deploy key](https://docs.github.com/en/developers/overview/managing-deploy-keys#deploy-keys) on the modules repository, and store the private key in a `CICD_MODULES_KEY` secret in each stage repository.
   - On GitLab, Base64-encode the SSH private key before storing it in `CICD_MODULES_KEY` so runner log masking applies.
-  - On Cloud Source Repositories, grant `roles/source.reader` to each CI/CD service account.
+  - On Secure Source Manager, grant `roles/securesourcemanager.repoReader` on the modules repository to each CI/CD service account.
 - Create one repository per stage populated with that stage's Terraform files and rewrite relative module `source` paths (`source\s*= "../../../modules/([^"]+)"`) to reference your versioned modules repository:
   - For GitHub, use `source = "git@github.com:my-org/fast-modules.git//$1?ref=v1.0"`.
   - For GitLab, use `source = "git::ssh://git@gitlab.com/my-org/fast-modules.git//$1?ref=v1.0"`.
-  - For Cloud Source Repositories, use `source = "git::https://source.developers.google.com/p/my-project/r/my-repository//$1?ref=v1.0"` after configuring the `gcloud.sh` credential helper as documented in the [Cloud Source Repositories remote setup guide](https://cloud.google.com/source-repositories/docs/adding-repositories-as-remotes#add_the_repository_as_a_remote).
-- Copy each generated workflow file from the Stage 0 outputs bucket or local `outputs_location` directory into `.github/workflows/` for GitHub, `.gitlab-ci.yml` for GitLab, or `.cloudbuild/workflow.yaml` for Cloud Build.
+  - For Secure Source Manager, configure the `gcloud.sh` credential helper (`git config --global credential.'https://*.*.sourcemanager.dev'.helper gcloud.sh`) and use `source = "git::https://<instance-id>-<project-number>.<location>.sourcemanager.dev/<project-id>/fast-modules.git//$1?ref=v1.0"`.
+- For Secure Source Manager repositories, associate each repository with its stage apply CI/CD service account so `.cloudbuild/triggers.yaml` can submit Cloud Build runs:
+  `gcloud source-manager repos update <repo-id> --region=<location> --project=<iac-core-project-id> --service-account=prod-<stage>-cicd-1@<iac-core-project-id>.iam.gserviceaccount.com`
+- Copy each generated workflow file from the Stage 0 outputs bucket or local `outputs_location` directory into `.github/workflows/` for GitHub, `.gitlab-ci.yml` for GitLab, or `.cloudbuild/workflow.yaml` and `.cloudbuild/triggers.yaml` (from `<stage>-triggers.yaml`) on the default branch for Secure Source Manager.
 
 ### Feature toggles
 
@@ -327,7 +329,6 @@ Feature toggles in `fast_features` are experimental and not officially supported
 - The `project_factory` toggle provisions prerequisites for the [3-project-factory](https://github.com/GoogleCloudPlatform/cloud-foundation-fabric/tree/master/fast/stages/3-project-factory) stage.
 - The `sandbox` toggle creates a top-level `Sandbox` folder with relaxed policies for experimentation.
 - The `teams` toggle creates a top-level `Teams` folder for the [Stage 1 teams feature](https://github.com/GoogleCloudPlatform/cloud-foundation-fabric/tree/master/fast/stages/1-resman#team-folders).
-
 <!-- BEGIN TFDOC -->
 ## Variables
 
@@ -336,54 +337,55 @@ Feature toggles in `fast_features` are experimental and not officially supported
 | [alert_email](variables.tf#L17) | Email to receive log alerts. | <code>string</code> | ✓ |  |
 | [billing_account](variables.tf#L35) | Billing account id. If billing account is not part of the same org set `is_org_level` to `false`. To disable handling of billing IAM roles set `no_iam` to `true`. | <code>object&#40;&#123;&#8230;&#125;&#41;</code> | ✓ |  |
 | [bootstrap_project](variables.tf#L63) | Bootstrap project ID. | <code>string</code> | ✓ |  |
-| [kms_protection_level](variables.tf#L251) | KMS protection level. | <code>string</code> | ✓ |  |
-| [organization](variables.tf#L339) | Organization details. | <code>object&#40;&#123;&#8230;&#125;&#41;</code> | ✓ |  |
-| [prefix](variables.tf#L354) | Prefix used for resources that need unique names. Use 7 characters or less. | <code>string</code> | ✓ |  |
+| [kms_protection_level](variables.tf#L260) | KMS protection level. | <code>string</code> | ✓ |  |
+| [organization](variables.tf#L348) | Organization details. | <code>object&#40;&#123;&#8230;&#125;&#41;</code> | ✓ |  |
+| [prefix](variables.tf#L363) | Prefix used for resources that need unique names. Use 7 characters or less. | <code>string</code> | ✓ |  |
 | [assured_workloads](variables.tf#L22) | Configuration for Assured Workloads. | <code>object&#40;&#123;&#8230;&#125;&#41;</code> |  | <code>&#123;&#8230;&#125;</code> |
 | [billing_budget_amount](variables.tf#L45) | Optional Budget configuration for the AW folder. Includes amount and optional threshold rules (defaults to 0.5, 0.75, 0.9). If null, no budget will be created. | <code>object&#40;&#123;&#8230;&#125;&#41;</code> |  | <code>null</code> |
 | [billing_override](variables.tf#L54) | Optional billing override configuration. If set, disables service account impersonation for project billing linkage and runs under the user account using the specified quota projects. | <code>object&#40;&#123;&#8230;&#125;&#41;</code> |  | <code>null</code> |
 | [bootstrap_user](variables.tf#L68) | Email of the nominal user running this stage for the first time. | <code>string</code> |  | <code>null</code> |
 | [cicd_repositories](variables.tf#L74) | CI/CD repository configuration. Identity providers reference keys in the `federated_identity_providers` variable. Set to null to disable, or set individual repositories to null if not needed. | <code>object&#40;&#123;&#8230;&#125;&#41;</code> |  | <code>null</code> |
-| [custom_roles](variables.tf#L120) | Map of role names => list of permissions to additionally create at the organization level. | <code>map&#40;list&#40;string&#41;&#41;</code> |  | <code>&#123;&#125;</code> |
-| [deploy_org_resources](variables.tf#L127) | Selective control for deploying organization-level resources. | <code>object&#40;&#123;&#8230;&#125;&#41;</code> |  | <code>&#123;&#125;</code> |
-| [essential_contacts](variables.tf#L142) | Email or map of emails to notification category lists used for essential contacts, unset if null or empty. | <code>any</code> |  | <code>&#123;&#125;</code> |
-| [factories_config](variables.tf#L156) | Configuration for the resource factories or external data. | <code>object&#40;&#123;&#8230;&#125;&#41;</code> |  | <code>&#123;&#125;</code> |
-| [fast_features](variables.tf#L168) | Selective control for top-level FAST features. | <code>object&#40;&#123;&#8230;&#125;&#41;</code> |  | <code>&#123;&#125;</code> |
-| [federated_identity_providers](variables.tf#L183) | Workload Identity Federation providers. | <code>map&#40;object&#40;&#123;&#8230;&#125;&#41;&#41;</code> |  | <code>&#123;&#125;</code> |
-| [force_destroy](variables.tf#L200) | Toggles force_destroy for GCS buckets. | <code>bool</code> |  | <code>false</code> |
-| [groups](variables.tf#L206) | Group names or IAM-format principals to grant organization-level permissions. If just the name is provided, the 'group:' principal and organization domain are interpolated. | <code>object&#40;&#123;&#8230;&#125;&#41;</code> |  | <code>&#123;&#125;</code> |
-| [iam](variables.tf#L222) | Organization-level custom IAM settings in role => [principal] format. | <code>map&#40;list&#40;string&#41;&#41;</code> |  | <code>&#123;&#125;</code> |
-| [iam_bindings_additive](variables.tf#L229) | Organization-level custom additive IAM bindings. Keys are arbitrary. | <code>map&#40;object&#40;&#123;&#8230;&#125;&#41;&#41;</code> |  | <code>&#123;&#125;</code> |
-| [iam_by_principals](variables.tf#L244) | Authoritative IAM binding in {PRINCIPAL => [ROLES]} format. Principals need to be statically defined to avoid cycle errors. Merged internally with the `iam` variable. | <code>map&#40;list&#40;string&#41;&#41;</code> |  | <code>&#123;&#125;</code> |
-| [locations](variables.tf#L257) | Optional locations for GCS, BigQuery, and logging buckets created here. | <code>object&#40;&#123;&#8230;&#125;&#41;</code> |  | <code>&#123;&#125;</code> |
-| [log_sinks](variables.tf#L273) | Org-level log sinks, in name => {type, filter} format. Valid types: 'logging' (routes to Cloud Logging bucket with 365-day default retention), 'pubsub' (routes to Pub/Sub topic with 7-day default retention; requires an active consumer to avoid log loss), 'storage' (routes to GCS bucket), 'bigquery' (routes to BigQuery dataset). | <code>map&#40;object&#40;&#123;&#8230;&#125;&#41;&#41;</code> |  | <code>&#123;&#8230;&#125;</code> |
-| [logging_bucket_retention](variables.tf#L309) | Retention period (in days) for the Cloud Logging buckets created for organization log exports. | <code>number</code> |  | <code>365</code> |
-| [logging_kms_key](variables.tf#L315) | value of the KMS key used for logging. | <code>string</code> |  | <code>null</code> |
-| [org_policies_config](variables.tf#L321) | Organization policies customization. | <code>object&#40;&#123;&#8230;&#125;&#41;</code> |  | <code>&#123;&#125;</code> |
-| [outputs_location](variables.tf#L348) | Enable writing provider, tfvars and CI/CD workflow files to local filesystem. Leave null to disable. | <code>string</code> |  | <code>null</code> |
-| [project_deletion_policies](variables.tf#L363) | Deletion policy of each Stage 0 project. Use ABANDON for projects that you create outside Terraform and import, so terraform destroy leaves them in place. | <code>object&#40;&#123;&#8230;&#125;&#41;</code> |  | <code>&#123;&#125;</code> |
-| [project_parent_ids](variables.tf#L381) | Optional parents for projects created here in folders/nnnnnnn format. Null values will use the organization as parent. | <code>object&#40;&#123;&#8230;&#125;&#41;</code> |  | <code>&#123;&#125;</code> |
-| [regime_mapping](variables.tf#L392) | Mapping of compliance regime names to short codes. | <code>map&#40;string&#41;</code> |  | <code>&#123;&#8230;&#125;</code> |
-| [regions](variables.tf#L425) | Region definitions. Must be specified in terraform.tfvars. Example: us-east4 for FedRAMP High compliance. | <code>object&#40;&#123;&#8230;&#125;&#41;</code> |  | <code>&#123;&#8230;&#125;</code> |
-| [workforce_identity_pool](variables.tf#L436) | Workforce Identity Federation pool configuration. | <code>object&#40;&#123;&#8230;&#125;&#41;</code> |  | <code>null</code> |
+| [custom_roles](variables.tf#L129) | Map of role names => list of permissions to additionally create at the organization level. | <code>map&#40;list&#40;string&#41;&#41;</code> |  | <code>&#123;&#125;</code> |
+| [deploy_org_resources](variables.tf#L136) | Selective control for deploying organization-level resources. | <code>object&#40;&#123;&#8230;&#125;&#41;</code> |  | <code>&#123;&#125;</code> |
+| [essential_contacts](variables.tf#L151) | Email or map of emails to notification category lists used for essential contacts, unset if null or empty. | <code>any</code> |  | <code>&#123;&#125;</code> |
+| [factories_config](variables.tf#L165) | Configuration for the resource factories or external data. | <code>object&#40;&#123;&#8230;&#125;&#41;</code> |  | <code>&#123;&#125;</code> |
+| [fast_features](variables.tf#L177) | Selective control for top-level FAST features. | <code>object&#40;&#123;&#8230;&#125;&#41;</code> |  | <code>&#123;&#125;</code> |
+| [federated_identity_providers](variables.tf#L192) | Workload Identity Federation providers. | <code>map&#40;object&#40;&#123;&#8230;&#125;&#41;&#41;</code> |  | <code>&#123;&#125;</code> |
+| [force_destroy](variables.tf#L209) | Toggles force_destroy for GCS buckets. | <code>bool</code> |  | <code>false</code> |
+| [groups](variables.tf#L215) | Group names or IAM-format principals to grant organization-level permissions. If just the name is provided, the 'group:' principal and organization domain are interpolated. | <code>object&#40;&#123;&#8230;&#125;&#41;</code> |  | <code>&#123;&#125;</code> |
+| [iam](variables.tf#L231) | Organization-level custom IAM settings in role => [principal] format. | <code>map&#40;list&#40;string&#41;&#41;</code> |  | <code>&#123;&#125;</code> |
+| [iam_bindings_additive](variables.tf#L238) | Organization-level custom additive IAM bindings. Keys are arbitrary. | <code>map&#40;object&#40;&#123;&#8230;&#125;&#41;&#41;</code> |  | <code>&#123;&#125;</code> |
+| [iam_by_principals](variables.tf#L253) | Authoritative IAM binding in {PRINCIPAL => [ROLES]} format. Principals need to be statically defined to avoid cycle errors. Merged internally with the `iam` variable. | <code>map&#40;list&#40;string&#41;&#41;</code> |  | <code>&#123;&#125;</code> |
+| [locations](variables.tf#L266) | Optional locations for GCS, BigQuery, and logging buckets created here. | <code>object&#40;&#123;&#8230;&#125;&#41;</code> |  | <code>&#123;&#125;</code> |
+| [log_sinks](variables.tf#L282) | Org-level log sinks, in name => {type, filter} format. Valid types: 'logging' (routes to Cloud Logging bucket with 365-day default retention), 'pubsub' (routes to Pub/Sub topic with 7-day default retention; requires an active consumer to avoid log loss), 'storage' (routes to GCS bucket), 'bigquery' (routes to BigQuery dataset). | <code>map&#40;object&#40;&#123;&#8230;&#125;&#41;&#41;</code> |  | <code>&#123;&#8230;&#125;</code> |
+| [logging_bucket_retention](variables.tf#L318) | Retention period (in days) for the Cloud Logging buckets created for organization log exports. | <code>number</code> |  | <code>365</code> |
+| [logging_kms_key](variables.tf#L324) | value of the KMS key used for logging. | <code>string</code> |  | <code>null</code> |
+| [org_policies_config](variables.tf#L330) | Organization policies customization. | <code>object&#40;&#123;&#8230;&#125;&#41;</code> |  | <code>&#123;&#125;</code> |
+| [outputs_location](variables.tf#L357) | Enable writing provider, tfvars and CI/CD workflow files to local filesystem. Leave null to disable. | <code>string</code> |  | <code>null</code> |
+| [project_deletion_policies](variables.tf#L372) | Deletion policy of each Stage 0 project. Use ABANDON for projects that you create outside Terraform and import, so terraform destroy leaves them in place. | <code>object&#40;&#123;&#8230;&#125;&#41;</code> |  | <code>&#123;&#125;</code> |
+| [project_parent_ids](variables.tf#L390) | Optional parents for projects created here in folders/nnnnnnn format. Null values will use the organization as parent. | <code>object&#40;&#123;&#8230;&#125;&#41;</code> |  | <code>&#123;&#125;</code> |
+| [regime_mapping](variables.tf#L401) | Mapping of compliance regime names to short codes. | <code>map&#40;string&#41;</code> |  | <code>&#123;&#8230;&#125;</code> |
+| [regions](variables.tf#L434) | Region definitions. Must be specified in terraform.tfvars. Example: us-east4 for FedRAMP High compliance. | <code>object&#40;&#123;&#8230;&#125;&#41;</code> |  | <code>&#123;&#8230;&#125;</code> |
+| [ssm_config](variables.tf#L445) | Optional Secure Source Manager instance configuration. Defaults location to 'us-central1' (in the US, SSM supports 'us-central1' and 'us-east1'). | <code>object&#40;&#123;&#8230;&#125;&#41;</code> |  | <code>&#123;&#125;</code> |
+| [workforce_identity_pool](variables.tf#L457) | Workforce Identity Federation pool configuration. | <code>object&#40;&#123;&#8230;&#125;&#41;</code> |  | <code>null</code> |
 
 ## Outputs
 
 | name | description | sensitive |
 |---|---|:---:|
-| [alert_email](outputs.tf#L133) | Email to receive log alerts. |  |
-| [assured_workload](outputs.tf#L138) | Assured Workload folder for the deployment. |  |
-| [automation](outputs.tf#L143) | Automation resources. |  |
-| [billing_dataset](outputs.tf#L148) | BigQuery dataset prepared for billing export. |  |
-| [cicd_repositories](outputs.tf#L153) | CI/CD repository configurations. |  |
-| [common_services_folder](outputs.tf#L165) | Common services folder where non-tenant related resources should be kept. |  |
-| [custom_roles](outputs.tf#L170) | Organization-level custom roles. |  |
-| [kms_protection_level](outputs.tf#L175) | KMS protection level. |  |
-| [outputs_bucket](outputs.tf#L180) | GCS bucket where generated output files are stored. |  |
-| [project_ids](outputs.tf#L185) | Projects created by this stage. |  |
-| [providers](outputs.tf#L195) | Terraform provider files for this stage and dependent stages. | ✓ |
-| [service_accounts](outputs.tf#L202) | Automation service accounts created by this stage. |  |
-| [tfvars](outputs.tf#L220) | Terraform variable files for the following stages. | ✓ |
-| [workforce_identity_pool](outputs.tf#L226) | Workforce Identity Federation pool. |  |
-| [workload_identity_pool](outputs.tf#L235) | Workload Identity Federation pool and providers. |  |
+| [alert_email](outputs.tf#L154) | Email to receive log alerts. |  |
+| [assured_workload](outputs.tf#L159) | Assured Workload folder for the deployment. |  |
+| [automation](outputs.tf#L164) | Automation resources. |  |
+| [billing_dataset](outputs.tf#L169) | BigQuery dataset prepared for billing export. |  |
+| [cicd_repositories](outputs.tf#L174) | CI/CD repository configurations. |  |
+| [common_services_folder](outputs.tf#L186) | Common services folder where non-tenant related resources should be kept. |  |
+| [custom_roles](outputs.tf#L191) | Organization-level custom roles. |  |
+| [kms_protection_level](outputs.tf#L196) | KMS protection level. |  |
+| [outputs_bucket](outputs.tf#L201) | GCS bucket where generated output files are stored. |  |
+| [project_ids](outputs.tf#L206) | Projects created by this stage. |  |
+| [providers](outputs.tf#L216) | Terraform provider files for this stage and dependent stages. | ✓ |
+| [service_accounts](outputs.tf#L223) | Automation service accounts created by this stage. |  |
+| [tfvars](outputs.tf#L241) | Terraform variable files for the following stages. | ✓ |
+| [workforce_identity_pool](outputs.tf#L247) | Workforce Identity Federation pool. |  |
+| [workload_identity_pool](outputs.tf#L256) | Workload Identity Federation pool and providers. |  |
 <!-- END TFDOC -->
