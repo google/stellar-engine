@@ -638,7 +638,6 @@ Foundational bootstrap and landing zone code lives under `fast/stages` and `fast
   - **secret-manager**
   - **secure-source-manager-instance**
   - **service-directory**
-  - **source-repository**
   - **spanner-instance**
   - **spanner-instance-se**
   - **vpc-sc**
