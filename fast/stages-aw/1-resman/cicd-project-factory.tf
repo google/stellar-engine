@@ -98,7 +98,8 @@ module "branch-pf-dev-sa-cicd" {
     : {}
   )
   project_id   = var.automation.project_id
-  name         = "dev-resman-pf-cicd-1"
+  name         = "resman-pf-cicd-1"
+  prefix       = "dev"
   display_name = "Terraform CI/CD project factory development service account."
   iam = (
     each.value.type == "ssm"
@@ -146,7 +147,8 @@ module "branch-pf-prod-sa-cicd" {
     : {}
   )
   project_id   = var.automation.project_id
-  name         = "prod-resman-pf-cicd-1"
+  name         = "resman-pf-cicd-1"
+  prefix       = "prod"
   display_name = "Terraform CI/CD project factory production service account."
   iam = (
     each.value.type == "ssm"
@@ -196,7 +198,8 @@ module "branch-pf-dev-r-sa-cicd" {
     : {}
   )
   project_id   = var.automation.project_id
-  name         = "dev-resman-pf-cicd-1r"
+  name         = "resman-pf-cicd-1r"
+  prefix       = "dev"
   display_name = "Terraform CI/CD project factory development service account (read-only)."
   iam = (
     each.value.type == "ssm"
@@ -236,7 +239,8 @@ module "branch-pf-prod-r-sa-cicd" {
     : {}
   )
   project_id   = var.automation.project_id
-  name         = "prod-resman-pf-cicd-1r"
+  name         = "resman-pf-cicd-1r"
+  prefix       = "prod"
   display_name = "Terraform CI/CD project factory production service account (read-only)."
   iam = (
     each.value.type == "ssm"

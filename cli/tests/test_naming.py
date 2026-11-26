@@ -61,7 +61,11 @@ def test_stage0_names():
 
 def test_stage0_names_match_automation(repo):
     main = _bootstrap_text(repo, "main.tf")
-    assert 'prefix = join("-", compact([var.prefix, "prod"]))' in main
+    assert 'environment = "prod"' in main
+    assert (
+        'prefix      = join("-", compact([var.prefix, local.environment]))'
+        in main
+    )
     automation = _bootstrap_text(repo, "automation.tf")
     assert f'name                    = "{naming.AUTOMATION_PROJECT_NAME}"' in (
         automation

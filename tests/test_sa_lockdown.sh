@@ -216,12 +216,12 @@ assert_contains "usage text lists envs as a valid name" \
   " envs " "$LOCKDOWN_OUTPUT"
 
 # 8. The CI/CD account IDs are not valid names, so the script never disables
-# a "-1" or "-1r" account.
-run_lockdown --sa "resman-1"
+# a "-cicd-1" or "-cicd-1r" account.
+run_lockdown --sa "prod-resman-cicd-1"
 assert_equals "--sa with a CI/CD account ID exits with status 1" \
   "1" "$LOCKDOWN_STATUS"
 assert_contains "--sa with a CI/CD account ID reports it" \
-  "Invalid names provided: resman-1" "$LOCKDOWN_OUTPUT"
+  "Invalid names provided: prod-resman-cicd-1" "$LOCKDOWN_OUTPUT"
 assert_equals "--sa with a CI/CD account ID makes no gcloud call" \
   "" "$LOCKDOWN_CALLS"
 
@@ -236,7 +236,7 @@ cat > "${ENVS_DIR}/1-resman.auto.tfvars.json" << EOF
   "service_accounts": {
     "envs": "pfx-prod-resman-envs-0@${ENVS_DOMAIN}",
     "networking": "pfx-prod-resman-net-0@${ENVS_DOMAIN}",
-    "unlisted": "pfx-prod-resman-net-1@${ENVS_DOMAIN}"
+    "unlisted": "prod-resman-net-cicd-1@${ENVS_DOMAIN}"
   }
 }
 EOF

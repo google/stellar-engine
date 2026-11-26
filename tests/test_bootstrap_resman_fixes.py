@@ -39,6 +39,13 @@ def _render_workflow_template(content: str) -> str:
         rendered,
     )
     rendered = re.sub(
+        r"[ \t]*%\{\s*~?\s*if branch != null\s*~?\s*\}\n"
+        r"([\s\S]*?)"
+        r"[ \t]*%\{\s*~?\s*endif\s*~?\s*\}\n?",
+        r"\1",
+        rendered,
+    )
+    rendered = re.sub(
         r"[ \t]*%\{\s*~?\s*for f in tf_var_files\s*~?\s*\}\n"
         r"([\s\S]*?)"
         r"[ \t]*%\{\s*~?\s*endfor\s*~?\s*\}\n?",
@@ -57,6 +64,8 @@ def _render_workflow_template(content: str) -> str:
     )
     replacements = {
         "${stage_name}": "1-resman",
+        "${branch}": "main",
+        "${project_id}": "prefix-prod-iac-core-0",
         "${service_accounts.apply}": "resman@example.iam.gserviceaccount.com",
         "${service_accounts.plan}": "resman-r@example.iam.gserviceaccount.com",
         "${identity_provider}": (
@@ -257,7 +266,7 @@ class TestBootstrapResmanFixes(unittest.TestCase):
         unrendered_var_re = re.compile(r"(?<!\$)\$\{[^{}]+\}")
         for tpl_dir in _TEMPLATE_DIRS:
             tpl_paths = sorted(tpl_dir.glob("workflow-*.yaml"))
-            self.assertEqual(len(tpl_paths), 3)
+            self.assertEqual(len(tpl_paths), 4)
             for tpl_path in tpl_paths:
                 with self.subTest(
                     rendered_template=str(tpl_path.relative_to(_REPO_ROOT))
@@ -278,7 +287,7 @@ class TestBootstrapResmanFixes(unittest.TestCase):
                     )
                     rendered = _render_workflow_template(raw)
                     parsed = yaml.safe_load(rendered)
-                    self.assertIsInstance(parsed, dict)
+                    self.assertIsInstance(parsed, (dict, list))
                     self.assertTrue(parsed)
 
 

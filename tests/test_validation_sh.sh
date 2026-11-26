@@ -171,7 +171,7 @@ ENVS_SA="pfx-prod-resman-envs-0@${ENVS_DOMAIN}"
 # The first five IDs are deployment accounts that sa_lockdown.sh disables. The
 # other IDs are CI/CD accounts and an unrelated account, which stay enabled.
 ENVS_CHECKED_IDS="pfx-bootstrap-0 pfx-resman-0 pfx-prod-resman-net-0 pfx-security-0 pfx-prod-resman-envs-0"
-ENVS_SKIPPED_IDS="pfx-bootstrap-1 pfx-bootstrap-1r pfx-resman-1 pfx-resman-1r pfx-prod-resman-net-1 pfx-prod-resman-net-1r pfx-prod-teams-alpha-1 pfx-app-runtime"
+ENVS_SKIPPED_IDS="prod-bootstrap-cicd-1 prod-bootstrap-cicd-1r prod-resman-cicd-1 prod-resman-cicd-1r prod-resman-net-cicd-1 prod-resman-net-cicd-1r prod-teams-alpha-cicd-1 pfx-app-runtime"
 export MOCK_SA_IDS="${ENVS_CHECKED_IDS} ${ENVS_SKIPPED_IDS}"
 export MOCK_ENABLED_SA_IDS="${ENVS_SKIPPED_IDS}"
 
@@ -403,11 +403,11 @@ LOCKDOWN_IDS=(
 # Accounts in the same project that sa_lockdown.sh does not cover, such as the
 # CI/CD accounts. They stay enabled in every test.
 OTHER_IDS=(
-  pfx-bootstrap-1 pfx-bootstrap-1r pfx-resman-1 pfx-resman-1r
-  pfx-prod-resman-net-1 pfx-prod-resman-net-1r
-  pfx-prod-resman-sec-1 pfx-prod-resman-sec-1r
-  pfx-dev-resman-dp-1 pfx-prod-resman-dp-1r
-  pfx-dev-pf-resman-pf-1 pfx-prod-resman-pf-1r
+  prod-bootstrap-cicd-1 prod-bootstrap-cicd-1r prod-resman-cicd-1 prod-resman-cicd-1r
+  prod-resman-net-cicd-1 prod-resman-net-cicd-1r
+  prod-resman-sec-cicd-1 prod-resman-sec-cicd-1r
+  dev-resman-dp-cicd-1 prod-resman-dp-cicd-1r
+  dev-resman-pf-cicd-1 prod-resman-pf-cicd-1r
   pfx-billing-export pfx-app-runtime
 )
 

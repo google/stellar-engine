@@ -345,13 +345,33 @@ variable "team_folders" {
     iam_by_principals        = map(list(string))
     impersonation_principals = list(string)
     cicd = optional(object({
-      branch            = string
-      identity_provider = string
+      branch            = optional(string)
+      identity_provider = optional(string)
       name              = string
       type              = string
     }))
   }))
   default = null
+  validation {
+    condition = alltrue([
+      for k, v in coalesce(var.team_folders, {}) :
+      try(v.cicd, null) == null || (
+        try(v.cicd.identity_provider, null) != null
+        ||
+        try(v.cicd.type, null) == "ssm"
+      )
+    ])
+    error_message = "Non-null team CI/CD repositories need a non-null provider unless type is 'ssm'."
+  }
+  validation {
+    condition = alltrue([
+      for k, v in coalesce(var.team_folders, {}) :
+      try(v.cicd, null) == null || (
+        contains(["github", "gitlab", "ssm"], coalesce(try(v.cicd.type, null), "null"))
+      )
+    ])
+    error_message = "Invalid team CI/CD repository type, supported types: 'github' 'gitlab' or 'ssm'."
+  }
   validation {
     condition = (
       !contains(["IL4", "IL5"], coalesce(var.assured_workloads.regime, ""))

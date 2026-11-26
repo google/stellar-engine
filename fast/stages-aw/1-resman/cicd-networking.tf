@@ -63,7 +63,8 @@ module "branch-network-sa-cicd" {
     : {}
   )
   project_id   = var.automation.project_id
-  name         = "prod-resman-net-cicd-1"
+  name         = "resman-net-cicd-1"
+  prefix       = "prod"
   display_name = "Terraform CI/CD stage 2 networking service account."
   iam = (
     each.value.type == "ssm"
@@ -113,7 +114,8 @@ module "branch-network-r-sa-cicd" {
     : {}
   )
   project_id   = var.automation.project_id
-  name         = "prod-resman-net-cicd-1r"
+  name         = "resman-net-cicd-1r"
+  prefix       = "prod"
   display_name = "Terraform CI/CD stage 2 networking service account (read-only)."
   iam = (
     each.value.type == "ssm"

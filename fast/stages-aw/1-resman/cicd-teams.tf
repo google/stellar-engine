@@ -57,7 +57,8 @@ module "branch-teams-team-sa-cicd" {
     : {}
   )
   project_id   = var.automation.project_id
-  name         = "prod-teams-${each.key}-cicd-1"
+  name         = "teams-${each.key}-cicd-1"
+  prefix       = "prod"
   display_name = "Terraform CI/CD team ${each.key} service account."
   iam = (
     each.value.cicd.type == "ssm"

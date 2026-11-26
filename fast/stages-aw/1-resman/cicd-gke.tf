@@ -98,7 +98,8 @@ module "branch-gke-dev-sa-cicd" {
     : {}
   )
   project_id   = var.automation.project_id
-  name         = "dev-resman-gke-cicd-1"
+  name         = "resman-gke-cicd-1"
+  prefix       = "dev"
   display_name = "Terraform CI/CD GKE development service account."
   iam = (
     each.value.type == "ssm"
@@ -146,7 +147,8 @@ module "branch-gke-prod-sa-cicd" {
     : {}
   )
   project_id   = var.automation.project_id
-  name         = "prod-resman-gke-cicd-1"
+  name         = "resman-gke-cicd-1"
+  prefix       = "prod"
   display_name = "Terraform CI/CD GKE production service account."
   iam = (
     each.value.type == "ssm"
@@ -196,7 +198,8 @@ module "branch-gke-dev-r-sa-cicd" {
     : {}
   )
   project_id   = var.automation.project_id
-  name         = "dev-resman-gke-cicd-1r"
+  name         = "resman-gke-cicd-1r"
+  prefix       = "dev"
   display_name = "Terraform CI/CD gke multitenant development service account (read-only)."
   iam = (
     each.value.type == "ssm"
@@ -236,7 +239,8 @@ module "branch-gke-prod-r-sa-cicd" {
     : {}
   )
   project_id   = var.automation.project_id
-  name         = "prod-resman-gke-cicd-1r"
+  name         = "resman-gke-cicd-1r"
+  prefix       = "prod"
   display_name = "Terraform CI/CD gke multitenant production service account (read-only)."
   iam = (
     each.value.type == "ssm"
