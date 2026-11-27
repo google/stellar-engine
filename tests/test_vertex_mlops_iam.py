@@ -28,6 +28,7 @@ _CLOUDBUILD = "module.project.service_agents.cloudbuild.iam_email"
 # Roles that stay on the project. A new entry needs a comment in main.tf that
 # states why the role cannot be bound to a resource.
 _PROJECT_ROLES = {
+    "roles/aiplatform.user",
     "roles/artifactregistry.reader",
     "roles/bigquery.jobUser",
     "roles/bigquery.user",
@@ -110,13 +111,19 @@ class TestVertexMlopsIam(unittest.TestCase):
             self.vertex_tf, 'resource "google_workbench_instance" "playground"'
         )
         self.assertRegex(
-            instance, r"depends_on\s*=\s*\[\s*module\.project,?\s*\]"
+            instance,
+            r"depends_on\s*=\s*\[[\s\S]*\bmodule\.project\b[\s\S]*\]",
+        )
+        self.assertRegex(
+            instance,
+            r"depends_on\s*=\s*\[[\s\S]*"
+            r"\bgoogle_compute_subnetwork_iam_member\.notebooks_subnet_user\b"
+            r"[\s\S]*\]",
         )
 
     def test_project_bindings_hold_no_scoped_role(self):
         project_bindings = (
             _argument(self.project, "iam_bindings_additive"),
-            _argument(self.project, "iam"),
             _block(
                 self.main_tf,
                 'resource "google_project_iam_member" "service_permissions"',
@@ -127,17 +134,53 @@ class TestVertexMlopsIam(unittest.TestCase):
                 self.assertNotIn(role, binding)
 
     def test_project_roles_are_the_reviewed_set(self):
-        iam = _argument(self.project, "iam")
+        bindings = _bindings(_argument(self.project, "iam_bindings_additive"))
         self.assertEqual(
-            set(re.findall(r'\n    "(roles/[\w.]+)"\s*=', iam)), _PROJECT_ROLES
+            {role.strip('"') for _, role in bindings.values()}, _PROJECT_ROLES
         )
         self.assertEqual(
-            _bindings(_argument(self.project, "iam_bindings_additive")),
+            bindings,
             {
                 "aiplatform-user-mlops": (_MLOPS, '"roles/aiplatform.user"'),
                 "aiplatform-user-notebook": (
                     _NOTEBOOK,
                     '"roles/aiplatform.user"',
+                ),
+                "artifactregistry-reader-mlops": (
+                    _MLOPS,
+                    '"roles/artifactregistry.reader"',
+                ),
+                "bigquery-job-user-mlops": (
+                    _MLOPS,
+                    '"roles/bigquery.jobUser"',
+                ),
+                "bigquery-job-user-notebook": (
+                    _NOTEBOOK,
+                    '"roles/bigquery.jobUser"',
+                ),
+                "bigquery-user-mlops": (_MLOPS, '"roles/bigquery.user"'),
+                "bigquery-user-notebook": (_NOTEBOOK, '"roles/bigquery.user"'),
+                "cloudbuild-builds-editor-mlops": (
+                    _MLOPS,
+                    '"roles/cloudbuild.builds.editor"',
+                ),
+                "cloudfunctions-invoker-mlops": (
+                    _MLOPS,
+                    '"roles/cloudfunctions.invoker"',
+                ),
+                "dataflow-developer-mlops": (
+                    _MLOPS,
+                    '"roles/dataflow.developer"',
+                ),
+                "dataflow-worker-mlops": (_MLOPS, '"roles/dataflow.worker"'),
+                "monitoring-metric-writer-mlops": (
+                    _MLOPS,
+                    '"roles/monitoring.metricWriter"',
+                ),
+                "run-invoker-mlops": (_MLOPS, '"roles/run.invoker"'),
+                "serviceusage-consumer-mlops": (
+                    _MLOPS,
+                    '"roles/serviceusage.serviceUsageConsumer"',
                 ),
             },
         )
@@ -152,14 +195,19 @@ class TestVertexMlopsIam(unittest.TestCase):
         )
 
     def test_every_project_role_states_why_it_stays(self):
-        iam = _argument(self.project, "iam").splitlines()
-        for index, line in enumerate(iam):
-            if not re.match(r'\s+"roles/', line):
+        lines = _argument(self.project, "iam_bindings_additive").splitlines()
+        for index, line in enumerate(lines):
+            if not re.match(r"\s{4}[\w-]+\s*=\s*\{$", line):
                 continue
-            # A role may share the comment of the role right above it.
-            previous = iam[index - 1].strip()
-            if re.match(r'"roles/[\w.]+"\s*=\s*\[.*\]$', previous):
-                previous = iam[index - 2].strip()
+            # A binding may share the comment of the binding right above it.
+            previous = lines[index - 1].strip()
+            if previous == "}":
+                cursor = index - 2
+                while cursor >= 0 and not re.match(
+                    r"\s{4}[\w-]+\s*=\s*\{$", lines[cursor]
+                ):
+                    cursor -= 1
+                previous = lines[cursor - 1].strip() if cursor > 0 else ""
             self.assertTrue(previous.startswith("#"), msg=line)
 
     def test_storage_roles_are_granted_on_the_blueprint_buckets(self):
@@ -269,9 +317,12 @@ class TestVertexMlopsIam(unittest.TestCase):
     def test_resource_grants_are_never_authoritative(self):
         # Authoritative arguments and resources would remove grants that
         # other configurations manage on the same resources.
+        self.assertNotIn("google_project_iam_binding", self.main_tf)
+        self.assertNotIn("google_project_iam_policy", self.main_tf)
         self.assertNotIn("google_service_account_iam_binding", self.main_tf)
         self.assertNotIn("google_service_account_iam_policy", self.main_tf)
         headers = (
+            (self.main_tf, 'module "project"'),
             (self.main_tf, 'module "gcs-bucket"'),
             (self.main_tf, 'module "gcs-bucket-cloudbuild"'),
             (self.main_tf, 'module "bq-dataset"'),

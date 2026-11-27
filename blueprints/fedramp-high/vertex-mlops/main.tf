@@ -22,25 +22,10 @@ locals {
 
   shared_vpc_project = var.network_config.network_project_id
 
-  shared_vpc_bindings = {
-    "roles/compute.networkUser" = [
-      "robot-df", "notebooks"
-    ]
-  }
-
-  shared_vpc_role_members = {
-    robot-df  = module.project.service_agents.dataflow.iam_email
-    notebooks = module.project.service_agents.notebooks.iam_email
-  }
-
-  # reassemble in a format suitable for for_each
-  shared_vpc_bindings_map = {
-    for binding in flatten([
-      for role, members in local.shared_vpc_bindings : [
-        for member in members : { role = role, member = member }
-      ]
-    ]) : "${binding.role}-${binding.member}" => binding
-  }
+  attach_shared_vpc = coalesce(
+    var.network_config.attach,
+    var.project_config.billing_account_id != null
+  )
 
   # Cloud Storage roles are granted on the buckets this blueprint creates
   # instead of on the project, so they do not reach any other bucket.
@@ -124,11 +109,13 @@ module "project" {
   name            = var.project_config.project_id
   parent          = var.project_config.parent
   billing_account = var.project_config.billing_account_id
+  project_reuse   = var.project_config.billing_account_id == null ? {} : null
+  # The roles below stay on the project. Each comment states why the role
+  # cannot be bound to a resource that this blueprint creates. Additive
+  # bindings preserve pre-existing role grants on shared tenant projects.
   iam_bindings_additive = {
-    # we manage aiplatform.user additively since it is also granted to
-    # the vertex-shtune service agent by the project module
-    # it stays on the project since pipelines, jobs, models and endpoints are
-    # created at run time, so there is no resource to bind it to
+    # aiplatform.user stays on the project since pipelines, jobs, models and
+    # endpoints are created at run time, so there is no resource to bind it to.
     aiplatform-user-mlops = {
       member = module.service-account-mlops.iam_email
       role   = "roles/aiplatform.user"
@@ -137,39 +124,63 @@ module "project" {
       member = module.service-account-notebook.iam_email
       role   = "roles/aiplatform.user"
     }
-  }
-  # The roles below stay on the project. Each comment states why the role
-  # cannot be bound to a resource that this blueprint creates.
-  iam = {
     # Artifact Registry repositories are created by the workload, not here.
-    "roles/artifactregistry.reader" = [module.service-account-mlops.iam_email]
+    artifactregistry-reader-mlops = {
+      member = module.service-account-mlops.iam_email
+      role   = "roles/artifactregistry.reader"
+    }
     # BigQuery jobs run in the project, so job creation is project-scoped.
-    "roles/bigquery.jobUser" = [
-      module.service-account-mlops.iam_email,
-      module.service-account-notebook.iam_email
-    ]
+    bigquery-job-user-mlops = {
+      member = module.service-account-mlops.iam_email
+      role   = "roles/bigquery.jobUser"
+    }
+    bigquery-job-user-notebook = {
+      member = module.service-account-notebook.iam_email
+      role   = "roles/bigquery.jobUser"
+    }
     # Read sessions and dataset creation are project-scoped permissions.
-    "roles/bigquery.user" = [
-      module.service-account-mlops.iam_email,
-      module.service-account-notebook.iam_email
-    ]
+    bigquery-user-mlops = {
+      member = module.service-account-mlops.iam_email
+      role   = "roles/bigquery.user"
+    }
+    bigquery-user-notebook = {
+      member = module.service-account-notebook.iam_email
+      role   = "roles/bigquery.user"
+    }
     # Cloud Build builds have no resource-level IAM policy.
-    "roles/cloudbuild.builds.editor" = [
-      module.service-account-mlops.iam_email,
-    ]
+    cloudbuild-builds-editor-mlops = {
+      member = module.service-account-mlops.iam_email
+      role   = "roles/cloudbuild.builds.editor"
+    }
     # Cloud Functions are created by the workload, not here.
-    "roles/cloudfunctions.invoker" = [module.service-account-mlops.iam_email]
+    cloudfunctions-invoker-mlops = {
+      member = module.service-account-mlops.iam_email
+      role   = "roles/cloudfunctions.invoker"
+    }
     # Dataflow jobs and workers are authorized on the project only.
-    "roles/dataflow.developer" = [module.service-account-mlops.iam_email]
-    "roles/dataflow.worker"    = [module.service-account-mlops.iam_email]
+    dataflow-developer-mlops = {
+      member = module.service-account-mlops.iam_email
+      role   = "roles/dataflow.developer"
+    }
+    dataflow-worker-mlops = {
+      member = module.service-account-mlops.iam_email
+      role   = "roles/dataflow.worker"
+    }
     # Metric writes are authorized on the project only.
-    "roles/monitoring.metricWriter" = [module.service-account-mlops.iam_email]
+    monitoring-metric-writer-mlops = {
+      member = module.service-account-mlops.iam_email
+      role   = "roles/monitoring.metricWriter"
+    }
     # Cloud Run services are created by the workload, not here.
-    "roles/run.invoker" = [module.service-account-mlops.iam_email]
+    run-invoker-mlops = {
+      member = module.service-account-mlops.iam_email
+      role   = "roles/run.invoker"
+    }
     # Service usage is authorized on the consumer project only.
-    "roles/serviceusage.serviceUsageConsumer" = [
-      module.service-account-mlops.iam_email,
-    ]
+    serviceusage-consumer-mlops = {
+      member = module.service-account-mlops.iam_email
+      role   = "roles/serviceusage.serviceUsageConsumer"
+    }
   }
   labels = var.labels
 
@@ -203,8 +214,10 @@ module "project" {
     "storage.googleapis.com",
     "storage-component.googleapis.com"
   ]
-  shared_vpc_service_config = local.shared_vpc_project == null ? null : {
-    attach       = true
+  shared_vpc_service_config = local.shared_vpc_project == null || !local.attach_shared_vpc ? {
+    host_project             = tostring(null)
+    service_agent_subnet_iam = {}
+    } : {
     host_project = local.shared_vpc_project
     # roles/compute.networkUser for the Notebooks service agent is granted on
     # the subnet the Workbench instances use instead of on the host project.
@@ -212,6 +225,18 @@ module "project" {
       "${var.region}/${var.network_config.subnetwork_name}" = ["notebooks"]
     }
   }
+}
+
+# Grant subnet access directly when reusing a pre-attached project so Terraform
+# does not require org-level compute.xpnAdmin or detach on destroy.
+resource "google_compute_subnetwork_iam_member" "notebooks_subnet_user" {
+  count      = local.attach_shared_vpc ? 0 : 1
+  project    = var.network_config.network_project_id
+  region     = var.region
+  subnetwork = var.network_config.subnetwork_name
+  role       = "roles/compute.networkUser"
+  member     = module.project.service_agents.notebooks.iam_email
+  depends_on = [module.project]
 }
 
 module "service-account-mlops" {
