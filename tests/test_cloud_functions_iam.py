@@ -94,8 +94,8 @@ class TestCloudFunctionsIam(unittest.TestCase):
         self.assertRegex(grant, r'\n\s*role\s*=\s*"roles/run\.invoker"\n')
         self.assertRegex(grant, r"\n\s*member\s*=\s*" + _RUNNER + r"\n")
 
-    def test_invoker_grant_waits_for_the_gcloud_deployment(self):
-        # The gcloud deployment creates the Cloud Run service, so a grant
+    def test_invoker_grant_waits_for_the_function_deployment(self):
+        # The function module creates the Cloud Run service, so a grant
         # issued before it fails with a not found error.
         grant = _top_block(
             self.main_tf,
@@ -103,7 +103,7 @@ class TestCloudFunctionsIam(unittest.TestCase):
         )
         self.assertRegex(
             grant,
-            r"depends_on\s*=\s*\[null_resource\.cloud_function_deploy\]",
+            r"depends_on\s*=\s*\[module\.cloud-function\]",
         )
 
     def test_service_name_follows_the_cloud_run_naming_rules(self):
@@ -135,6 +135,19 @@ class TestCloudFunctionsIam(unittest.TestCase):
         )
         self.assertIsNotNone(grant)
         self.assertRegex(grant.group(1), _RUNNER)
+
+    def test_function_build_uses_dedicated_runner_and_waits_for_iam(self):
+        fn_module = _top_block(self.main_tf, 'module "cloud-function"')
+        self.assertRegex(
+            fn_module,
+            r"\n\s*build_service_account\s*=\s*module\.service-account-runner\.id\n",
+        )
+        depends = re.search(r"depends_on\s*=\s*\[([\s\S]*?)\]", fn_module)
+        self.assertIsNotNone(depends)
+        self.assertIn("google_project_iam_member.cloud_build", depends.group(1))
+        self.assertIn(
+            "google_project_iam_member.logging_log_writer", depends.group(1)
+        )
 
     def test_outputs_do_not_reference_removed_grants(self):
         outputs_tf = (_BLUEPRINT_DIR / "outputs.tf").read_text(encoding="utf-8")
