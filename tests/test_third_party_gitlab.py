@@ -12,7 +12,7 @@
 # See the License for the specific language governing permissions and
 # limitations under the License.
 
-"""Checks third-party GitLab blueprint disk wiring."""
+"""Checks third-party GitLab blueprint disk and Shared VPC wiring."""
 
 import pathlib
 import re
@@ -30,11 +30,22 @@ def _block(text, header):
     return match.group(0)
 
 
+def _argument(block, name):
+    """Returns the map assigned to a first-level argument of a block."""
+    match = re.search(
+        r"\n  " + re.escape(name) + r"\s*=[^\n]*\{\n[\s\S]*?\n  \}", block
+    )
+    if match is None:
+        raise AssertionError(f"Argument not found: {name}")
+    return match.group(0)
+
+
 class TestThirdPartyGitlab(unittest.TestCase):
     def setUp(self):
         self.gitlab_tf = (_BLUEPRINT_DIR / "gitlab.tf").read_text(
             encoding="utf-8"
         )
+        self.main_tf = (_BLUEPRINT_DIR / "main.tf").read_text(encoding="utf-8")
 
     def test_gitlab_instance_wires_attached_disks_from_local(self):
         locals_block = _block(self.gitlab_tf, "locals")
@@ -47,6 +58,22 @@ class TestThirdPartyGitlab(unittest.TestCase):
         self.assertRegex(
             instance_block,
             r"\n  attached_disks\s*=\s*local\.gitlab_attached_disks\n",
+        )
+
+    def test_shared_vpc_service_config_uses_service_agent_iam(self):
+        project_block = _block(self.main_tf, 'module "project"')
+        shared_vpc = _argument(project_block, "shared_vpc_service_config")
+        for removed in ("attach", "service_identity_iam"):
+            self.assertNotRegex(shared_vpc, rf"\b{removed}\s*=")
+        self.assertRegex(
+            shared_vpc,
+            r"\bservice_agent_iam\s*=\s*\([\s\S]*?"
+            r'"roles/compute\.networkUser"\s*=\s*\[\s*'
+            r'"cloudservices",\s*"compute"\s*\]',
+        )
+        self.assertRegex(
+            shared_vpc,
+            r"\bnetwork_users\s*=\s*\([\s\S]*?var\.admin_principals",
         )
 
 
