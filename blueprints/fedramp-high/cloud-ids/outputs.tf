@@ -18,7 +18,7 @@ output "ids_name" {
 }
 
 output "ids_private_ip_range_name" {
-  description = "The private IP range name for the IDS."
+  description = "The private IP range name created for the IDS, or null when create_service_networking_connection is false."
   value       = module.cloud-ids.ids_private_ip_range_name
 }
 
