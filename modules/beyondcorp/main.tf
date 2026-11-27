@@ -31,6 +31,7 @@ resource "google_project_service" "required_apis" {
   for_each = toset([
     "accesscontextmanager.googleapis.com",
     "cloudresourcemanager.googleapis.com",
+    "compute.googleapis.com",
     "iap.googleapis.com",
   ])
   project = var.project_id
@@ -65,6 +66,8 @@ resource "google_compute_backend_service" "iap_backend" {
     oauth2_client_id     = var.oauth_client_id
     oauth2_client_secret = var.oauth_client_secret
   }
+
+  depends_on = [google_project_service.required_apis]
 }
 
 # IAM Binding for IAP Secured Resources
