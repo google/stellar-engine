@@ -39,7 +39,8 @@ data "google_kms_crypto_key" "default" {
 }
 
 data "google_storage_project_service_account" "gcs_account_main_project" {
-  project = var.main_project_id
+  project    = var.main_project_id
+  depends_on = [google_project_service.datafusion_apis]
 }
 
 resource "google_project_service" "datafusion_apis" {
@@ -48,6 +49,7 @@ resource "google_project_service" "datafusion_apis" {
     "cloudresourcemanager.googleapis.com",
     "datafusion.googleapis.com",
     "dataproc.googleapis.com",
+    "storage.googleapis.com",
   ])
 
   project            = var.main_project_id
@@ -89,15 +91,18 @@ module "datafusion" {
   name                     = var.name
   region                   = var.region
   project_id               = var.main_project_id
-  network                  = data.google_compute_network.network.self_link
+  network                  = data.google_compute_network.network.id
   subnet                   = data.google_compute_subnetwork.subnetwork.self_link
   firewall_create          = false
   landing_project_id       = var.network_project_id
   dataproc_service_account = google_service_account.datafusion_sa.email
   private_instance         = true
   kms_key                  = data.google_kms_crypto_key.default.id
+  connection_type          = var.connection_type
+  ip_allocation            = var.ip_allocation
   ip_allocation_create     = false
   network_peering          = false
+  unreachable_cidr_block   = var.unreachable_cidr_block
 
   depends_on = [
     google_project_service.datafusion_apis,
