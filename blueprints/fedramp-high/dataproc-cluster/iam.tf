@@ -19,22 +19,25 @@ resource "google_project_iam_member" "worker" {
 }
 
 resource "google_project_iam_member" "dataproc_service_agent" {
-  project = var.main_project_id
-  role    = "roles/dataproc.serviceAgent"
-  member  = "serviceAccount:service-${data.google_project.current.number}@dataproc-accounts.iam.gserviceaccount.com"
+  project    = var.main_project_id
+  role       = "roles/dataproc.serviceAgent"
+  member     = "serviceAccount:service-${data.google_project.current.number}@dataproc-accounts.iam.gserviceaccount.com"
+  depends_on = [time_sleep.dataproc_agent_propagation]
 }
 
 resource "google_project_iam_member" "dataproc_network_user" {
-  project = var.network_project_id
-  role    = "roles/compute.networkUser"
-  member  = "serviceAccount:service-${data.google_project.current.number}@dataproc-accounts.iam.gserviceaccount.com"
+  project    = var.network_project_id
+  role       = "roles/compute.networkUser"
+  member     = "serviceAccount:service-${data.google_project.current.number}@dataproc-accounts.iam.gserviceaccount.com"
+  depends_on = [time_sleep.dataproc_agent_propagation]
 }
 
 # Required for delete
 resource "google_project_iam_member" "dataproc_compute_viewer" {
-  project = var.main_project_id
-  role    = "roles/compute.viewer"
-  member  = "serviceAccount:service-${data.google_project.current.number}@dataproc-accounts.iam.gserviceaccount.com"
+  project    = var.main_project_id
+  role       = "roles/compute.viewer"
+  member     = "serviceAccount:service-${data.google_project.current.number}@dataproc-accounts.iam.gserviceaccount.com"
+  depends_on = [time_sleep.dataproc_agent_propagation]
 }
 
 resource "google_kms_crypto_key_iam_member" "dataproc_kms" {
@@ -47,4 +50,5 @@ resource "google_kms_crypto_key_iam_member" "dataproc_kms" {
   crypto_key_id = data.google_kms_crypto_key.default.id
   role          = "roles/cloudkms.cryptoKeyEncrypterDecrypter"
   member        = each.value
+  depends_on    = [time_sleep.dataproc_agent_propagation]
 }
