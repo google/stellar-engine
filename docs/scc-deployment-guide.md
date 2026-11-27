@@ -12,29 +12,29 @@ Review the Google Cloud Security Command Center documentation before activating 
 
 ## 2. Grant IAM permissions
 
-Grant the required organization-level IAM roles before activating Security Command Center.
+Ensure the activating user belongs to the Stellar Engine organization groups provisioned in Stage `0-bootstrap` (`0-bootstrap/organization-iam.tf`) that hold the required Security Command Center activation and organization administration roles:
 
-1. Open [IAM and Admin](https://console.cloud.google.com/iam-admin/iam) in the Google Cloud console.
+1. Open [IAM and Admin](https://console.cloud.google.com/iam-admin/iam) in the Google Cloud console or review `fast/stages-aw/0-bootstrap/organization-iam.tf`.
 2. Select your organization in the **Project Selector**.
-3. Add your user account to the Google Cloud groups that hold the required Security Command Center activation roles, as documented in [Set Up Permissions](https://cloud.google.com/security-command-center/docs/activate-scc-for-an-organization#set_up_permissions).
+3. Confirm that your activating account belongs to both `gcp-security-admins@<domain>` (which holds `roles/securitycenter.admin`, `roles/iam.securityReviewer`, and `roles/logging.admin` at the organization level) and `gcp-organization-admins@<domain>` (which holds `roles/resourcemanager.organizationAdmin` and organization IAM administration permissions needed during initial activation), as documented in [Set Up Permissions](https://cloud.google.com/security-command-center/docs/activate-scc-for-an-organization#set_up_permissions).
 
 ## 3. Modify service usage policy
 
-Apply this policy override only when evaluating Security Command Center in an IL5 environment, because Security Command Center is not yet approved for the IL5 compliance regime.
+Apply this policy update only when evaluating Security Command Center in an IL5 environment where `gcp.restrictServiceUsage` blocks unapproved APIs, because Security Command Center is not yet approved for IL5 production workloads. Assured Workloads attaches `gcp.restrictServiceUsage` directly on `StellarEngine-<prefix>` under the organization with **Replace** enforcement, and Stage 0 excludes it from folder-mode policy management via `local.aw_managed_policies` in `fast/stages-aw/0-bootstrap/organization.tf`; review the [Assured Workloads operations guide](./assured-workloads-operations.md) before modifying enclave-level policies.
 
-Allow the Security Command Center APIs on the **StellarEngine-\<prefix\>** folder under the Restrict Resource Service Usage organization policy:
+Never switch `StellarEngine-<prefix>` to **Merge with Parent**, which merges any organization-level `gcp.restrictServiceUsage` policy into the IL5 enclave, and never replace its existing rule with a blank list, which wipes out the enclave's Assured Workloads allowed services. Keep **Replace** on `StellarEngine-<prefix>` and append the Security Command Center APIs to its existing **Allow** list, matching how `scripts/allow_bq.sh` preserves existing `listPolicy.allowedValues` before appending, or scope the exception to a dedicated child folder under `StellarEngine-<prefix>` where **Merge with Parent** inherits the enclave allowlist:
 
 1. Open [Restrict Resource Service Usage](https://console.cloud.google.com/iam-admin/orgpolicies/gcp-restrictServiceUsage) in the Google Cloud console.
-2. Select the **StellarEngine-\<prefix\>** folder in the **Project Selector**.
-3. Click **Manage Policy**.
-4. Verify that the policy source remains set to **Override Parent's Policy** and policy enforcement remains set to **Replace** instead of **Merge with Parent**.
-5. Scroll to the **Rules** section and expand the **Allow** list.
+2. Select the **StellarEngine-\<prefix\>** folder in the **Project Selector**, or select a dedicated child folder under `StellarEngine-<prefix>` to scope the exception narrowly.
+3. Click **Manage Policy** and verify the existing allowed services rule on the folder before making changes.
+4. On `StellarEngine-<prefix>`, keep **Override Parent's Policy** with **Policy enforcement** set to **Replace** instead of **Merge with Parent** and retain every existing Assured Workloads entry in the **Allow** list; on a dedicated child folder under `StellarEngine-<prefix>`, select **Override Parent's Policy** with **Policy enforcement** set to **Merge with Parent** so it inherits the `StellarEngine-<prefix>` allowlist.
+5. Scroll to the **Rules** section and expand the existing **Allow** list without removing existing entries.
 6. Click **Add Value** twice.
 7. Enter these API service names into the two text fields:
    - `securitycenter.googleapis.com`
    - `securitycentermanagement.googleapis.com`
 8. Click **Done**.
-9. Click **Set Policy**.
+9. Click **Set Policy**, and record the approved exception in your compliance drift log per the [Assured Workloads operations guide](./assured-workloads-operations.md).
 
 ## 4. Activate Security Command Center
 
