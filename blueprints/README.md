@@ -50,6 +50,8 @@ For more information, please see the individual README files in each blueprint's
 |  [VPC Peering Project](./stand-alone/vpc-peering-project/)                   |  &nbsp; &nbsp; ✅ &nbsp; &nbsp;  |  &nbsp; &nbsp; ✅ &nbsp; &nbsp;  |
 |  [Workflows](./fedramp-high/workflows/)                                      |  &nbsp; &nbsp; ✅ &nbsp; &nbsp;  |  &nbsp; &nbsp; ❌ &nbsp; &nbsp;  |
 
+Note: do not deploy [VPC Peering Project](./stand-alone/vpc-peering-project/) inside a landing zone already managed by Stellar Engine Stage 2 networking.
+
 <br>
 
 **Legend**
