@@ -111,7 +111,7 @@ variable "access_start_hour" {
 }
 
 variable "access_end_hour" {
-  description = "The hour (0-23) in the configured access_time_zone (default America/New_York) when access ends."
+  description = "The last hour (0-23) in the configured access_time_zone (default America/New_York) during which access is allowed. Inclusive: minutes are ignored, so 17 allows access through 17:59 and closes it at 18:00."
   type        = number
   default     = 21
 }

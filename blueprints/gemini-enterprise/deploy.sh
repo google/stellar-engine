@@ -1238,7 +1238,7 @@ configure_access_policies() {
             ACCESS_END_DAY=${ACCESS_END_DAY:-5}
             read -p "Enter Start Hour in ${ACCESS_TIME_ZONE} (0-23) [7]: " ACCESS_START_HOUR
             ACCESS_START_HOUR=${ACCESS_START_HOUR:-7}
-            read -p "Enter End Hour in ${ACCESS_TIME_ZONE} (0-23) [21]: " ACCESS_END_HOUR
+            read -p "Enter End Hour in ${ACCESS_TIME_ZONE}, the last hour access stays open (0-23) [21]: " ACCESS_END_HOUR
             ACCESS_END_HOUR=${ACCESS_END_HOUR:-21}
         else
             CREATE_TIME_ACCESS="false"
