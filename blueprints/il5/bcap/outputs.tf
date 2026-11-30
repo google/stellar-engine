@@ -31,7 +31,7 @@ output "cloud_routers" {
 }
 
 output "dod_split_cidr_blocks" {
-  description = "The calculated /25 (2-region) or /26 (4-region) CIDR blocks for the DoD subnets."
+  description = "Resolved CIDR blocks for the DoD subnets keyed by subnet_configs keys."
   value       = local.dod_split_cidr_blocks
 }
 

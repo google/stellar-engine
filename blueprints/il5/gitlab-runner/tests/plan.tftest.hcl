@@ -186,6 +186,25 @@ run "plan_hardened_default_runner" {
   }
 
   assert {
+    condition     = length(module.egress-firewall) == 0
+    error_message = "Expected egress firewall disabled by default."
+  }
+
+  assert {
+    condition = (
+      strcontains(
+        module.runner-vm.instance.metadata["startup-script"],
+        "readonly CONCURRENT='1'",
+      ) &&
+      strcontains(
+        module.runner-vm.instance.metadata["startup-script"],
+        "set_concurrent",
+      )
+    )
+    error_message = "Expected default concurrent = 1 wired into startup script."
+  }
+
+  assert {
     condition     = length(module.cloud-nat) == 0
     error_message = "Expected Cloud NAT disabled by default."
   }
@@ -814,5 +833,291 @@ run "reject_zone_outside_region" {
 
   expect_failures = [
     var.zone,
+  ]
+}
+
+run "plan_egress_firewall_rules_and_concurrent" {
+  command = apply
+
+  variables {
+    concurrent                   = 4
+    enable_egress_firewall_rules = true
+    egress_firewall_config = {
+      gitlab_server_cidrs = ["10.0.1.5/32"]
+      google_apis_cidrs   = ["199.36.153.4/30", "10.0.10.2/32"]
+      additional_rules = {
+        mirror = {
+          destination_ranges = ["10.0.2.10/32"]
+          ports              = ["443"]
+          protocol           = "tcp"
+        }
+        ping-check = {
+          destination_ranges = ["10.0.3.0/24"]
+          protocol           = "icmp"
+        }
+      }
+    }
+  }
+
+  assert {
+    condition = (
+      length(module.egress-firewall) == 1 &&
+      length(module.egress-firewall[0].default_rules.admin) == 0 &&
+      length(module.egress-firewall[0].default_rules.http) == 0 &&
+      length(module.egress-firewall[0].default_rules.https) == 0 &&
+      length(module.egress-firewall[0].default_rules.ssh) == 0 &&
+      length(module.egress-firewall[0].rules) == 5
+    )
+    error_message = "Expected 5 SA-targeted egress rules and no default rules."
+  }
+
+  assert {
+    condition = (
+      module.egress-firewall[0].rules[
+        "gitlab-runner-0-egress-gitlab"
+      ].direction == "EGRESS" &&
+      module.egress-firewall[0].rules[
+        "gitlab-runner-0-egress-gitlab"
+      ].priority == 500 &&
+      module.egress-firewall[0].rules[
+        "gitlab-runner-0-egress-gitlab"
+      ].destination_ranges == toset(["10.0.1.5/32"]) &&
+      module.egress-firewall[0].rules[
+        "gitlab-runner-0-egress-gitlab"
+      ].target_service_accounts == toset([module.runner-sa.email]) &&
+      module.egress-firewall[0].rules[
+        "gitlab-runner-0-egress-gitlab"
+      ].log_config[0].metadata == "INCLUDE_ALL_METADATA" &&
+      one(module.egress-firewall[0].rules[
+        "gitlab-runner-0-egress-gitlab"
+      ].allow).protocol == "tcp" &&
+      tolist(one(module.egress-firewall[0].rules[
+        "gitlab-runner-0-egress-gitlab"
+      ].allow).ports) == tolist(["443"]) &&
+      length(module.egress-firewall[0].rules[
+        "gitlab-runner-0-egress-gitlab"
+      ].deny) == 0
+    )
+    error_message = "Expected logged SA-targeted TCP 443 allow rule to GitLab."
+  }
+
+  assert {
+    condition = (
+      module.egress-firewall[0].rules[
+        "gitlab-runner-0-egress-gcp"
+      ].destination_ranges == toset(["199.36.153.4/30", "10.0.10.2/32"]) &&
+      module.egress-firewall[0].rules[
+        "gitlab-runner-0-egress-gcp"
+      ].target_service_accounts == toset([module.runner-sa.email]) &&
+      module.egress-firewall[0].rules[
+        "gitlab-runner-0-egress-gcp"
+      ].log_config[0].metadata == "INCLUDE_ALL_METADATA" &&
+      tolist(one(module.egress-firewall[0].rules[
+        "gitlab-runner-0-egress-gcp"
+      ].allow).ports) == tolist(["443"])
+    )
+    error_message = "Expected logged TCP 443 allow rule to Google APIs and PSC."
+  }
+
+  assert {
+    condition = (
+      module.egress-firewall[0].rules[
+        "gitlab-runner-0-egress-mirror"
+      ].destination_ranges == toset(["10.0.2.10/32"]) &&
+      one(module.egress-firewall[0].rules[
+        "gitlab-runner-0-egress-mirror"
+      ].allow).protocol == "tcp" &&
+      one(module.egress-firewall[0].rules[
+        "gitlab-runner-0-egress-ping-check"
+      ].allow).protocol == "icmp" &&
+      module.egress-firewall[0].rules[
+        "gitlab-runner-0-egress-deny"
+      ].priority == 65534 &&
+      module.egress-firewall[0].rules[
+        "gitlab-runner-0-egress-deny"
+      ].destination_ranges == toset(["0.0.0.0/0"]) &&
+      module.egress-firewall[0].rules[
+        "gitlab-runner-0-egress-deny"
+      ].target_service_accounts == toset([module.runner-sa.email]) &&
+      module.egress-firewall[0].rules[
+        "gitlab-runner-0-egress-deny"
+      ].log_config[0].metadata == "INCLUDE_ALL_METADATA" &&
+      one(module.egress-firewall[0].rules[
+        "gitlab-runner-0-egress-deny"
+      ].deny).protocol == "all" &&
+      length(module.egress-firewall[0].rules[
+        "gitlab-runner-0-egress-deny"
+      ].allow) == 0
+    )
+    error_message = "Expected custom allow rules and priority-65534 deny-all."
+  }
+
+  assert {
+    condition = strcontains(
+      module.runner-vm.instance.metadata["startup-script"],
+      "readonly CONCURRENT='4'",
+    )
+    error_message = "Expected concurrent = 4 rendered into startup script."
+  }
+}
+
+run "reject_egress_firewall_without_gitlab_cidrs" {
+  command = plan
+
+  variables {
+    enable_egress_firewall_rules = true
+  }
+
+  expect_failures = [
+    var.egress_firewall_config,
+  ]
+}
+
+run "reject_egress_firewall_wildcard_gitlab_cidr" {
+  command = plan
+
+  variables {
+    enable_egress_firewall_rules = true
+    egress_firewall_config = {
+      gitlab_server_cidrs = ["0.0.0.0/0"]
+    }
+  }
+
+  expect_failures = [
+    var.egress_firewall_config,
+  ]
+}
+
+run "reject_egress_firewall_empty_google_apis_cidrs" {
+  command = plan
+
+  variables {
+    enable_egress_firewall_rules = true
+    egress_firewall_config = {
+      gitlab_server_cidrs = ["10.0.1.5/32"]
+      google_apis_cidrs   = []
+    }
+  }
+
+  expect_failures = [
+    var.egress_firewall_config,
+  ]
+}
+
+run "reject_egress_firewall_reserved_additional_key" {
+  command = plan
+
+  variables {
+    enable_egress_firewall_rules = true
+    egress_firewall_config = {
+      gitlab_server_cidrs = ["10.0.1.5/32"]
+      additional_rules = {
+        deny = {
+          destination_ranges = ["10.0.2.10/32"]
+          ports              = ["443"]
+        }
+      }
+    }
+  }
+
+  expect_failures = [
+    var.egress_firewall_config,
+  ]
+}
+
+run "reject_egress_firewall_additional_name_over_63_chars" {
+  command = plan
+
+  variables {
+    instance_name                = "gitlab-runner-01234567890123456789012345678901234"
+    enable_egress_firewall_rules = true
+    egress_firewall_config = {
+      gitlab_server_cidrs = ["10.0.1.5/32"]
+      additional_rules = {
+        long-rule-name = {
+          destination_ranges = ["10.0.2.10/32"]
+          ports              = ["443"]
+        }
+      }
+    }
+  }
+
+  expect_failures = [
+    var.egress_firewall_config,
+  ]
+}
+
+run "reject_egress_firewall_priority_ge_deny" {
+  command = plan
+
+  variables {
+    enable_egress_firewall_rules = true
+    egress_firewall_config = {
+      allow_priority      = 65534
+      deny_priority       = 65534
+      gitlab_server_cidrs = ["10.0.1.5/32"]
+    }
+  }
+
+  expect_failures = [
+    var.egress_firewall_config,
+  ]
+}
+
+run "reject_egress_firewall_icmp_with_ports" {
+  command = plan
+
+  variables {
+    enable_egress_firewall_rules = true
+    egress_firewall_config = {
+      gitlab_server_cidrs = ["10.0.1.5/32"]
+      additional_rules = {
+        bad-icmp = {
+          destination_ranges = ["10.0.2.0/24"]
+          protocol           = "icmp"
+          ports              = ["80"]
+        }
+      }
+    }
+  }
+
+  expect_failures = [
+    var.egress_firewall_config,
+  ]
+}
+
+run "reject_concurrent_zero" {
+  command = plan
+
+  variables {
+    concurrent = 0
+  }
+
+  expect_failures = [
+    var.concurrent,
+  ]
+}
+
+run "reject_concurrent_over_100" {
+  command = plan
+
+  variables {
+    concurrent = 101
+  }
+
+  expect_failures = [
+    var.concurrent,
+  ]
+}
+
+run "reject_concurrent_fractional" {
+  command = plan
+
+  variables {
+    concurrent = 2.5
+  }
+
+  expect_failures = [
+    var.concurrent,
   ]
 }

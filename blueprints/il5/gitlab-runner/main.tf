@@ -21,6 +21,74 @@ locals {
       var.allowed_docker_services,
     ) : split("/", lower(image))[0]
   ]))
+  _egress_additional_rules = {
+    for k, rule in var.egress_firewall_config.additional_rules :
+    "${var.instance_name}-egress-${k}" => {
+      deny = false
+      description = coalesce(
+        rule.description,
+        "Allow custom egress '${k}' from GitLab Runner SA.",
+      )
+      destination_ranges   = rule.destination_ranges
+      priority             = rule.priority
+      targets              = [module.runner-sa.email]
+      use_service_accounts = true
+      enable_logging = {
+        include_metadata = true
+      }
+      rules = [{
+        protocol = lower(rule.protocol)
+        ports    = rule.ports
+      }]
+    }
+  }
+  _egress_base_rules = {
+    "${var.instance_name}-egress-gitlab" = {
+      deny                 = false
+      description          = "Allow HTTPS egress from Runner SA to GitLab."
+      destination_ranges   = var.egress_firewall_config.gitlab_server_cidrs
+      priority             = var.egress_firewall_config.allow_priority
+      targets              = [module.runner-sa.email]
+      use_service_accounts = true
+      enable_logging = {
+        include_metadata = true
+      }
+      rules = [{
+        protocol = "tcp"
+        ports    = ["443"]
+      }]
+    }
+    "${var.instance_name}-egress-gcp" = {
+      deny                 = false
+      description          = "Allow HTTPS egress from Runner SA to GCP APIs."
+      destination_ranges   = var.egress_firewall_config.google_apis_cidrs
+      priority             = var.egress_firewall_config.allow_priority
+      targets              = [module.runner-sa.email]
+      use_service_accounts = true
+      enable_logging = {
+        include_metadata = true
+      }
+      rules = [{
+        protocol = "tcp"
+        ports    = ["443"]
+      }]
+    }
+    "${var.instance_name}-egress-deny" = {
+      deny                 = true
+      description          = "Deny all other egress from GitLab Runner SA."
+      destination_ranges   = ["0.0.0.0/0"]
+      priority             = var.egress_firewall_config.deny_priority
+      targets              = [module.runner-sa.email]
+      use_service_accounts = true
+      enable_logging = {
+        include_metadata = true
+      }
+      rules = [{
+        protocol = "all"
+        ports    = null
+      }]
+    }
+  }
   _iap_ssh_rule_name = "${var.instance_name}-allow-iap-ssh"
   _runner_dropin = chomp(templatefile(
     "${local._templates}/runner-dropin.conf.tpl",
@@ -60,12 +128,17 @@ locals {
     "serviceAccount:service-%s@compute-system.iam.gserviceaccount.com",
     data.google_project.current.number
   )
+  egress_firewall_rules = merge(
+    local._egress_base_rules,
+    local._egress_additional_rules,
+  )
   # Hash of every input that shapes the runner registration, including the
   # startup template itself. The startup script stores it after registering
   # and re-registers on the next boot when it differs.
   registration_fingerprint = sha256(jsonencode({
     allowed_docker_images   = local.allowed_docker_images
     allowed_docker_services = var.allowed_docker_services
+    concurrent              = var.concurrent
     docker_cap_add          = var.docker_cap_add
     docker_image            = var.docker_image
     executor                = var.executor
@@ -118,6 +191,7 @@ locals {
     allowed_images    = local.allowed_docker_images
     allowed_services  = var.allowed_docker_services
     cap_add           = var.docker_cap_add
+    concurrent        = var.concurrent
     docker_image      = var.docker_image
     executor          = var.executor
     fingerprint       = local.registration_fingerprint
@@ -320,9 +394,10 @@ module "runner-vm" {
     enable_integrity_monitoring = true
   }
   snapshot_schedules = local._snapshot_schedules
-  # Ensure IAM, KMS, and Secret Manager bindings exist before first boot so
-  # startup registration succeeds without transient permission errors.
+  # Ensure IAM, KMS, Secret Manager, and egress firewall bindings exist before
+  # first boot so startup registration succeeds without transient errors.
   depends_on = [
+    module.egress-firewall,
     module.runner-sa,
     module.runner-token-secret,
     google_artifact_registry_repository_iam_member.runner_reader,
@@ -330,6 +405,19 @@ module "runner-vm" {
     google_secret_manager_regional_secret_iam_member.runner_token,
     time_sleep.service_agent_propagation,
   ]
+}
+
+# Opt-in SA-targeted VPC egress allowlist and logged priority-65534 deny-all
+# rules managed through modules/net-vpc-firewall.
+module "egress-firewall" {
+  source     = "../../../modules/net-vpc-firewall"
+  count      = var.enable_egress_firewall_rules ? 1 : 0
+  project_id = var.network_project_id
+  network    = data.google_compute_network.network.self_link
+  default_rules_config = {
+    disabled = true
+  }
+  egress_rules = local.egress_firewall_rules
 }
 
 # Opt-in IAP TCP SSH ingress rule managed through modules/net-vpc-firewall,

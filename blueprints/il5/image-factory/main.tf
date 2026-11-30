@@ -49,6 +49,23 @@ locals {
   )
   _cloudbuild_parsed = yamldecode(local.cloudbuild_config)
   _cloudbuild_steps  = local._cloudbuild_parsed.steps
+  _image_consumer_project_agents = flatten([
+    for num in distinct(var.image_consumers.project_numbers) : [
+      format(
+        "serviceAccount:service-%s@%s",
+        num,
+        "compute-system.iam.gserviceaccount.com",
+      ),
+      format(
+        "serviceAccount:%s@cloudservices.gserviceaccount.com",
+        num,
+      ),
+    ]
+  ])
+  _import_uses_staging_bucket = anytrue([
+    for img in values(var.import_images) :
+    img.raw_disk.source_bucket == null
+  ])
   _trigger_is_pubsub = (
     var.trigger_config != null && var.trigger_config.pubsub_topic != null
   )
@@ -102,6 +119,11 @@ locals {
       worker_pool_id                    = local.worker_pool_id
     },
   )
+  compute_service_agent = format(
+    "serviceAccount:service-%s@%s",
+    data.google_project.current.number,
+    "compute-system.iam.gserviceaccount.com",
+  )
   default_substitutions = {
     _BASE_IMAGE           = var.base_image
     _BUILDER_MACHINE_TYPE = var.builder_machine_type
@@ -114,17 +136,28 @@ locals {
     _SUBNETWORK           = var.builder_subnetwork
     _ZONE                 = var.builder_zone
   }
+  image_consumer_cmek_members = (
+    var.image_consumers.grant_kms_iam
+    ? toset([
+      for num in distinct(var.image_consumers.project_numbers) : format(
+        "serviceAccount:service-%s@%s",
+        num,
+        "compute-system.iam.gserviceaccount.com",
+      )
+    ])
+    : toset([])
+  )
+  image_consumer_iam_members = toset(concat(
+    var.image_consumers.principals,
+    local._image_consumer_project_agents,
+  ))
   kms_service_agents = var.grant_service_agent_kms_iam ? {
     artifact_registry = format(
       "serviceAccount:service-%s@%s",
       data.google_project.current.number,
       "gcp-sa-artifactregistry.iam.gserviceaccount.com",
     )
-    compute_engine = format(
-      "serviceAccount:service-%s@%s",
-      data.google_project.current.number,
-      "compute-system.iam.gserviceaccount.com",
-    )
+    compute_engine = local.compute_service_agent
     storage = format(
       "serviceAccount:service-%s@%s",
       data.google_project.current.number,
@@ -277,12 +310,20 @@ module "staging-bucket" {
   force_destroy               = var.staging_bucket_force_destroy
   labels                      = var.labels
 
-  iam_bindings_additive = {
-    builder_object_viewer = {
-      member = module.builder-sa.iam_email
-      role   = local.staging_bucket_builder_role
-    }
-  }
+  iam_bindings_additive = merge(
+    {
+      builder_object_viewer = {
+        member = module.builder-sa.iam_email
+        role   = local.staging_bucket_builder_role
+      }
+    },
+    local._import_uses_staging_bucket ? {
+      compute_agent_object_viewer = {
+        member = local.compute_service_agent
+        role   = "roles/storage.objectViewer"
+      }
+    } : {},
+  )
 
   objects_to_upload = {
     cloudbuild_config = {
@@ -436,5 +477,109 @@ resource "google_cloudbuild_trigger" "default" {
     google_service_account_iam_member.cloudbuild_token_creator,
     module.builder-registry,
     module.staging-bucket,
+  ]
+}
+
+# Opt-in cross-project image distribution grants (additive IAM only).
+resource "google_project_iam_member" "image_consumers" {
+  for_each   = local.image_consumer_iam_members
+  project    = var.project_id
+  role       = "roles/compute.imageUser"
+  member     = each.value
+  depends_on = [google_project_service.apis]
+}
+
+# Opt-in CMEK decryption grant scoped strictly to consumer Compute Engine
+# service agents so downstream projects can boot disks from encrypted images.
+resource "google_kms_crypto_key_iam_member" "image_consumer_cmek" {
+  for_each      = local.image_consumer_cmek_members
+  crypto_key_id = var.kms_key_id
+  role          = "roles/cloudkms.cryptoKeyEncrypterDecrypter"
+  member        = each.value
+}
+
+# Opt-in raw_disk GCS tarball image imports with CMEK encryption and regional
+# storage pinning.
+resource "google_compute_image" "imported" {
+  for_each          = var.import_images
+  project           = var.project_id
+  name              = coalesce(each.value.name, "${local._prefix}${each.key}")
+  description       = each.value.description
+  family            = each.value.family
+  labels            = merge(var.labels, each.value.labels)
+  licenses          = each.value.licenses
+  storage_locations = [var.region]
+
+  raw_disk {
+    container_type = each.value.raw_disk.container_type
+    sha1           = each.value.raw_disk.sha1
+    source = format(
+      "https://storage.googleapis.com/%s/%s",
+      coalesce(
+        each.value.raw_disk.source_bucket,
+        module.staging-bucket.name,
+      ),
+      each.value.raw_disk.source_object,
+    )
+  }
+
+  image_encryption_key {
+    kms_key_self_link = coalesce(
+      each.value.kms_key_self_link,
+      var.kms_key_id,
+    )
+  }
+
+  dynamic "guest_os_features" {
+    for_each = toset(each.value.guest_os_features)
+    content {
+      type = guest_os_features.value
+    }
+  }
+
+  dynamic "shielded_instance_initial_state" {
+    for_each = (
+      each.value.shielded_instance_initial_state == null ? [] : [
+        each.value.shielded_instance_initial_state
+      ]
+    )
+    iterator = state
+    content {
+      dynamic "dbs" {
+        for_each = state.value.dbs
+        content {
+          content   = dbs.value.content
+          file_type = dbs.value.file_type
+        }
+      }
+      dynamic "dbxs" {
+        for_each = state.value.dbxs
+        content {
+          content   = dbxs.value.content
+          file_type = dbxs.value.file_type
+        }
+      }
+      dynamic "keks" {
+        for_each = state.value.keks
+        content {
+          content   = keks.value.content
+          file_type = keks.value.file_type
+        }
+      }
+      dynamic "pk" {
+        for_each = state.value.pk == null ? [] : [state.value.pk]
+        content {
+          content   = pk.value.content
+          file_type = pk.value.file_type
+        }
+      }
+    }
+  }
+
+  depends_on = [
+    google_kms_crypto_key_iam_member.service_agents,
+    google_project_service.apis,
+    module.staging-bucket,
+    time_sleep.service_agent_propagation,
   ]
 }

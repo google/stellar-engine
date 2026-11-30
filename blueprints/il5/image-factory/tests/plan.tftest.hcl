@@ -194,6 +194,16 @@ run "plan_private_image_factory" {
   }
 
   assert {
+    condition = (
+      length(google_project_iam_member.image_consumers) == 0
+      && length(google_kms_crypto_key_iam_member.image_consumer_cmek) == 0
+      && length(google_compute_image.imported) == 0
+      && local._import_uses_staging_bucket == false
+    )
+    error_message = "Expected image consumers and raw_disk imports off by default."
+  }
+
+  assert {
     condition = strcontains(
       local.cloudbuild_config,
       "--confidential-compute-type=SEV",
@@ -776,5 +786,310 @@ run "reject_invalid_peered_network_ip_range" {
 
   expect_failures = [
     var.peered_network_ip_range,
+  ]
+}
+
+run "plan_image_consumers_with_kms_grant" {
+  command = plan
+
+  variables {
+    image_consumers = {
+      grant_kms_iam   = true
+      project_numbers = ["234567890123"]
+      principals = [
+        "serviceAccount:iac-deploy@my-iac-0.iam.gserviceaccount.com",
+        "group:image-users@example.com",
+      ]
+    }
+  }
+
+  assert {
+    condition = (
+      length(google_project_iam_member.image_consumers) == 4
+      && alltrue([
+        for m in google_project_iam_member.image_consumers :
+        m.project == var.project_id && m.role == "roles/compute.imageUser"
+      ])
+      && contains(
+        keys(google_project_iam_member.image_consumers),
+        "serviceAccount:service-234567890123@compute-system.iam.gserviceaccount.com",
+      )
+      && contains(
+        keys(google_project_iam_member.image_consumers),
+        "serviceAccount:234567890123@cloudservices.gserviceaccount.com",
+      )
+      && contains(
+        keys(google_project_iam_member.image_consumers),
+        "serviceAccount:iac-deploy@my-iac-0.iam.gserviceaccount.com",
+      )
+    )
+    error_message = "Expected additive roles/compute.imageUser for consumers."
+  }
+
+  assert {
+    condition = (
+      length(google_kms_crypto_key_iam_member.image_consumer_cmek) == 1
+      && google_kms_crypto_key_iam_member.image_consumer_cmek[
+        "serviceAccount:service-234567890123@compute-system.iam.gserviceaccount.com"
+      ].role == "roles/cloudkms.cryptoKeyEncrypterDecrypter"
+      && google_kms_crypto_key_iam_member.image_consumer_cmek[
+        "serviceAccount:service-234567890123@compute-system.iam.gserviceaccount.com"
+      ].crypto_key_id == var.kms_key_id
+    )
+    error_message = "Expected KMS decrypt strictly for consumer compute agent."
+  }
+}
+
+run "plan_image_consumers_without_kms_grant" {
+  command = plan
+
+  variables {
+    image_consumers = {
+      grant_kms_iam   = false
+      project_numbers = ["234567890123"]
+    }
+  }
+
+  assert {
+    condition = (
+      length(google_project_iam_member.image_consumers) == 2
+      && length(google_kms_crypto_key_iam_member.image_consumer_cmek) == 0
+    )
+    error_message = "Expected imageUser grants without KMS IAM when opt-out."
+  }
+}
+
+run "plan_import_images_staging_and_external_with_shielded_state" {
+  command = plan
+
+  variables {
+    import_images = {
+      appliance-a = {
+        description = "Imported hardened appliance image A."
+        family      = "custom-appliance-a"
+        labels = {
+          tier = "security"
+        }
+        licenses = [
+          "https://www.googleapis.com/compute/v1/projects/vm-options/global/licenses/enable-vmx",
+        ]
+        raw_disk = {
+          source_object = "imports/appliance-a.tar.gz"
+        }
+      }
+      appliance-b = {
+        name              = "explicit-appliance-b"
+        guest_os_features = ["UEFI_COMPATIBLE", "GVNIC"]
+        raw_disk = {
+          sha1          = "0123456789abcdef0123456789abcdef01234567"
+          source_bucket = "my-external-staging-0"
+          source_object = "archives/appliance-b.tar.gz"
+        }
+        shielded_instance_initial_state = {
+          pk = {
+            content   = "dGVzdC1way1jb250ZW50"
+            file_type = "X509"
+          }
+          keks = [{
+            content   = "dGVzdC1rZWstY29udGVudA=="
+            file_type = "X509"
+          }]
+          dbs = [{
+            content   = "dGVzdC1kYi1jb250ZW50"
+            file_type = "X509"
+          }]
+          dbxs = [{
+            content   = "dGVzdC1kYngtY29udGVudA=="
+            file_type = "BIN"
+          }]
+        }
+      }
+    }
+  }
+
+  assert {
+    condition = (
+      length(google_compute_image.imported) == 2
+      && local._import_uses_staging_bucket == true
+    )
+    error_message = "Expected 2 imported images and staging bucket IAM enabled."
+  }
+
+  assert {
+    condition = (
+      google_compute_image.imported["appliance-a"].name == "acme-il5-appliance-a"
+      && google_compute_image.imported["appliance-a"].family == "custom-appliance-a"
+      && tolist(google_compute_image.imported["appliance-a"].storage_locations) == tolist(["us-east4"])
+      && google_compute_image.imported["appliance-a"].image_encryption_key[0].kms_key_self_link == var.kms_key_id
+      && google_compute_image.imported["appliance-a"].raw_disk[0].container_type == "TAR"
+      && google_compute_image.imported["appliance-a"].raw_disk[0].source == "https://storage.googleapis.com/acme-il5-image-factory-staging/imports/appliance-a.tar.gz"
+      && toset([
+        for f in google_compute_image.imported["appliance-a"].guest_os_features :
+        f.type
+      ]) == toset(["SEV_CAPABLE", "UEFI_COMPATIBLE", "VIRTIO_SCSI_MULTIQUEUE", "GVNIC"])
+      && google_compute_image.imported["appliance-a"].labels["tier"] == "security"
+      && length(google_compute_image.imported["appliance-a"].licenses) == 1
+    )
+    error_message = "Expected CMEK, regional pinning, and default guest OS features on appliance-a."
+  }
+
+  assert {
+    condition = (
+      google_compute_image.imported["appliance-b"].name == "explicit-appliance-b"
+      && google_compute_image.imported["appliance-b"].raw_disk[0].source == "https://storage.googleapis.com/my-external-staging-0/archives/appliance-b.tar.gz"
+      && google_compute_image.imported["appliance-b"].raw_disk[0].sha1 == "0123456789abcdef0123456789abcdef01234567"
+      && toset([
+        for f in google_compute_image.imported["appliance-b"].guest_os_features :
+        f.type
+      ]) == toset(["UEFI_COMPATIBLE", "GVNIC"])
+      && length(google_compute_image.imported["appliance-b"].shielded_instance_initial_state) == 1
+      && google_compute_image.imported["appliance-b"].shielded_instance_initial_state[0].pk[0].file_type == "X509"
+      && google_compute_image.imported["appliance-b"].shielded_instance_initial_state[0].dbxs[0].file_type == "BIN"
+    )
+    error_message = "Expected external bucket source, sha1, and shielded initial state on appliance-b."
+  }
+}
+
+run "plan_import_images_external_only_skips_staging_agent_iam" {
+  command = plan
+
+  variables {
+    import_images = {
+      external-only = {
+        raw_disk = {
+          source_bucket = "my-external-staging-0"
+          source_object = "imports/external-only.tar.gz"
+        }
+      }
+    }
+  }
+
+  assert {
+    condition = (
+      length(google_compute_image.imported) == 1
+      && local._import_uses_staging_bucket == false
+    )
+    error_message = "Expected staging bucket compute agent IAM skipped for external bucket."
+  }
+}
+
+run "reject_public_image_consumer_principal" {
+  command = plan
+
+  variables {
+    image_consumers = {
+      principals = ["allUsers"]
+    }
+  }
+
+  expect_failures = [
+    var.image_consumers,
+  ]
+}
+
+run "reject_non_numeric_consumer_project_number" {
+  command = plan
+
+  variables {
+    image_consumers = {
+      project_numbers = ["my-consumer-project"]
+    }
+  }
+
+  expect_failures = [
+    var.image_consumers,
+  ]
+}
+
+run "reject_import_image_non_tar_gz_object" {
+  command = plan
+
+  variables {
+    import_images = {
+      bad-ext = {
+        raw_disk = {
+          source_object = "imports/disk.raw"
+        }
+      }
+    }
+  }
+
+  expect_failures = [
+    var.import_images,
+  ]
+}
+
+run "reject_import_image_path_traversal_object" {
+  command = plan
+
+  variables {
+    import_images = {
+      bad-path = {
+        raw_disk = {
+          source_object = "../secret.tar.gz"
+        }
+      }
+    }
+  }
+
+  expect_failures = [
+    var.import_images,
+  ]
+}
+
+run "reject_import_image_global_kms_key" {
+  command = plan
+
+  variables {
+    import_images = {
+      bad-kms = {
+        kms_key_self_link = "projects/my-kms-0/locations/global/keyRings/kr/cryptoKeys/img"
+        raw_disk = {
+          source_object = "imports/image.tar.gz"
+        }
+      }
+    }
+  }
+
+  expect_failures = [
+    var.import_images,
+  ]
+}
+
+run "reject_import_image_empty_shielded_state" {
+  command = plan
+
+  variables {
+    import_images = {
+      bad-shielded = {
+        raw_disk = {
+          source_object = "imports/image.tar.gz"
+        }
+        shielded_instance_initial_state = {}
+      }
+    }
+  }
+
+  expect_failures = [
+    var.import_images,
+  ]
+}
+
+run "reject_import_image_invalid_guest_os_feature" {
+  command = plan
+
+  variables {
+    import_images = {
+      bad-feature = {
+        guest_os_features = ["BOGUS_FEATURE"]
+        raw_disk = {
+          source_object = "imports/image.tar.gz"
+        }
+      }
+    }
+  }
+
+  expect_failures = [
+    var.import_images,
   ]
 }
