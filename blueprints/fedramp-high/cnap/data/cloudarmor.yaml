@@ -15,23 +15,37 @@
 basic_rules: #Rules called basic_rules
   xss:
     expression: "xss-v33-stable" # Preconfigured rule name
+    priority: 1010
   lfi:
     expression: "lfi-v33-stable" # Preconfigured rule name
+    priority: 1001
   rfi:
     expression: "rfi-v33-stable" # Preconfigured rule name
+    priority: 1007
   rce:
     expression: "rce-v33-stable" # Preconfigured rule name
+    priority: 1006
   methodenforcement:
     expression: "methodenforcement-v33-stable" # Preconfigured rule name
+    priority: 1002
   scannerdetection:
     expression: "scannerdetection-v33-stable" # Preconfigured rule name
+    priority: 1008
   protocolattack:
     expression: "protocolattack-v33-stable" # Preconfigured rule name
+    priority: 1005
   php:
     expression: "php-v33-stable" # Preconfigured rule name
+    priority: 1004
   sessionfixation:
     expression: "sessionfixation-v33-stable" # Preconfigured rule name
+    priority: 1009
   java:
     expression: "java-v33-stable" # Preconfigured rule name
+    priority: 1000
   nodejs:
     expression: "nodejs-v33-stable" # Preconfigured rule name
+    priority: 1003
+  sqli:
+    expression: "sqli-v33-stable" # Preconfigured rule name
+    priority: 1011
