@@ -311,6 +311,20 @@ run "enclave_only_mode_plans_zero_org_mutations" {
     condition     = length(module.billing-export-project) == 0
     error_message = "Expected enclave-only mode with billing_account.no_iam = true to skip billing export project."
   }
+
+  assert {
+    condition = (
+      !contains(local._folder_iam_delegated_roles, "roles/accesscontextmanager.policyAdmin") &&
+      !contains(local._folder_iam_delegated_roles, "roles/orgpolicy.policyViewer") &&
+      local._folder_iam_delegated_roles == [
+        "roles/cloudasset.viewer",
+        "roles/compute.orgFirewallPolicyAdmin",
+        "roles/compute.xpnAdmin",
+        "roles/resourcemanager.folderViewer",
+      ]
+    )
+    error_message = "Expected folder_iam_admin_conditional delegated roles to include only the folder-compatible roles Stage 1 binds on the enclave folder."
+  }
 }
 
 run "enclave_only_mode_unknown_folder_plans_cleanly" {

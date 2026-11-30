@@ -27,6 +27,7 @@ locals {
     "roles/billing.user",
     "roles/billing.viewer",
     "roles/cloudsupport.admin",
+    "roles/compute.osLoginExternalUser",
     "roles/iam.organizationRoleAdmin",
     "roles/iam.organizationRoleViewer",
     "roles/iam.workforcePoolAdmin",

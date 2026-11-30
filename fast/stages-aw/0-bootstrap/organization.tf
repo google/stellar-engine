@@ -322,6 +322,17 @@ locals {
     !var.deploy_org_resources.logging_sinks ||
     !var.deploy_org_resources.org_policies
   )
+  _folder_iam_delegated_roles = concat(
+    [
+      "roles/cloudasset.viewer",
+      "roles/compute.orgFirewallPolicyAdmin",
+      "roles/compute.xpnAdmin",
+      "roles/resourcemanager.folderViewer",
+    ],
+    var.deploy_org_resources.custom_roles ? [
+      local.custom_roles["tenant_network_admin"]
+    ] : []
+  )
   org_only_policies = [
     "resourcemanager.accessBoundaries",
   ]
@@ -563,19 +574,7 @@ module "root-folder-config" {
       condition = {
         expression = format(
           "api.getAttribute('iam.googleapis.com/modifiedGrantsByRole', []).hasOnly([%s])",
-          join(",", formatlist("'%s'", concat(
-            [
-              "roles/accesscontextmanager.policyAdmin",
-              "roles/cloudasset.viewer",
-              "roles/compute.orgFirewallPolicyAdmin",
-              "roles/compute.xpnAdmin",
-              "roles/orgpolicy.policyViewer",
-              "roles/resourcemanager.folderViewer",
-            ],
-            var.deploy_org_resources.custom_roles ? [
-              local.custom_roles["tenant_network_admin"]
-            ] : []
-          )))
+          join(",", formatlist("'%s'", local._folder_iam_delegated_roles))
         )
         title       = "automation_sa_delegated_grants"
         description = "Automation service account delegated grants."

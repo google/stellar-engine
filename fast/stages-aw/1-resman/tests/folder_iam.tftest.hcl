@@ -69,6 +69,16 @@ variables {
       descriptive_name = "Application tenant"
       locations        = { gcs = "us-east4", kms = "us-east4" }
     }
+    ext = {
+      admin_principal  = "group:gcp-ext-tenant@example.com"
+      descriptive_name = "External org tenant"
+      locations        = { gcs = "us-east4", kms = "us-east4" }
+      organization = {
+        customer_id = "C00000001"
+        domain      = "tenant.example.com"
+        id          = 234567890123
+      }
+    }
   }
 }
 
@@ -98,6 +108,15 @@ run "default_org_iam_mode_preserves_org_bindings" {
   assert {
     condition     = local.iam_bindings_additive["org-viewer-tenant_app_admin"].role == "roles/resourcemanager.organizationViewer"
     error_message = "Expected default organization IAM mode to grant roles/resourcemanager.organizationViewer to tenant admins."
+  }
+
+  assert {
+    condition = (
+      contains(keys(local.iam_bindings_additive), "oslogin_ext_user-tenant_ext") &&
+      local.iam_bindings_additive["oslogin_ext_user-tenant_ext"].role == "roles/compute.osLoginExternalUser" &&
+      local.iam_bindings_additive["org-viewer-tenant_ext_domain"].role == "roles/resourcemanager.organizationViewer"
+    )
+    error_message = "Expected default organization IAM mode to retain external tenant osLoginExternalUser and organizationViewer bindings."
   }
 }
 
@@ -146,6 +165,17 @@ run "folder_iam_mode_strips_org_only_roles" {
   }
 
   assert {
+    condition = (
+      !contains(keys(local._root_folder_iam_bindings_additive), "oslogin_ext_user-tenant_ext") &&
+      !contains(
+        [for k, v in local._root_folder_iam_bindings_additive : v.role],
+        "roles/compute.osLoginExternalUser"
+      )
+    )
+    error_message = "Expected root-folder-iam additive bindings to omit roles/compute.osLoginExternalUser when a tenant configures organization."
+  }
+
+  assert {
     condition = alltrue([
       for k, v in local._root_folder_iam_bindings_additive :
       !contains(local.org_only_roles, v.role)
@@ -160,13 +190,18 @@ run "folder_iam_mode_strips_org_only_roles" {
         "sa_net_xpn_admin",
         "sa_sec_asset_viewer",
         "org-viewer-tenant_app_admin",
+        "org-viewer-tenant_ext_admin",
+        "org-viewer-tenant_ext_domain",
       ] : contains(keys(local._root_folder_iam_bindings_additive), key)
     ])
     error_message = "Expected folder-compatible network, asset, and tenant viewer bindings to remain on root-folder-iam."
   }
 
   assert {
-    condition     = local._root_folder_iam_bindings_additive["org-viewer-tenant_app_admin"].role == "roles/resourcemanager.folderViewer"
-    error_message = "Expected folder IAM mode to downgrade tenant viewer bindings to roles/resourcemanager.folderViewer."
+    condition = (
+      local._root_folder_iam_bindings_additive["org-viewer-tenant_app_admin"].role == "roles/resourcemanager.folderViewer" &&
+      local._root_folder_iam_bindings_additive["org-viewer-tenant_ext_domain"].role == "roles/resourcemanager.folderViewer"
+    )
+    error_message = "Expected folder IAM mode to downgrade tenant admin and domain viewer bindings to roles/resourcemanager.folderViewer."
   }
 }

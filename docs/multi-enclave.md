@@ -72,7 +72,10 @@ Stage 0 combines the `prefix` and `env` variables into `local.prefix` as `<prefi
 - The `env` variable accepts 1 to 6 lowercase alphanumeric characters or interior hyphens, starting with a letter and ending with a letter or digit. Combined with the 7-character `prefix` limit, every Stage 0 project ID, service account ID, and folder display name stays within the 30-character Google Cloud limit.
 - Downstream Stage 1 through Stage 3 modules derive several state bucket and project names directly from `prefix`. Assign each enclave a distinct short `prefix` value such as `acmedev` and `acmeprd` alongside `env` when you deploy full Stage 1 through Stage 3 stacks in parallel inside one organization.
 
-The `stellar preflight` command currently assumes `env = "prod"`, while `cli/src/stellar_engine/naming.py` supports the parameterized `env` helper.
+Tooling considerations for non-`prod` enclaves:
+
+- The `stellar preflight` command currently assumes `env = "prod"`, while `cli/src/stellar_engine/naming.py` supports the parameterized `env` helper.
+- The Stage 3 lockdown verification script `fast/stages-aw/3-security/validation.sh` matches `-prod-iac-core-0` during default project discovery and with the `--prefix` flag, so pass an explicit `--project` flag such as `--project acmedev-dev-iac-core-0` when validating non-`prod` enclaves.
 
 ## 4. Org-root bootstrap configuration
 
