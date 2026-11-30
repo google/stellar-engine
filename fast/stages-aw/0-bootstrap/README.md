@@ -49,6 +49,15 @@ The [Stage 1 resource management](../1-resman) service account grants targeted o
 
 To avoid granting full Organization Admin privileges, Stage 0 defines a custom role scoped to setting organization IAM policies and binds it through a [delegated role grant](https://cloud.google.com/iam/docs/setting-limits-on-granting-roles) limited to an explicit allowlist of roles. Because both Stage 0 and Stage 1 manage bindings for those delegated roles, Stage 0 configures them as additive bindings so neither stage overwrites the other during `terraform apply`.
 
+When `deploy_org_resources.iam` is set to `false`, Stage 0 does not manage IAM on the organization node and instead applies non-org-only bindings on the Assured Workloads root folder (`module.root-folder-config[0]`). Because Google Cloud only allows `roles/assuredworkloads.admin` and `roles/orgpolicy.policyAdmin` at the organization level—and `google_assured_workloads_workload.primary` is evaluated at the organization level—grant the following roles manually before running Stage 0 (or Stage 0 CI/CD plan/apply workflows):
+
+- **On the organization (`organizations/<organization_id>`)**:
+  - `roles/assuredworkloads.admin` to `<prefix>-prod-bootstrap-0@<prefix>-prod-iac-core-0.iam.gserviceaccount.com` (manages the Assured Workloads workload and folder-level organization policies; also grant `roles/orgpolicy.policyAdmin` if custom organization policy constraints are managed).
+  - `roles/assuredworkloads.reader` (or `roles/assuredworkloads.viewer`) to `<prefix>-prod-bootstrap-0r@<prefix>-prod-iac-core-0.iam.gserviceaccount.com` (required by read-only `terraform plan` workflows to read `google_assured_workloads_workload.primary`).
+  - If Stage 1 also manages organization policies or Assured Workloads resources with `deploy_org_resources.iam = false`, grant `roles/assuredworkloads.admin` (and `roles/orgpolicy.policyAdmin` if needed) to `<prefix>-prod-resman-0` and `roles/assuredworkloads.reader` to `<prefix>-prod-resman-0r` at the organization level.
+- **On the Assured Workloads root folder (`folders/<folder_id>`) when `deploy_org_resources.custom_roles` is `false`**:
+  - `roles/iam.securityReviewer` to `<prefix>-prod-bootstrap-0r@<prefix>-prod-iac-core-0.iam.gserviceaccount.com` (and `<prefix>-prod-resman-0r` for Stage 1 read-only plans). Stage 0 manages `roles/iam.securityReviewer` additively, so this grant replaces the `getIamPolicy` permissions normally supplied by the `organizationAdminViewer` and `storageViewer` custom roles without conflicting with `terraform apply`.
+
 See [IAM.md](./IAM.md) for the full list of IAM roles managed by this stage.
 
 ### Organization policy tags
@@ -317,6 +326,7 @@ Complete the repository setup manually after `terraform apply`:
   - For GitLab, use `source = "git::ssh://git@gitlab.com/my-org/fast-modules.git//$1?ref=v1.0"`.
   - For Secure Source Manager, configure the `gcloud.sh` credential helper (`git config --global credential.'https://*.*.sourcemanager.dev'.helper gcloud.sh`) and use `source = "git::https://<instance-id>-<project-number>-git.<location>.sourcemanager.dev/<project-id>/fast-modules.git//$1?ref=v1.0"`.
 - Copy each generated workflow file from the Stage 0 outputs bucket or local `outputs_location` directory into `.github/workflows/` for GitHub, `.gitlab-ci.yml` for GitLab, or `.cloudbuild/workflow.yaml` and `.cloudbuild/triggers.yaml` (from `<stage>-triggers.yaml`) on the default branch for Secure Source Manager.
+- If `deploy_org_resources.iam` or `deploy_org_resources.custom_roles` is set to `false`, ensure the manual service account IAM grants described in [Organization IAM](#organization-iam) are applied before triggering CI/CD `plan` and `apply` runs.
 
 ### Feature toggles
 

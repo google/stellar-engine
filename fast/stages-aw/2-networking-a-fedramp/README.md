@@ -8,7 +8,7 @@ Stage 2 provisions a central hub Shared VPC (`hub-0`) inside `<prefix>-net-hub-h
 
 - Placing `hub-0` in the `center` group and all environment spoke VPCs in the `edge` group enforces network segmentation across environments while allowing centralized DNS and hybrid transit through the hub project for NIST SP 800-53r5 SC-7 and AC-4 controls.
 - Each environment spoke VPC includes a regional proxy-only subnet (`proxy_subnets`) so tenant projects can deploy regional Application Load Balancers with Cloud Armor WAF policies directly in spoke networks.
-- Although the Stage 0 `FEDRAMP_MODERATE` organization policy template only denies `in:asia-east2-locations` and `in:global`, this networking stage is validated and supported for US regions (`in:us-locations`, such as `us-east4`, `us-west1`, and `us-central1`).
+- Although the Stage 0 `FEDRAMP_MODERATE` organization policy template only denies `in:asia-east2-locations` and `is:global`, this networking stage is validated and supported for US regions (`in:us-locations`, such as `us-east4`, `us-west1`, and `us-central1`).
 - Replace every `<region>` placeholder in the sample `terraform.tfvars` file with the `regions.primary` value from Stage 0, because the stage validates that the first tenant subnet of each environment uses that region.
 - `IL2` workloads land on `2-networking-a-fedramp`, whereas `IL4` and `IL5` workloads use `2-networking-b-il5-ngfw` with Palo Alto VM-Series Next-Generation Firewalls in a three-VPC VDSS layout.
 

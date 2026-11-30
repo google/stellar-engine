@@ -133,6 +133,31 @@ A shared billing account whose IAM you cannot change still works with Stage 0.
 - Pass the `--billing-no-iam` flag to `stellar preflight` to test that
   permission.
 
+When `deploy_org_resources.iam` is set to `false` in Stage 0 (folder-scoped
+deployments where Terraform does not manage organization-level IAM), grant the
+following roles manually to the Stage 0 automation service accounts created in
+`<prefix>-prod-iac-core-0` after the initial bootstrap apply so subsequent
+runs and CI/CD triggers succeed (see
+[Stage 0 Organization IAM](../fast/stages-aw/0-bootstrap/README.md#organization-iam)):
+
+- On the organization (`organizations/<organization_id>`):
+  - `roles/assuredworkloads.admin` to `<prefix>-prod-bootstrap-0` (covers both
+    `google_assured_workloads_workload.primary` and folder-level organization
+    policies; add `roles/orgpolicy.policyAdmin` as well if managing custom
+    constraints).
+  - `roles/assuredworkloads.reader` (or `roles/assuredworkloads.viewer`) to
+    `<prefix>-prod-bootstrap-0r` so read-only CI/CD `terraform plan` runs can
+    read the organization-scoped Assured Workloads workload.
+  - Grant the matching roles to `<prefix>-prod-resman-0` and
+    `<prefix>-prod-resman-0r` if Stage 1 manages organization policies or
+    Assured Workloads resources.
+- On the Assured Workloads root folder (`folders/<folder_id>`) when
+  `deploy_org_resources.custom_roles` is also `false`:
+  - `roles/iam.securityReviewer` to `<prefix>-prod-bootstrap-0r` (and
+    `<prefix>-prod-resman-0r` for Stage 1 read-only plans) to supply the
+    `getIamPolicy` permissions normally provided by the custom
+    `organizationAdminViewer` and `storageViewer` roles.
+
 ## Administrative Groups
 
 Create or confirm the initial Google Cloud administrative groups used by the
