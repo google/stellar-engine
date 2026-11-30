@@ -122,10 +122,10 @@ run "all_stage1_buckets_and_network_folder_storage_roles_plan_cleanly" {
 
   assert {
     condition = (
-      google_folder_iam_member.branch_network_storage_admin.role == "roles/storage.admin" &&
-      google_folder_iam_member.branch_network_storage_admin.member == module.branch-network-sa.iam_email
+      google_folder_iam_member.branch_network_storage_object_user.role == "roles/storage.objectUser" &&
+      google_folder_iam_member.branch_network_storage_object_user.member == module.branch-network-sa.iam_email
     )
-    error_message = "Expected branch-network-sa to receive folder-scoped roles/storage.admin on Networking."
+    error_message = "Expected branch-network-sa to receive folder-scoped roles/storage.objectUser on Networking."
   }
 
   assert {

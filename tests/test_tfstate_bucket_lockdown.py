@@ -212,9 +212,10 @@ class TestTfstateBucketLockdown(unittest.TestCase):
         )
         self.assertIn(
             'resource "google_folder_iam_member" '
-            '"branch_network_storage_admin"',
+            '"branch_network_storage_object_user"',
             net_tf,
         )
+        self.assertIn('"roles/storage.objectUser"', net_tf)
         self.assertIn(
             'resource "google_folder_iam_member" '
             '"branch_network_r_storage_viewer"',

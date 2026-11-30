@@ -106,9 +106,9 @@ module "branch-network-r-sa" {
 # folder-scoped storage roles for Stage 2 bucket management after closing
 # GCS legacy convenience bindings on buckets under the Networking folder
 
-resource "google_folder_iam_member" "branch_network_storage_admin" {
+resource "google_folder_iam_member" "branch_network_storage_object_user" {
   folder = module.branch-network-folder.id
-  role   = "roles/storage.admin"
+  role   = "roles/storage.objectUser"
   member = module.branch-network-sa.iam_email
 }
 
