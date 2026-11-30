@@ -40,7 +40,7 @@ This runbook applies to all Stellar Engine environments, including FedRAMP High,
 Monitor these telemetry sources for indicators of compute compromise:
 
 - High-severity Security Command Center findings from Event Threat Detection or Container Threat Detection, such as `Malicious Process execution`, `Cryptomining Domain DNS Request`, and `Reverse Shell`.
-- Cloud IDS and Next-Generation Firewall alerts showing lateral movement, command-and-control beacons, or outbound data exfiltration.
+- Cloud IDS alerts (FedRAMP and non-IL5 deployments only; Cloud IDS is outside DoD IL5 service scope) and Next-Generation Firewall Threat Prevention alerts (such as Stage 2b Palo Alto VM-Series appliances in IL5 deployments) showing lateral movement, command-and-control beacons, or outbound data exfiltration.
 - Cloud Billing anomalies showing sudden spikes in Compute Engine CPU utilization or network egress charges.
 - Host-based endpoint detection alerts from agents running on virtual machines or GKE nodes.
 

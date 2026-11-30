@@ -10,7 +10,7 @@ This repository provides end-to-end blueprints and reusable Terraform modules fo
 - Deploy compliant workload architectures and network patterns from the reference [blueprints](./blueprints/).
 - Compose custom infrastructure from lean, single-purpose Terraform [modules](./modules/).
 
-Deployment and stage-linking scripts (`scripts/*.sh` and `fast/stage-links.sh`) require a POSIX-compliant shell environment such as Linux, macOS, Google Cloud Shell, or WSL2 on Windows. Native Windows shells, including PowerShell, Command Prompt, Git Bash, `MINGW64`, and Cygwin, are not supported due to POSIX path, symbolic link (`ln -s`), and line-ending requirements. See the [Deployment Prerequisites](./docs/prerequisites.md) and [Scripts README](./scripts/README.md) for setup details.
+Deployment and stage-linking scripts (`scripts/*.sh` and `fast/stage-links.sh`) require a POSIX-compliant shell environment such as Linux, macOS, Google Cloud Shell (non-IL regimes only; Cloud Shell must be disabled in IL2, IL4, and IL5 organizations per [Cloud Shell restrictions](./docs/security-best-practices.md#4-cloud-shell-restrictions)), or WSL2 on Windows. Native Windows shells, including PowerShell, Command Prompt, Git Bash, `MINGW64`, and Cygwin, are not supported due to POSIX path, symbolic link (`ln -s`), and line-ending requirements. See the [Deployment Prerequisites](./docs/prerequisites.md) and [Scripts README](./scripts/README.md) for setup details.
 
 ## 2. Target audience
 
