@@ -355,10 +355,12 @@ Configure `ngfw_syslog_config` to forward PAN-OS system, configuration, traffic,
 
 Configure `ngfw_byol_license` with a regional Secret Manager reference (`secret_id`, optional `project_id`, optional `location`, and optional `version`) to activate Palo Alto VM-Series Bring Your Own License (BYOL) instances automatically during bootstrap:
 
-- Leaving `ngfw_byol_license = null` skips `license/authcodes`, leaves `config/init-cfg.txt` unchanged without `auth-code`, and omits `authcodes-md5` and `init-cfg-md5` from `ngfw_template` metadata.
-- When enabled, Stage 2 reads the authorization code from regional Secret Manager, writes `license/authcodes` to each regional bootstrap bucket, appends `auth-code` to `config/init-cfg.txt`, and adds `init-cfg-md5` and `authcodes-md5` to `ngfw_template` metadata so updates trigger a managed instance group rollout.
-- Grant `roles/secretmanager.secretAccessor` on the BYOL secret to the Stage 2 deploying service account. Inline raw authorization codes are rejected at plan time.
-- Because Terraform persists rendered Cloud Storage object contents (`config/bootstrap.xml`, `config/init-cfg.txt`, and `license/authcodes`) in Terraform state, protect both the Terraform state bucket and the regional NGFW bootstrap buckets with strict least-privilege IAM and IAM Deny bucket guardrails.
+- Leaving `ngfw_byol_license = null` skips `license/authcodes`, leaves `config/init-cfg.txt` unchanged, and omits `authcodes-version` and `init-cfg-md5` from `ngfw_template` metadata.
+- When enabled, Stage 2 reads the authorization code from regional Secret Manager and writes it only to `license/authcodes` in each regional bootstrap bucket, the file PAN-OS reads for BYOL activation. `config/init-cfg.txt` carries no authorization code because `auth-code` is not a PAN-OS `init-cfg.txt` parameter.
+- Stage 2 adds an `authcodes-version` rollout marker and `init-cfg-md5` to `ngfw_template` metadata so a new secret version or a changed `init-cfg.txt` triggers a managed instance group rollout. `authcodes-version` is a SHA-256 digest of the resolved secret version resource name and creation time, so it changes on every new secret version, including `latest` rotations that keep the same code, and never derives from the authorization code itself.
+- Instance metadata is readable by any principal with `compute.instanceTemplates.get` or `compute.instances.get`, such as project viewers. Never publish digests of short secrets such as authorization codes there, because an offline brute force recovers them quickly.
+- Grant `roles/secretmanager.secretAccessor` on the BYOL secret to the Stage 2 deploying service account. Inline raw authorization codes are rejected at plan time, and Terraform marks the code as sensitive so plan output redacts it.
+- The authorization code still persists in Terraform state and in the `license/authcodes` bootstrap bucket object. Protect the Terraform state bucket with the cross-stage state lockdown, and protect the regional NGFW bootstrap buckets with the evicted legacy bucket bindings and the opt-in [IAM Deny guardrails](#iam-deny-guardrails).
 - Operators using capacity or flexible BYOL license pools should configure Palo Alto automated license deactivation before scaling in or replacing managed instance group instances.
 
 ### IAM Deny guardrails
