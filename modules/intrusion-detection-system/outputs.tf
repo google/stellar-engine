@@ -29,18 +29,26 @@
 
 
 output "ids_endpoint_severity" {
-  description = "IDS Endpoint severity"
+  description = "IDS endpoint severity."
   value       = google_cloud_ids_endpoint.ids_endpoint.severity
 }
 
 output "ids_name" {
-  value = var.ids_name
+  description = "Name of the Cloud IDS endpoint."
+  value       = var.ids_name
 }
 
 output "ids_private_ip_range_name" {
-  value = var.ids_private_ip_range_name
+  description = "Private IP range name created for Cloud IDS, or null when create_service_networking_connection is false."
+  value       = try(google_compute_global_address.ids_private_ip[0].name, null)
+}
+
+output "mirrored_subnetworks" {
+  description = "Normalized self-links of subnetworks mirrored to the Cloud IDS endpoint."
+  value       = [for s in google_compute_packet_mirroring.cloud_ids_packet_mirroring.mirrored_resources[0].subnetworks : s.url]
 }
 
 output "packet_mirroring_policy_name" {
-  value = var.packet_mirroring_policy_name
+  description = "Name of the packet mirroring policy."
+  value       = var.packet_mirroring_policy_name
 }
