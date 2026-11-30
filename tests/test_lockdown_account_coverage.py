@@ -28,9 +28,11 @@ _BOOTSTRAP_DIR = _STAGES_DIR / "0-bootstrap"
 _RESMAN_DIR = _STAGES_DIR / "1-resman"
 _SECURITY_DIR = _STAGES_DIR / "3-security"
 
-# The tenant accounts reach the tenant stages through the tenant tfvars files,
-# which sa_lockdown.sh does not read.
-_TENANT_FILE = "branch-tenants.tf"
+# Only tenant-self-iac-sa is excluded from sa_lockdown.sh: it lives in the
+# tenant-managed IaC project (<prefix>-<env>-<tenant>-iac-core-0) for Day-2
+# tenant autonomy as documented in fast/stages-aw/3-security/README.md, whereas
+# tenant-core-sa in branch-tenants.tf must be exported and locked down.
+_EXCLUDED_BRANCH_ACCOUNT_MODULES = frozenset({"tenant-self-iac-sa"})
 
 _MODULE_BLOCK = re.compile(
     r'^module "(?P<name>[^"]+)" \{\n(?P<body>.*?)^\}', re.MULTILINE | re.DOTALL
@@ -89,11 +91,12 @@ def _resman_branch_accounts():
     """Returns module name to body for the 1-resman branch accounts."""
     accounts = {}
     for path in sorted(_RESMAN_DIR.glob("branch-*.tf")):
-        if path.name == _TENANT_FILE:
-            continue
         for match in _MODULE_BLOCK.finditer(_read(path)):
+            name = match.group("name")
+            if name in _EXCLUDED_BRANCH_ACCOUNT_MODULES:
+                continue
             if 'modules/iam-service-account"' in match.group("body"):
-                accounts[match.group("name")] = match.group("body")
+                accounts[name] = match.group("body")
     return accounts
 
 
@@ -115,7 +118,7 @@ class TestLockdownAccountCoverage(unittest.TestCase):
     def test_every_branch_account_is_written_to_tfvars(self):
         block = _resman_service_accounts_block()
         accounts = _resman_branch_accounts()
-        self.assertGreaterEqual(len(accounts), 24)
+        self.assertGreaterEqual(len(accounts), 25)
         missing = [
             name
             for name in accounts
@@ -156,6 +159,38 @@ class TestLockdownAccountCoverage(unittest.TestCase):
         self.assertIn(
             "prod-resman-envs-0", _read(_SECURITY_DIR / "validation.sh")
         )
+
+    def test_tenant_core_account_is_written_to_tfvars(self):
+        self.assertRegex(
+            _resman_service_accounts_block(),
+            r"for k, v in module\.tenant-core-sa : "
+            r'"tenant-core-\$\{lower\(k\)\}" => v\.email',
+        )
+
+    def test_tenant_core_account_matches_expected_module(self):
+        body = _resman_branch_accounts()["tenant-core-sa"]
+        self.assertRegex(
+            body,
+            r'(?m)^\s+name\s+= lower\("tn-\$\{each\.key\}-prod-0"\)$',
+        )
+
+    def test_lockdown_and_validation_cover_tenant_core_accounts(self):
+        sa_lockdown = _read(_SECURITY_DIR / "sa_lockdown.sh")
+        validation = _read(_SECURITY_DIR / "validation.sh")
+        self.assertIn('TENANT_CORE_PREFIX="tenant-core-"', sa_lockdown)
+        self.assertIn('TENANT_CORE_PREFIX="tenant-core-"', validation)
+        self.assertIn("tn-[^@]+-prod-0", validation)
+
+    def test_tenant_self_iac_exception_documented_and_excluded(self):
+        self.assertIn(
+            'module "tenant-self-iac-sa"',
+            _read(_RESMAN_DIR / "branch-tenants.tf"),
+        )
+        self.assertNotIn("tenant-self-iac-sa", _resman_branch_accounts())
+        self.assertNotIn("tenant-self-iac-sa", _resman_service_accounts_block())
+        readme = _read(_SECURITY_DIR / "README.md")
+        self.assertIn("<env>-<tenant>-iac-0", readme)
+        self.assertIn("gcloud iam service-accounts disable", readme)
 
 
 if __name__ == "__main__":
