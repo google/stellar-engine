@@ -134,11 +134,37 @@ gcloud asset search-all-resources \
   --limit=500 \
   --format='table(name,kmsKeys)'
 
-# Inventory custom Workload Identity Federation OIDC issuers, skipping GKE *.svc.id.goog pools.
-gcloud iam workload-identity-pools list \
-  --location=global \
-  --project=acme-dev-workload \
-  --format='value(name)'
+# Inventory Workload Identity Federation pools and OIDC, SAML, or AWS providers across
+# automation and workload projects, skipping GKE *.svc.id.goog pools, before enforcing
+# iam.workloadIdentityPoolProviders or iam.workloadIdentityPoolAwsAccounts.
+for PROJECT in acme-platform-iac acme-dev-workload; do
+  echo "WIF providers in $PROJECT"
+  while IFS= read -r POOL; do
+    gcloud iam workload-identity-pools providers list \
+      --location=global \
+      --workload-identity-pool="$POOL" \
+      --project="$PROJECT" \
+      --format="table(name.basename(),state,disabled,oidc.issuerUri,saml.idpMetadataXml.yesno(yes='configured',no=''):label=SAML,aws.accountId,attributeCondition)"
+  done < <(gcloud iam workload-identity-pools list \
+    --location=global \
+    --project="$PROJECT" \
+    --filter='name !~ "\.svc\.id\.goog$"' \
+    --format='value(name.basename())')
+done
+
+# Inventory GKE fleet memberships in workload projects with Fleet enabled before enabling
+# the tenant_gke_fleet_registration IAM Deny rule.
+for PROJECT in acme-dev-workload; do
+  if gcloud services list --enabled \
+    --project="$PROJECT" \
+    --filter='config.name=gkehub.googleapis.com' \
+    --format='value(config.name)' | grep -qx 'gkehub.googleapis.com'; then
+    echo "GKE fleet memberships in $PROJECT"
+    gcloud container fleet memberships list \
+      --project="$PROJECT" \
+      --format='table(name.basename(),endpoint.gkeCluster.resourceLink,state.code)'
+  fi
+done
 ```
 
 ## 4. Block and allow verification matrix
