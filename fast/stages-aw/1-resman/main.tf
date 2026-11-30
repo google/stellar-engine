@@ -14,6 +14,23 @@
  * limitations under the License.
  */
 locals {
+  # GCS binds projectViewer/Editor/Owner convenience values to the legacy
+  # object roles on bucket creation, letting basic roles on iac-core-0 or
+  # tenant projects read tfstate. Clear them so only explicit grants read.
+  state_bucket_legacy_object_roles = {
+    "roles/storage.legacyObjectOwner"  = []
+    "roles/storage.legacyObjectReader" = []
+  }
+  # Pin legacyBucketOwner/Reader to Stage 1 SAs to evict convenience values
+  # while retaining buckets.get and setIamPolicy for Stage 1 applies/plans.
+  state_bucket_managers = {
+    "roles/storage.legacyBucketOwner" = [
+      "serviceAccount:${var.automation.service_accounts.resman}",
+    ]
+    "roles/storage.legacyBucketReader" = [
+      "serviceAccount:${var.automation.service_accounts.resman-r}",
+    ]
+  }
   # convenience flags that express where billing account resides
   automation_resman_sa = try(
     data.google_client_openid_userinfo.provider_identity[0].email, null
