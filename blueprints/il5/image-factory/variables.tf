@@ -312,6 +312,40 @@ variable "guest_os_features" {
   }
 }
 
+variable "image_consumers" {
+  description = "Optional cross-project consumers granted imageUser and CMEK IAM."
+  type = object({
+    grant_kms_iam   = optional(bool, false)
+    principals      = optional(list(string), [])
+    project_numbers = optional(list(string), [])
+  })
+  default  = {}
+  nullable = false
+  validation {
+    condition = alltrue([
+      for p in var.image_consumers.principals : can(regex(
+        join("", [
+          "^((serviceAccount|user|group):[^\\s]+@[^\\s]+|",
+          "principal(Set)?://[^\\s]+)$",
+        ]),
+        p,
+      ))
+    ])
+    error_message = (
+      "Use valid IAM principals (serviceAccount:, user:, group:, or principal://); public principals are forbidden."
+    )
+  }
+  validation {
+    condition = alltrue([
+      for n in var.image_consumers.project_numbers :
+      can(regex("^[0-9]{1,20}$", n))
+    ])
+    error_message = (
+      "Use numeric GCP project numbers in image_consumers.project_numbers."
+    )
+  }
+}
+
 variable "image_family" {
   description = "Compute Engine image family assigned to golden images."
   type        = string
@@ -338,6 +372,183 @@ variable "image_name_prefix" {
     )
     error_message = (
       "Keep image_name_prefix <= 26 lowercase alphanumeric/hyphen chars."
+    )
+  }
+}
+
+variable "import_images" {
+  description = "Optional GCE images imported from GCS raw_disk tarballs with CMEK."
+  type = map(object({
+    description = optional(
+      string,
+      "Imported raw_disk Compute Engine image from Cloud Storage tarball.",
+    )
+    family = optional(string)
+    guest_os_features = optional(list(string), [
+      "SEV_CAPABLE",
+      "UEFI_COMPATIBLE",
+      "VIRTIO_SCSI_MULTIQUEUE",
+      "GVNIC",
+    ])
+    kms_key_self_link = optional(string)
+    labels            = optional(map(string), {})
+    licenses          = optional(list(string))
+    name              = optional(string)
+    raw_disk = object({
+      container_type = optional(string, "TAR")
+      sha1           = optional(string)
+      source_bucket  = optional(string)
+      source_object  = string
+    })
+    shielded_instance_initial_state = optional(object({
+      dbs = optional(list(object({
+        content   = string
+        file_type = optional(string)
+      })), [])
+      dbxs = optional(list(object({
+        content   = string
+        file_type = optional(string)
+      })), [])
+      keks = optional(list(object({
+        content   = string
+        file_type = optional(string)
+      })), [])
+      pk = optional(object({
+        content   = string
+        file_type = optional(string)
+      }))
+    }))
+  }))
+  default  = {}
+  nullable = false
+  validation {
+    condition = (
+      alltrue([
+        for k, v in var.import_images : can(regex(
+          "^[a-z]([a-z0-9-]{0,61}[a-z0-9])?$",
+          coalesce(v.name, var.prefix == null ? k : "${var.prefix}-${k}"),
+        ))
+      ]) &&
+      length(distinct([
+        for k, v in var.import_images :
+        coalesce(v.name, var.prefix == null ? k : "${var.prefix}-${k}")
+      ])) == length(var.import_images)
+    )
+    error_message = (
+      "Resolved import_images names must be unique RFC1035 names (1 to 63 chars)."
+    )
+  }
+  validation {
+    condition = alltrue([
+      for v in values(var.import_images) : (
+        v.family == null ||
+        can(regex("^[a-z]([a-z0-9-]{0,61}[a-z0-9])?$", v.family))
+      )
+    ])
+    error_message = (
+      "Each import_images family must match ^[a-z]([a-z0-9-]{0,61}[a-z0-9])?$."
+    )
+  }
+  validation {
+    condition = alltrue(flatten([
+      for v in values(var.import_images) : [
+        for f in v.guest_os_features : contains([
+          "GVNIC",
+          "IDPF",
+          "MULTI_IP_SUBNET",
+          "SECURE_BOOT",
+          "SEV_CAPABLE",
+          "SEV_LIVE_MIGRATABLE",
+          "SEV_LIVE_MIGRATABLE_V2",
+          "SEV_SNP_CAPABLE",
+          "TDX_CAPABLE",
+          "UEFI_COMPATIBLE",
+          "VIRTIO_SCSI_MULTIQUEUE",
+          "WINDOWS",
+        ], f)
+      ]
+    ]))
+    error_message = (
+      "Use supported Compute Engine guest_os_features values in import_images."
+    )
+  }
+  validation {
+    condition = alltrue([
+      for v in values(var.import_images) : (
+        v.kms_key_self_link == null || (
+          can(regex(
+            join("", [
+              "^projects/[a-z][a-z0-9-]{4,28}[a-z0-9]",
+              "/locations/[a-z0-9-]+",
+              "/keyRings/[a-zA-Z0-9_-]+",
+              "/cryptoKeys/[a-zA-Z0-9_-]+$",
+            ]),
+            v.kms_key_self_link,
+          )) &&
+          !strcontains(v.kms_key_self_link, "/locations/global/") &&
+          strcontains(v.kms_key_self_link, "/locations/${var.region}/")
+        )
+      )
+    ])
+    error_message = (
+      "Each import_images kms_key_self_link must be a regional Cloud KMS key in var.region."
+    )
+  }
+  validation {
+    condition = alltrue([
+      for v in values(var.import_images) : (
+        v.raw_disk.container_type == "TAR" &&
+        (
+          v.raw_disk.sha1 == null ||
+          can(regex("^[a-fA-F0-9]{40}$", v.raw_disk.sha1))
+        ) &&
+        (
+          v.raw_disk.source_bucket == null ||
+          can(regex(
+            "^[a-z0-9][a-z0-9._-]{1,61}[a-z0-9]$",
+            v.raw_disk.source_bucket,
+          ))
+        ) &&
+        length(trimspace(v.raw_disk.source_object)) > 0 &&
+        !startswith(v.raw_disk.source_object, "/") &&
+        !strcontains(v.raw_disk.source_object, "..") &&
+        endswith(lower(v.raw_disk.source_object), ".tar.gz")
+      )
+    ])
+    error_message = (
+      "Each import_images raw_disk needs container_type TAR, optional 40-char sha1, optional bucket name, and relative .tar.gz source_object."
+    )
+  }
+  validation {
+    condition = alltrue([
+      for v in values(var.import_images) : (
+        v.shielded_instance_initial_state == null || (
+          (
+            length(v.shielded_instance_initial_state.dbs) +
+            length(v.shielded_instance_initial_state.dbxs) +
+            length(v.shielded_instance_initial_state.keks) +
+            (v.shielded_instance_initial_state.pk == null ? 0 : 1)
+          ) > 0 &&
+          alltrue([
+            for k in concat(
+              v.shielded_instance_initial_state.dbs,
+              v.shielded_instance_initial_state.dbxs,
+              v.shielded_instance_initial_state.keks,
+              (
+                v.shielded_instance_initial_state.pk == null
+                ? []
+                : [v.shielded_instance_initial_state.pk]
+              ),
+              ) : (
+              length(trimspace(k.content)) > 0 &&
+              (k.file_type == null || contains(["BIN", "X509"], k.file_type))
+            )
+          ])
+        )
+      )
+    ])
+    error_message = (
+      "shielded_instance_initial_state requires at least one key entry with non-empty content and file_type BIN, X509, or null."
     )
   }
 }

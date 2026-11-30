@@ -26,6 +26,7 @@ export PATH="$${PATH}:/snap/bin"
 readonly GITLAB_URL='${gitlab_url}'
 readonly REGION='${region}'
 readonly RUNNER_NAME='${runner_name}'
+readonly CONCURRENT='${concurrent}'
 readonly EXECUTOR='${executor}'
 readonly DOCKER_IMAGE='${docker_image}'
 readonly REGISTRY_HOSTS='${registry_hosts}'
@@ -93,6 +94,24 @@ install_file() {
 
 runner_registered() {
   [[ -f "$${CONFIG_FILE}" ]] && grep -q '^\[\[runners\]\]' "$${CONFIG_FILE}"
+}
+
+# Atomically sets the global concurrent job limit in config.toml while keeping
+# mode 0600 on the registration file.
+set_concurrent() {
+  local tmp
+  tmp="$(mktemp "$${CONFIG_FILE}.XXXXXX")"
+  if grep -Eq '^concurrent[[:space:]]*=' "$${CONFIG_FILE}"; then
+    sed -E "s/^concurrent[[:space:]]*=.*/concurrent = $${CONCURRENT}/" \
+      "$${CONFIG_FILE}" >"$${tmp}"
+  else
+    {
+      printf 'concurrent = %s\n' "$${CONCURRENT}"
+      cat "$${CONFIG_FILE}"
+    } >"$${tmp}"
+  fi
+  chmod 0600 "$${tmp}"
+  mv -f "$${tmp}" "$${CONFIG_FILE}"
 }
 
 # Succeeds only when Docker filters bridge traffic through DOCKER-USER and
@@ -284,6 +303,7 @@ done
 
 unset CI_SERVER_TOKEN
 
+set_concurrent
 chmod 0600 "$${CONFIG_FILE}"
 printf '%s\n' "$${FINGERPRINT}" >"$${FINGERPRINT_FILE}"
 chmod 0600 "$${FINGERPRINT_FILE}"

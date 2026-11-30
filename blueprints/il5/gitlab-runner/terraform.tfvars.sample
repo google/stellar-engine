@@ -30,6 +30,7 @@ runner_token_secret_version = "latest"
 instance_name      = "gitlab-runner-0"
 service_account_id = "gitlab-runner-sa"
 machine_type       = "n2d-standard-4"
+concurrent         = 1
 executor           = "docker"
 docker_image       = "us-east4-docker.pkg.dev/example-sec-0/containers/google-cloud-cli@sha256:0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef"
 boot_disk_size_gb  = 50
@@ -55,11 +56,27 @@ artifact_registry_repositories = [
 # Optional Compute Engine graceful shutdown period (1 to 21600 seconds).
 graceful_shutdown_secs = null
 
-create_runner_token_secret = false
-enable_boot_disk_snapshots = false
-enable_iap_ssh             = false
-enable_cloud_nat           = false
-manage_kms_iam             = true
+create_runner_token_secret   = false
+enable_boot_disk_snapshots   = false
+enable_egress_firewall_rules = false
+enable_iap_ssh               = false
+enable_cloud_nat             = false
+manage_kms_iam               = true
+
+# Opt-in SA-targeted egress allowlist and priority-65534 deny-all rules.
+# Set enable_egress_firewall_rules = true and populate gitlab_server_cidrs
+# (and any regional PSC endpoint /32 in google_apis_cidrs) to enable.
+# egress_firewall_config = {
+#   gitlab_server_cidrs = ["10.0.1.5/32"]
+#   google_apis_cidrs   = ["199.36.153.4/30", "10.0.10.2/32"]
+#   additional_rules = {
+#     internal-mirror = {
+#       destination_ranges = ["10.0.2.10/32"]
+#       ports              = ["443"]
+#       protocol           = "tcp"
+#     }
+#   }
+# }
 
 labels = {
   environment = "prod"

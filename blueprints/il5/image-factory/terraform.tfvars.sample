@@ -53,3 +53,25 @@ labels = {
 #     repository = "projects/my-p-0/locations/us-east4/connections/c/repositories/r"
 #   }
 # }
+
+# Optional cross-project image consumers (roles/compute.imageUser and optional
+# CMEK decryption for consumer Compute Engine service agents):
+# image_consumers = {
+#   grant_kms_iam   = true
+#   project_numbers = ["234567890123"]
+#   principals = [
+#     "serviceAccount:iac-deploy@my-iac-0.iam.gserviceaccount.com",
+#   ]
+# }
+
+# Optional raw_disk GCS tarball image import (two-phase: upload tarball to the
+# staging bucket first, then populate import_images and run terraform apply):
+# import_images = {
+#   custom-appliance-v1 = {
+#     description = "Imported hardened appliance disk image."
+#     family      = "custom-appliance-golden"
+#     raw_disk = {
+#       source_object = "imports/custom-appliance-v1.tar.gz"
+#     }
+#   }
+# }
