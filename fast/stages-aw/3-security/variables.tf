@@ -156,7 +156,7 @@ variable "groups" {
 }
 
 variable "iam_deny_guardrails" {
-  description = "Opt-in IAM v2 Deny baseline guardrails locking down Access Context Manager and VPC Service Controls mutations. Requires roles/iam.denyAdmin on the target parent."
+  description = "Opt-in IAM v2 Deny baseline guardrails locking down Access Context Manager and VPC Service Controls mutations. Requires roles/iam.denyAdmin for apply and roles/iam.denyReviewer for read-only plan bound at the organization scope rather than on folders or projects."
   type = object({
     enabled                  = optional(bool, false)
     exception_principals     = optional(list(string), [])

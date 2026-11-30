@@ -96,13 +96,14 @@ run "disabled_by_default" {
         for k, v in local._tenant_iam_deny_policies : length(v) == 0
       ]) &&
       !contains(keys(local._tenant_folder_iam["Prod-alpha"]), "roles/iam.denyReviewer") &&
-      !contains(keys(local._network_folder_iam), "roles/iam.denyReviewer")
+      !contains(keys(local._network_folder_iam), "roles/iam.denyReviewer") &&
+      !contains(keys(local._network_folder_iam), "roles/resourcemanager.tagViewer")
     )
-    error_message = "Expected zero tenant IAM Deny policies and zero denyReviewer bindings when iam_deny_guardrails.enabled is false."
+    error_message = "Expected zero tenant IAM Deny policies and zero optional guardrail IAM bindings when iam_deny_guardrails.enabled is false."
   }
 }
 
-run "enabled_defaults_consolidate_single_policy_and_grant_readonly_reviewers" {
+run "enabled_defaults_consolidate_single_policy_and_bind_tag_viewer" {
   command = plan
 
   providers = {
@@ -139,22 +140,18 @@ run "enabled_defaults_consolidate_single_policy_and_grant_readonly_reviewers" {
     error_message = "Expected single consolidated tenant-baseline-lockdown policy with 3 rules by default when enabled."
   }
 
-  # Read-only plan SAs receive roles/iam.denyReviewer (and tagViewer on Networking).
+  # roles/iam.denyReviewer is organization-only in GCP and must never be bound
+  # on folders; networking-r still receives roles/resourcemanager.tagViewer.
   assert {
     condition = (
-      local._tenant_folder_iam["Prod-alpha"]["roles/iam.denyReviewer"] == tolist([
-        "serviceAccount:resman-r@test-automation.iam.gserviceaccount.com",
-      ]) &&
-      contains(
-        local._network_folder_iam["roles/iam.denyReviewer"],
-        module.branch-network-r-sa.iam_email
-      ) &&
+      !contains(keys(local._tenant_folder_iam["Prod-alpha"]), "roles/iam.denyReviewer") &&
+      !contains(keys(local._network_folder_iam), "roles/iam.denyReviewer") &&
       contains(
         local._network_folder_iam["roles/resourcemanager.tagViewer"],
         module.branch-network-r-sa.iam_email
       )
     )
-    error_message = "Expected resman-r and networking-r to receive IAM Deny and tag viewer roles when enabled."
+    error_message = "Expected zero folder-level roles/iam.denyReviewer bindings and tagViewer on Networking for networking-r."
   }
 
   # Canonical non-prod environments (Dev, Int, Test) all receive *-dev-sa
@@ -306,12 +303,59 @@ run "enabled_all_four_rules_and_single_sa_lockdown_rule" {
       contains(
         local._tenant_deny_automation_static_exceptions["Prod-alpha"],
         "principal://iam.googleapis.com/projects/-/serviceAccounts/${module.tenant-self-iac-sa["Prod-alpha"].email}"
-      ) &&
-      length(local._tenant_iam_deny_policies["Prod-alpha"]["tenant-baseline-lockdown"].rules[3].exception_principals) == (
-        length(local._tenant_deny_automation_static_exceptions["Prod-alpha"]) + 1
       )
     )
     error_message = "Expected all 4 rules consolidated in tenant-baseline-lockdown with tag-scoped sa_impersonation_lockdown."
+  }
+}
+
+run "deduplicates_manual_service_agent_exception_principal" {
+  command = plan
+
+  override_resource {
+    target          = module.tenant-top-folders["Prod-alpha"].google_folder.folder[0]
+    override_during = plan
+    values = {
+      id = "folders/999888777666"
+    }
+  }
+
+  providers = {
+    google              = google
+    google-beta         = google-beta
+    google.billing      = google.billing
+    google-beta.billing = google-beta.billing
+  }
+
+  variables {
+    iam_deny_guardrails = {
+      enabled                   = true
+      sa_impersonation_lockdown = true
+      sa_impersonation_tag = {
+        key   = "111111111111/scope"
+        value = "platform"
+      }
+      exception_principals = [
+        "principalSet://cloudresourcemanager.googleapis.com/folders/999888777666/type/ServiceAgent",
+      ]
+    }
+  }
+
+  assert {
+    condition = (
+      length([
+        for p in local._tenant_iam_deny_policies["Prod-alpha"]["tenant-baseline-lockdown"].rules[1].exception_principals :
+        p if p == "principalSet://cloudresourcemanager.googleapis.com/folders/999888777666/type/ServiceAgent"
+      ]) == 1 &&
+      length([
+        for p in local._tenant_iam_deny_policies["Prod-alpha"]["tenant-baseline-lockdown"].rules[3].exception_principals :
+        p if p == "principalSet://cloudresourcemanager.googleapis.com/folders/999888777666/type/ServiceAgent"
+      ]) == 1 &&
+      length(local._tenant_iam_deny_policies["Prod-alpha"]["tenant-baseline-lockdown"].rules[3].exception_principals) == length(
+        distinct(local._tenant_iam_deny_policies["Prod-alpha"]["tenant-baseline-lockdown"].rules[3].exception_principals)
+      )
+    )
+    error_message = "Expected distinct() to deduplicate a manually supplied folder ServiceAgent principal set."
   }
 }
 

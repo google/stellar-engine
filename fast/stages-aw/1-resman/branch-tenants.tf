@@ -19,23 +19,16 @@
 
 locals {
   _tenant_base_folder_iam = {
-    for k, _ in local.tenant_envs : k => merge(
-      {
-        "roles/cloudasset.owner"               = [module.tenant-core-sa[k].iam_email]
-        "roles/compute.xpnAdmin"               = [module.tenant-core-sa[k].iam_email]
-        "roles/logging.admin"                  = [module.tenant-core-sa[k].iam_email]
-        "roles/owner"                          = [module.tenant-core-sa[k].iam_email]
-        "roles/resourcemanager.folderAdmin"    = [module.tenant-core-sa[k].iam_email]
-        "roles/resourcemanager.projectCreator" = [module.tenant-core-sa[k].iam_email]
-        "roles/resourcemanager.tagUser"        = [module.tenant-core-sa[k].iam_email]
-        "roles/viewer"                         = local.tenant_iam[k]
-      },
-      !var.iam_deny_guardrails.enabled ? {} : {
-        "roles/iam.denyReviewer" = [
-          "serviceAccount:${var.automation.service_accounts.resman-r}",
-        ]
-      }
-    )
+    for k, _ in local.tenant_envs : k => {
+      "roles/cloudasset.owner"               = [module.tenant-core-sa[k].iam_email]
+      "roles/compute.xpnAdmin"               = [module.tenant-core-sa[k].iam_email]
+      "roles/logging.admin"                  = [module.tenant-core-sa[k].iam_email]
+      "roles/owner"                          = [module.tenant-core-sa[k].iam_email]
+      "roles/resourcemanager.folderAdmin"    = [module.tenant-core-sa[k].iam_email]
+      "roles/resourcemanager.projectCreator" = [module.tenant-core-sa[k].iam_email]
+      "roles/resourcemanager.tagUser"        = [module.tenant-core-sa[k].iam_email]
+      "roles/viewer"                         = local.tenant_iam[k]
+    }
   }
   _tenant_custom_folder_roles = distinct(concat(
     var.tenants_config.top_folder_roles,
@@ -256,10 +249,10 @@ locals {
     ])
   }
   _tenant_deny_automation_exceptions = {
-    for k, _ in local.tenant_envs : k => concat(
+    for k, _ in local.tenant_envs : k => distinct(concat(
       local._tenant_deny_automation_static_exceptions[k],
       [local._tenant_deny_service_agent_set[k]]
-    )
+    ))
   }
   _tenant_enabled_deny_rules = {
     for k, _ in local.tenant_envs : k => concat(

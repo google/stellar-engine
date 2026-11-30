@@ -322,16 +322,16 @@ Configure DISA STIG bootstrap defaults and write-only Secret Manager storage wit
 
 ### IAM Deny guardrails
 
-Set `iam_deny_guardrails.enabled = true` to enforce an IAM v2 Deny policy on the VDSS host project that protects every regional NGFW bootstrap bucket from unauthorized reads, writes, deletions, IAM edits, and tag removals. Grant `roles/iam.denyAdmin`, `roles/resourcemanager.tagAdmin`, and `roles/resourcemanager.tagUser` to the Stage 2 automation service account (`networking`), and ensure the split read-only CI/CD `plan` service account (`networking-r` / `<prefix>-prod-resman-net-0r`) holds `roles/iam.denyReviewer` and `roles/resourcemanager.tagViewer` on the `Networking` folder or VDSS host project before running read-only plans.
+Set `iam_deny_guardrails.enabled = true` to enforce an IAM v2 Deny policy on the VDSS host project that protects every regional NGFW bootstrap bucket from unauthorized reads, writes, deletions, IAM edits, and tag removals. Google Cloud only supports `roles/iam.denyAdmin` and `roles/iam.denyReviewer` at the organization scope and rejects bindings on folders or projects. Bind `roles/iam.denyAdmin` for the Stage 2 automation service account (`networking`) and `roles/iam.denyReviewer` for the split read-only CI/CD `plan` service account (`networking-r` / `<prefix>-prod-resman-net-0r`) at the organization scope before enabling these guardrails, and grant `roles/resourcemanager.tagAdmin` and `roles/resourcemanager.tagUser` to `networking` plus `roles/resourcemanager.tagViewer` to `networking-r` on the `Networking` folder or VDSS host project.
 
 > [!WARNING]
 > Operators running Terraform directly with human Application Default Credentials without impersonating the `networking` automation service account must include `principal://goog/subject/<email>` in `iam_deny_guardrails.exception_principals` before applying so they do not lock themselves out of reading or updating NGFW bootstrap bucket objects.
 
 - Leave `iam_deny_guardrails.enabled` at its default value `false` to skip tag creation and create zero `google_iam_deny_policy` resources on existing deployments.
-- When `iam_deny_guardrails.enabled` is `true` and `service_accounts.networking-r` is populated, Stage 2 binds additive `roles/iam.denyReviewer` and `roles/resourcemanager.tagViewer` on the VDSS host project for `networking-r`.
+- When `iam_deny_guardrails.enabled` is `true` and `service_accounts.networking-r` is populated, Stage 2 binds additive `roles/resourcemanager.tagViewer` on the VDSS host project for `networking-r` while `roles/iam.denyReviewer` remains an organization-level prerequisite.
 - The guardrail binds a project-scoped `ngfw-bootstrap=protected` Secure Tag to each regional bootstrap bucket and enforces a `resource.matchTag` denial condition because IAM Deny conditions support only resource tag functions.
 - Only the NGFW compute service account, the VDSS host project service agent set needed by Compute Engine at VM boot, the Stage 2 automation service accounts from `service_accounts`, and explicit IAM v2 `exception_principals` are exempted.
-- Plan-time validation requires either `service_accounts.networking` or at least one entry in `exception_principals` whenever `enabled = true` so Stage 2 cannot lock itself out of managing bootstrap objects.
+- Plan-time validation requires either a non-blank `service_accounts.networking` or at least one entry in `exception_principals` whenever `enabled = true` so Stage 2 cannot lock itself out of managing bootstrap objects.
 
 ## 5 Palo Alto NGFW configuration
 
@@ -400,7 +400,7 @@ Run `pre-redeploy.sh` before redeploying this stage with the same `prefix` to im
 | [firewall_rules](variables.tf#L225) | Firewall rules for each VPC / environment spoke. | <code>map&#40;object&#40;&#123;&#8230;&#125;&#41;&#41;</code> |  | <code>&#123;&#125;</code> |
 | [force_destroy](variables.tf#L265) | Toggles force_destroy for GCS buckets. | <code>bool</code> |  | <code>false</code> |
 | [groups](variables.tf#L271) | IAM groups mapping. | <code>any</code> |  | <code>null</code> |
-| [iam_deny_guardrails](variables.tf#L277) | Opt-in IAM v2 Deny baseline guardrails locking down the NGFW bootstrap bucket. Requires roles/iam.denyAdmin on the VDSS host project and roles/resourcemanager.tagAdmin plus roles/resourcemanager.tagUser for the bucket lockdown tag. | <code>object&#40;&#123;&#8230;&#125;&#41;</code> |  | <code>&#123;&#125;</code> |
+| [iam_deny_guardrails](variables.tf#L277) | Opt-in IAM v2 Deny baseline guardrails locking down the NGFW bootstrap bucket. Requires roles/iam.denyAdmin for apply and roles/iam.denyReviewer for read-only plan bound at the organization scope rather than on folders or projects, plus roles/resourcemanager.tagAdmin and roles/resourcemanager.tagUser for the bucket lockdown tag. | <code>object&#40;&#123;&#8230;&#125;&#41;</code> |  | <code>&#123;&#125;</code> |
 | [kms_protection_level](variables.tf#L302) | KMS protection level. | <code>string</code> |  | <code>null</code> |
 | [logging](variables.tf#L310) | Logging configuration. | <code>any</code> |  | <code>null</code> |
 | [ncc_hubs](variables.tf#L316) | Network Connectivity Center hubs, groups, and spokes in hub_name => config format, merged with YAML definitions from factories_config.ncc_hubs. | <code>map&#40;object&#40;&#123;&#8230;&#125;&#41;&#41;</code> |  | <code>&#123;&#125;</code> |

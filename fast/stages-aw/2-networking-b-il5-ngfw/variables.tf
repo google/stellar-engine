@@ -275,7 +275,7 @@ variable "groups" {
 }
 
 variable "iam_deny_guardrails" {
-  description = "Opt-in IAM v2 Deny baseline guardrails locking down the NGFW bootstrap bucket. Requires roles/iam.denyAdmin on the VDSS host project and roles/resourcemanager.tagAdmin plus roles/resourcemanager.tagUser for the bucket lockdown tag."
+  description = "Opt-in IAM v2 Deny baseline guardrails locking down the NGFW bootstrap bucket. Requires roles/iam.denyAdmin for apply and roles/iam.denyReviewer for read-only plan bound at the organization scope rather than on folders or projects, plus roles/resourcemanager.tagAdmin and roles/resourcemanager.tagUser for the bucket lockdown tag."
   type = object({
     enabled              = optional(bool, false)
     exception_principals = optional(list(string), [])
@@ -292,7 +292,7 @@ variable "iam_deny_guardrails" {
   validation {
     condition = (
       !var.iam_deny_guardrails.enabled ||
-      try(var.service_accounts.networking, null) != null ||
+      try(length(trimspace(var.service_accounts.networking)) > 0, false) ||
       length(var.iam_deny_guardrails.exception_principals) > 0
     )
     error_message = "When iam_deny_guardrails.enabled is true, either service_accounts.networking or at least one entry in iam_deny_guardrails.exception_principals must be set to prevent locking Stage 2 out of the NGFW bootstrap bucket."

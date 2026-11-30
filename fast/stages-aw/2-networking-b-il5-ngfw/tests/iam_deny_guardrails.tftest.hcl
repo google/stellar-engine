@@ -298,12 +298,121 @@ run "enabled_with_networking_service_accounts" {
         "principal://iam.googleapis.com/projects/-/serviceAccounts/${module.bastion-service-account.email}"
       ) &&
       local._ngfw_bootstrap_readonly_iam["serviceAccount:net-r@test-automation.iam.gserviceaccount.com"] == [
-        "roles/iam.denyReviewer",
         "roles/resourcemanager.tagViewer",
       ]
     )
-    error_message = "Expected bootstrap deny policy to exempt NGFW SA, VDSS ServiceAgent set, networking SAs, and operator exceptions only, and bind read-only reviewer roles for networking-r."
+    error_message = "Expected bootstrap deny policy to exempt NGFW SA, VDSS ServiceAgent set, networking SAs, and operator exceptions only, and bind tagViewer (never denyReviewer) for networking-r."
   }
+}
+
+run "deduplicates_manual_service_agent_exception_principal" {
+  command = plan
+
+  override_resource {
+    target          = module.vdss-host-project.google_project.project[0]
+    override_during = plan
+    values = {
+      number = "111222333444"
+    }
+  }
+
+  override_resource {
+    target          = module.vdss-host-project.google_tags_tag_value.default["ngfw-bootstrap/protected"]
+    override_during = plan
+    values = {
+      id = "tagValues/281474976710657"
+    }
+  }
+
+  override_resource {
+    target          = module.ngfw-bootstrap-bucket["primary"].google_storage_bucket.bucket[0]
+    override_during = plan
+    values = {
+      id = "test-net-vdss-host-ngfw-bootstrap-primary"
+    }
+  }
+
+  providers = {
+    google              = google
+    google.billing      = google.billing
+    google-beta         = google-beta
+    google-beta.billing = google-beta.billing
+    external            = external
+    tls                 = tls
+    random              = random
+    time                = time
+    local               = local
+    null                = null
+  }
+
+  variables {
+    iam_deny_guardrails = {
+      enabled = true
+      exception_principals = [
+        "principalSet://cloudresourcemanager.googleapis.com/projects/111222333444/type/ServiceAgent",
+      ]
+    }
+    service_accounts = {
+      data-platform-dev    = "dp-dev@test-automation.iam.gserviceaccount.com"
+      data-platform-prod   = "dp-prod@test-automation.iam.gserviceaccount.com"
+      gke-dev              = "gke-dev@test-automation.iam.gserviceaccount.com"
+      gke-prod             = "gke-prod@test-automation.iam.gserviceaccount.com"
+      networking           = "net@test-automation.iam.gserviceaccount.com"
+      networking-r         = "net-r@test-automation.iam.gserviceaccount.com"
+      project-factory-dev  = "pf-dev@test-automation.iam.gserviceaccount.com"
+      project-factory-prod = "pf-prod@test-automation.iam.gserviceaccount.com"
+    }
+  }
+
+  assert {
+    condition = (
+      length([
+        for p in local._ngfw_bootstrap_deny_policies["ngfw-bootstrap-lockdown"].rules[0].exception_principals :
+        p if p == "principalSet://cloudresourcemanager.googleapis.com/projects/111222333444/type/ServiceAgent"
+      ]) == 1 &&
+      length(local._ngfw_bootstrap_deny_policies["ngfw-bootstrap-lockdown"].rules[0].exception_principals) == length(
+        distinct(local._ngfw_bootstrap_deny_policies["ngfw-bootstrap-lockdown"].rules[0].exception_principals)
+      )
+    )
+    error_message = "Expected distinct() to deduplicate a manually supplied VDSS project ServiceAgent principal set."
+  }
+}
+
+run "rejects_whitespace_only_networking_sa_without_exceptions" {
+  command = plan
+
+  providers = {
+    google              = google
+    google.billing      = google.billing
+    google-beta         = google-beta
+    google-beta.billing = google-beta.billing
+    external            = external
+    tls                 = tls
+    random              = random
+    time                = time
+    local               = local
+    null                = null
+  }
+
+  variables {
+    iam_deny_guardrails = {
+      enabled = true
+    }
+    service_accounts = {
+      data-platform-dev    = "dp-dev@test-automation.iam.gserviceaccount.com"
+      data-platform-prod   = "dp-prod@test-automation.iam.gserviceaccount.com"
+      gke-dev              = "gke-dev@test-automation.iam.gserviceaccount.com"
+      gke-prod             = "gke-prod@test-automation.iam.gserviceaccount.com"
+      networking           = "   "
+      networking-r         = "net-r@test-automation.iam.gserviceaccount.com"
+      project-factory-dev  = "pf-dev@test-automation.iam.gserviceaccount.com"
+      project-factory-prod = "pf-prod@test-automation.iam.gserviceaccount.com"
+    }
+  }
+
+  expect_failures = [
+    var.iam_deny_guardrails,
+  ]
 }
 
 run "rejects_enabled_without_networking_sa_or_exceptions" {

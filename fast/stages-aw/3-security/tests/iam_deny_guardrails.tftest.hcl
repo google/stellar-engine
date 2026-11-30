@@ -284,3 +284,66 @@ run "rejects_non_v2_exception_principal" {
     var.iam_deny_guardrails,
   ]
 }
+
+run "deduplicates_manual_security_sa_exception_principal" {
+  command = plan
+
+  providers = {
+    google              = google
+    google.billing      = google.billing
+    google-beta         = google-beta
+    google-beta.billing = google-beta.billing
+    local               = local
+    time                = time
+  }
+
+  variables {
+    iam_deny_guardrails = {
+      enabled                  = true
+      security_service_account = "sec@test-automation.iam.gserviceaccount.com"
+      exception_principals = [
+        "principal://iam.googleapis.com/projects/-/serviceAccounts/sec@test-automation.iam.gserviceaccount.com",
+      ]
+    }
+  }
+
+  assert {
+    condition = (
+      length(google_iam_deny_policy.acm_lockdown) == 1 &&
+      length(google_iam_deny_policy.acm_lockdown[0].rules[0].deny_rule[0].exception_principals) == 1
+    )
+    error_message = "Expected distinct() to deduplicate a manually repeated security service account principal."
+  }
+}
+
+run "rejects_whitespace_only_security_sa_without_exceptions" {
+  command = plan
+
+  providers = {
+    google              = google
+    google.billing      = google.billing
+    google-beta         = google-beta
+    google-beta.billing = google-beta.billing
+    local               = local
+    time                = time
+  }
+
+  variables {
+    service_accounts = {
+      data-platform-dev    = "dp-dev@test-automation.iam.gserviceaccount.com"
+      data-platform-prod   = "dp-prod@test-automation.iam.gserviceaccount.com"
+      gke-dev              = "gke-dev@test-automation.iam.gserviceaccount.com"
+      gke-prod             = "gke-prod@test-automation.iam.gserviceaccount.com"
+      project-factory-dev  = "pf-dev@test-automation.iam.gserviceaccount.com"
+      project-factory-prod = "pf-prod@test-automation.iam.gserviceaccount.com"
+      security             = "   "
+    }
+    iam_deny_guardrails = {
+      enabled = true
+    }
+  }
+
+  expect_failures = [
+    var.iam_deny_guardrails,
+  ]
+}

@@ -88,8 +88,8 @@ locals {
     ],
     [
       for sa in compact([
-        try(var.service_accounts.networking, null),
-        try(var.service_accounts.networking-r, null),
+        try(trimspace(var.service_accounts.networking), null),
+        try(trimspace(var.service_accounts.networking-r), null),
       ]) : "principal://iam.googleapis.com/projects/-/serviceAccounts/${sa}"
     ],
     var.iam_deny_guardrails.exception_principals
@@ -98,10 +98,10 @@ locals {
     "principalSet://cloudresourcemanager.googleapis.com/projects",
     "${module.vdss-host-project.number}/type/ServiceAgent",
   ])
-  _ngfw_bootstrap_exception_principals = concat(
+  _ngfw_bootstrap_exception_principals = distinct(concat(
     local._ngfw_bootstrap_static_exceptions,
     [local._ngfw_bootstrap_service_agent_set]
-  )
+  ))
   # IAM Deny denialCondition only supports resource tag CEL functions, not
   # resource.name matching.
   _ngfw_bootstrap_denial_expression = format(
@@ -137,8 +137,7 @@ locals {
     !try(length(trimspace(var.service_accounts.networking-r)) > 0, false)
     ? {}
     : {
-      "serviceAccount:${var.service_accounts.networking-r}" = [
-        "roles/iam.denyReviewer",
+      "serviceAccount:${trimspace(var.service_accounts.networking-r)}" = [
         "roles/resourcemanager.tagViewer",
       ]
     }

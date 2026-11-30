@@ -259,10 +259,10 @@ class TestIamDenyGuardrails(unittest.TestCase):
             vars_block,
             r"kms_iam_lockdown\s*=\s*optional\(bool,\s*true\)",
         )
-        # Read-only plan SAs receive roles/iam.denyReviewer when enabled.
-        self.assertIn('"roles/iam.denyReviewer"', tf_text)
-        self.assertIn("var.automation.service_accounts.resman-r", tf_text)
-        self.assertIn('"roles/iam.denyReviewer"', net_tf_text)
+        # roles/iam.denyReviewer is org-scoped only in GCP and must never be
+        # bound on folders; networking-r retains folder-level tagViewer.
+        self.assertNotIn('"roles/iam.denyReviewer"', tf_text)
+        self.assertNotIn('"roles/iam.denyReviewer"', net_tf_text)
         self.assertIn('"roles/resourcemanager.tagViewer"', net_tf_text)
         # SA impersonation lockdown defaults to false and requires a tag scope.
         self.assertRegex(
@@ -274,11 +274,17 @@ class TestIamDenyGuardrails(unittest.TestCase):
             vars_block,
         )
         # Folder service agents and tenant-self-iac-sa are exempted on
-        # automation-facing rules (SA lockdown and KMS IAM companion rule).
+        # automation-facing rules (SA lockdown and KMS IAM companion rule) and
+        # outer principal lists deduplicate manual ServiceAgent entries.
         self.assertIn("module.tenant-self-iac-sa[k].email", tf_text)
         self.assertIn(
             "${module.tenant-top-folders[k].id}/type/ServiceAgent",
             tf_text,
+        )
+        self.assertRegex(
+            tf_text,
+            r"_tenant_deny_automation_exceptions\s*=\s*\{\s*"
+            r"for k, _ in local\.tenant_envs : k => distinct\(concat\(",
         )
         # Non-prod mapping covers Dev, Int, Test (!= "prod") vs Prod only.
         self.assertIn('lower(v.env) != "prod"', tf_text)
@@ -346,14 +352,25 @@ class TestIamDenyGuardrails(unittest.TestCase):
             "google_storage_bucket_object.software_folders",
         ):
             self.assertIn(dep, iam_deny_tf)
-        # Exempt only specific NGFW SA and ServiceAgent set, never all SAs.
+        # roles/iam.denyReviewer is org-scoped only in GCP and must never be
+        # bound on the VDSS host project; networking-r retains tagViewer.
+        self.assertNotIn('"roles/iam.denyReviewer"', iam_deny_tf)
+        self.assertIn('"roles/resourcemanager.tagViewer"', iam_deny_tf)
+        # Exempt only specific NGFW SA and ServiceAgent set, never all SAs, and
+        # deduplicate manually listed ServiceAgent entries with distinct().
         self.assertIn("module.ngfw-service-account.email", iam_deny_tf)
         self.assertIn("/type/ServiceAgent", iam_deny_tf)
         self.assertNotIn("/type/ServiceAccount", iam_deny_tf)
+        self.assertRegex(
+            iam_deny_tf,
+            r"_ngfw_bootstrap_exception_principals\s*=\s*distinct\(concat\(",
+        )
         self.assertNotIn("attribute.repository", iam_deny_tf)
-        # Fail-closed validation prevents locking out Stage 2 automation.
+        # Fail-closed validation rejects null and whitespace-only networking SA.
         self.assertIn(
-            "try(var.service_accounts.networking, null) != null", vars_block
+            "try(length(trimspace("
+            "var.service_accounts.networking)) > 0, false)",
+            vars_block,
         )
 
     def test_stage3_enforces_acm_lockdown_and_auto_exempts_security_sa(self):
@@ -376,6 +393,11 @@ class TestIamDenyGuardrails(unittest.TestCase):
         self.assertIn("security             = optional(string)", sa_block)
         self.assertIn("security-r           = optional(string)", sa_block)
         self.assertIn("try(var.service_accounts.security, null)", iam_deny_tf)
+        self.assertRegex(
+            iam_deny_tf,
+            r"_acm_exception_principals\s*=\s*distinct\(concat\(",
+        )
+        self.assertNotIn('"roles/iam.denyReviewer"', iam_deny_tf)
         self.assertIn(
             "try(length(trimspace(var.service_accounts.security)) > 0, false)",
             vars_block,
@@ -390,19 +412,22 @@ class TestIamDenyGuardrails(unittest.TestCase):
         for stage_dir in (_STAGE1_DIR, _STAGE2B_DIR, _STAGE3_DIR):
             with self.subTest(stage=stage_dir.name):
                 readme = (stage_dir / "README.md").read_text(encoding="utf-8")
+                vars_block = _extract_variable_block(
+                    stage_dir, "iam_deny_guardrails"
+                )
                 self.assertIn("### IAM Deny guardrails", readme)
                 self.assertIn("iam_deny_guardrails", readme)
                 self.assertIn("roles/iam.denyAdmin", readme)
                 self.assertIn("roles/iam.denyReviewer", readme)
+                self.assertIn("organization scope", readme)
+                self.assertIn("principal://goog/subject/<email>", readme)
+                self.assertIn("roles/iam.denyAdmin", vars_block)
+                self.assertIn("roles/iam.denyReviewer", vars_block)
+                self.assertIn("organization scope", vars_block)
 
         stage1_readme = (_STAGE1_DIR / "README.md").read_text(encoding="utf-8")
         self.assertIn("-parallelism=1", stage1_readme)
         self.assertIn("5 Read", stage1_readme)
-
-        for stage_dir in (_STAGE2B_DIR, _STAGE3_DIR):
-            with self.subTest(stage=stage_dir.name, check="adc_warning"):
-                readme = (stage_dir / "README.md").read_text(encoding="utf-8")
-                self.assertIn("principal://goog/subject/<email>", readme)
 
 
 if __name__ == "__main__":

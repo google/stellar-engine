@@ -410,7 +410,7 @@ The enforced status and the dry-run spec share the access level definitions, the
 
 ### IAM Deny guardrails
 
-Set `iam_deny_guardrails.enabled = true` to create a `google_iam_deny_policy` resource that blocks all supported `accesscontextmanager.googleapis.com` mutation and IAM permissions while preserving read-only `get` and `list` operations. Grant `roles/iam.denyAdmin` to the Stage 3 automation service account (`security`) and `roles/iam.denyReviewer` to the split read-only CI/CD `plan` service account (`security-r` / `<prefix>-prod-resman-sec-0r`) on the target organization or folder parent before enabling this guardrail.
+Set `iam_deny_guardrails.enabled = true` to create a `google_iam_deny_policy` resource that blocks all supported `accesscontextmanager.googleapis.com` mutation and IAM permissions while preserving read-only `get` and `list` operations. Google Cloud only supports `roles/iam.denyAdmin` and `roles/iam.denyReviewer` at the organization scope and rejects bindings on folders or projects. Bind `roles/iam.denyAdmin` for the Stage 3 automation service account (`security`) and `roles/iam.denyReviewer` for the split read-only CI/CD `plan` service account (`security-r` / `<prefix>-prod-resman-sec-0r`) at the organization scope before enabling this guardrail, even when attaching the policy to a folder parent.
 
 > [!WARNING]
 > Operators running Terraform directly with human Application Default Credentials without impersonating the `security` automation service account must include `principal://goog/subject/<email>` in `iam_deny_guardrails.exception_principals` before applying so they do not lock themselves out of managing Access Context Manager policies and VPC Service Controls perimeters.
@@ -450,7 +450,7 @@ Some references that might be useful in setting up this stage
 | [fast_features](variables.tf#L120) | Selective control for top-level FAST features. | <code>object&#40;&#123;&#8230;&#125;&#41;</code> |  | <code>&#123;&#125;</code> |
 | [gcp_ranges](variables.tf#L144) | GCP address ranges configuration. | <code>any</code> |  | <code>null</code> |
 | [groups](variables.tf#L151) | IAM groups configuration. | <code>any</code> |  | <code>null</code> |
-| [iam_deny_guardrails](variables.tf#L158) | Opt-in IAM v2 Deny baseline guardrails locking down Access Context Manager and VPC Service Controls mutations. Requires roles/iam.denyAdmin on the target parent. | <code>object&#40;&#123;&#8230;&#125;&#41;</code> |  | <code>&#123;&#125;</code> |
+| [iam_deny_guardrails](variables.tf#L158) | Opt-in IAM v2 Deny baseline guardrails locking down Access Context Manager and VPC Service Controls mutations. Requires roles/iam.denyAdmin for apply and roles/iam.denyReviewer for read-only plan bound at the organization scope rather than on folders or projects. | <code>object&#40;&#123;&#8230;&#125;&#41;</code> |  | <code>&#123;&#125;</code> |
 | [kms_keys](variables.tf#L211) | KMS keys to create, keyed by name. | <code>map&#40;object&#40;&#123;&#8230;&#125;&#41;&#41;</code> |  | <code>&#123;&#125;</code> |
 | [kms_protection_level](variables.tf#L254) | Protection level (HSM or SOFTWARE) applied to every key in kms_keys that does not set its own version_template. | <code>string</code> |  | <code>null</code> |
 | [logging](variables.tf#L261) | Log writer identities for organization / folders. | <code>object&#40;&#123;&#8230;&#125;&#41;</code> |  | <code>null</code> |
