@@ -27,6 +27,30 @@ locals {
     var.project_config.billing_account_id != null
   )
 
+  _service_agents_raw = yamldecode(file(
+    "${path.module}/../../../modules/project/service-agents.yaml"
+  ))
+  _service_agent_names = toset([
+    for entry in local._service_agents_raw : entry.name
+  ])
+  # Non-primary Vertex AI service agents are provisioned lazily on first
+  # feature use rather than at aiplatform.googleapis.com enablement, so
+  # default IAM grants fail on fresh projects unless excluded via skip_iam.
+  _lazy_vertex_service_agents = toset([
+    for entry in local._service_agents_raw : entry.name
+    if try(entry.api, null) == "aiplatform.googleapis.com" &&
+    !try(entry.is_primary, false) &&
+    try(entry.role, null) != null
+  ])
+  _service_agent_skip_iam = setunion(
+    (
+      var.service_agents_config.skip_lazy_vertex_agents
+      ? local._lazy_vertex_service_agents
+      : toset([])
+    ),
+    toset(var.service_agents_config.skip_iam)
+  )
+
   # Cloud Storage roles are granted on the buckets this blueprint creates
   # instead of on the project, so they do not reach any other bucket.
   bucket_iam_bindings_additive = {
@@ -183,6 +207,12 @@ module "project" {
     }
   }
   labels = var.labels
+
+  service_agents_config = {
+    create_primary_agents = var.service_agents_config.create_primary_agents
+    grant_default_roles   = var.service_agents_config.grant_default_roles
+    skip_iam              = local._service_agent_skip_iam
+  }
 
   service_encryption_key_ids = {
     "aiplatform.googleapis.com" = compact([var.service_encryption_keys.aiplatform])

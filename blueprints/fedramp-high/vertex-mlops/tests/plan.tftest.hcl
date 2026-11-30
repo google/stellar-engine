@@ -129,3 +129,93 @@ run "plan_reuse_project_explicit_attach" {
     error_message = "Expected no duplicate subnetwork IAM resource when module.project manages Shared VPC."
   }
 }
+
+run "plan_skip_lazy_vertex_service_agents" {
+  command = plan
+
+  assert {
+    condition = (
+      length(local._lazy_vertex_service_agents) == 18 &&
+      local._service_agent_skip_iam == local._lazy_vertex_service_agents &&
+      contains(local._service_agent_skip_iam, "aiplatform-cc") &&
+      contains(local._service_agent_skip_iam, "aiplatform-re") &&
+      contains(local._service_agent_skip_iam, "vertex-rag") &&
+      contains(local._service_agent_skip_iam, "vertex-shtune")
+    )
+    error_message = "Expected all 18 non-primary lazy Vertex AI service agents in skip_iam by default."
+  }
+
+  assert {
+    condition = (
+      !contains(local._service_agent_skip_iam, "aiplatform") &&
+      !contains(local._service_agent_skip_iam, "notebooks") &&
+      !contains(local._service_agent_skip_iam, "notebooks-vm")
+    )
+    error_message = "Expected primary aiplatform and notebooks service agents to remain enabled."
+  }
+
+  assert {
+    condition = (
+      module.project.service_agents["aiplatform"].role == "roles/aiplatform.serviceAgent" &&
+      module.project.service_agents["aiplatform"].iam_email == "serviceAccount:service-123456789012@gcp-sa-aiplatform.iam.gserviceaccount.com" &&
+      module.project.service_agents["notebooks"].role == "roles/notebooks.serviceAgent" &&
+      module.project.service_agents["notebooks"].iam_email == "serviceAccount:service-123456789012@gcp-sa-notebooks.iam.gserviceaccount.com" &&
+      google_compute_subnetwork_iam_member.notebooks_subnet_user[0].member == "serviceAccount:service-123456789012@gcp-sa-notebooks.iam.gserviceaccount.com"
+    )
+    error_message = "Expected core aiplatform and notebooks service agent outputs and bindings to stay intact."
+  }
+}
+
+run "plan_service_agents_config_disable_lazy_skip" {
+  command = plan
+
+  variables {
+    service_agents_config = {
+      skip_iam                = ["vertex-shtune"]
+      skip_lazy_vertex_agents = false
+    }
+  }
+
+  assert {
+    condition = (
+      local._service_agent_skip_iam == toset(["vertex-shtune"]) &&
+      !contains(local._service_agent_skip_iam, "aiplatform-cc")
+    )
+    error_message = "Expected skip_lazy_vertex_agents = false to respect only explicit skip_iam entries."
+  }
+}
+
+run "plan_service_agents_config_merge_extra_skip_iam" {
+  command = plan
+
+  variables {
+    service_agents_config = {
+      skip_iam = ["notebooks-vm"]
+    }
+  }
+
+  assert {
+    condition = (
+      length(local._service_agent_skip_iam) == 19 &&
+      contains(local._service_agent_skip_iam, "aiplatform-cc") &&
+      contains(local._service_agent_skip_iam, "notebooks-vm") &&
+      !contains(local._service_agent_skip_iam, "aiplatform") &&
+      !contains(local._service_agent_skip_iam, "notebooks")
+    )
+    error_message = "Expected explicit skip_iam entries to merge with lazy Vertex AI defaults."
+  }
+}
+
+run "reject_unknown_service_agent_in_skip_iam" {
+  command = plan
+
+  variables {
+    service_agents_config = {
+      skip_iam = ["nonexistent-agent"]
+    }
+  }
+
+  expect_failures = [
+    var.service_agents_config,
+  ]
+}
