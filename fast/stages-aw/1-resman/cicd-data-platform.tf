@@ -31,7 +31,8 @@ module "branch-dp-dev-cicd-repo" {
   instance_create = false
   repositories = {
     (each.value.name) = {
-      description = "FAST Secure Source Manager repository for data platform development stage."
+      description     = "FAST Secure Source Manager repository for data platform development stage."
+      service_account = module.branch-dp-dev-sa-cicd[0].email
       initial_config = {
         default_branch = coalesce(each.value.branch, "main")
       }
@@ -66,7 +67,8 @@ module "branch-dp-prod-cicd-repo" {
   instance_create = false
   repositories = {
     (each.value.name) = {
-      description = "FAST Secure Source Manager repository for data platform production stage."
+      description     = "FAST Secure Source Manager repository for data platform production stage."
+      service_account = module.branch-dp-prod-sa-cicd[0].email
       initial_config = {
         default_branch = coalesce(each.value.branch, "main")
       }
@@ -107,7 +109,8 @@ module "branch-dp-dev-sa-cicd" {
     ? {
       "roles/iam.serviceAccountTokenCreator" = [local.ssm_service_agent_iam_email]
       "roles/iam.serviceAccountUser" = [
-        "serviceAccount:dev-resman-dp-cicd-1@${var.automation.project_id}.iam.gserviceaccount.com"
+        "serviceAccount:dev-resman-dp-cicd-1@${var.automation.project_id}.iam.gserviceaccount.com",
+        "serviceAccount:${var.automation.service_accounts.resman}",
       ]
     }
     # impersonated via workload identity federation for external repos
@@ -156,7 +159,8 @@ module "branch-dp-prod-sa-cicd" {
     ? {
       "roles/iam.serviceAccountTokenCreator" = [local.ssm_service_agent_iam_email]
       "roles/iam.serviceAccountUser" = [
-        "serviceAccount:prod-resman-dp-cicd-1@${var.automation.project_id}.iam.gserviceaccount.com"
+        "serviceAccount:prod-resman-dp-cicd-1@${var.automation.project_id}.iam.gserviceaccount.com",
+        "serviceAccount:${var.automation.service_accounts.resman}",
       ]
     }
     # impersonated via workload identity federation for external repos

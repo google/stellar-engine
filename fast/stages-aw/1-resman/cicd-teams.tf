@@ -30,7 +30,8 @@ module "branch-teams-team-cicd-repo" {
   instance_create = false
   repositories = {
     (each.value.cicd.name) = {
-      description = "FAST Secure Source Manager repository for team ${each.key}."
+      description     = "FAST Secure Source Manager repository for team ${each.key}."
+      service_account = module.branch-teams-team-sa-cicd[each.key].email
       initial_config = {
         default_branch = coalesce(each.value.cicd.branch, "main")
       }
@@ -66,7 +67,8 @@ module "branch-teams-team-sa-cicd" {
     ? {
       "roles/iam.serviceAccountTokenCreator" = [local.ssm_service_agent_iam_email]
       "roles/iam.serviceAccountUser" = [
-        "serviceAccount:prod-teams-${each.key}-cicd-1@${var.automation.project_id}.iam.gserviceaccount.com"
+        "serviceAccount:prod-teams-${each.key}-cicd-1@${var.automation.project_id}.iam.gserviceaccount.com",
+        "serviceAccount:${var.automation.service_accounts.resman}",
       ]
     }
     # impersonated via workload identity federation for external repos

@@ -31,7 +31,8 @@ module "branch-network-cicd-repo" {
   instance_create = false
   repositories = {
     (each.value.name) = {
-      description = "FAST Secure Source Manager repository for networking stage."
+      description     = "FAST Secure Source Manager repository for networking stage."
+      service_account = module.branch-network-sa-cicd[0].email
       initial_config = {
         default_branch = coalesce(each.value.branch, "main")
       }
@@ -72,7 +73,8 @@ module "branch-network-sa-cicd" {
     ? {
       "roles/iam.serviceAccountTokenCreator" = [local.ssm_service_agent_iam_email]
       "roles/iam.serviceAccountUser" = [
-        "serviceAccount:prod-resman-net-cicd-1@${var.automation.project_id}.iam.gserviceaccount.com"
+        "serviceAccount:prod-resman-net-cicd-1@${var.automation.project_id}.iam.gserviceaccount.com",
+        "serviceAccount:${var.automation.service_accounts.resman}",
       ]
     }
     # impersonated via workload identity federation for external repos

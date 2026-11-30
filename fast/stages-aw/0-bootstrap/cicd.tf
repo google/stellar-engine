@@ -84,7 +84,8 @@ module "automation-tf-cicd-repo" {
   }
   repositories = {
     for k, v in local.ssm_repositories : v.name => {
-      description = "FAST Secure Source Manager repository for ${k} stage."
+      description     = "FAST Secure Source Manager repository for ${k} stage."
+      service_account = module.automation-tf-cicd-sa[k].email
       initial_config = {
         default_branch = coalesce(v.branch, "main")
       }
@@ -106,6 +107,7 @@ module "automation-tf-cicd-repo" {
       }
     }
   }
+  depends_on = [module.automation-tf-cicd-sa]
 }
 
 # SAs used by CI/CD workflows to impersonate automation SAs

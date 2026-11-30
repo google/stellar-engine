@@ -50,14 +50,15 @@ steps:
       for f in $${_TF_VAR_FILES}; do
         ln -s tfvars/$f ./
       done
-  - name: alpine:3
+  - name: gcr.io/google.com/cloudsdktool/cloud-sdk:alpine
     id: tf-init
-    entrypoint: sh
+    entrypoint: bash
     args:
     - -eEuo
     - pipefail
     - -c
     - |-
+      git config --global credential.'https://*.*.sourcemanager.dev'.helper gcloud.sh
       terraform init -no-color
   - name: alpine:3
     id: tf-check-validate
@@ -97,7 +98,7 @@ steps:
       fi
 options:
   env:
-    - PATH=/usr/local/bin:/usr/bin:/bin:/builder/home/.local/bin
+    - PATH=/google-cloud-sdk/bin:/usr/local/bin:/usr/bin:/bin:/builder/home/.local/bin
   logging: CLOUD_LOGGING_ONLY
 substitutions:
   _COMMAND: apply

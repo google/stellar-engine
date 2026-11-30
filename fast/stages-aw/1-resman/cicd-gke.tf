@@ -31,7 +31,8 @@ module "branch-gke-dev-cicd-repo" {
   instance_create = false
   repositories = {
     (each.value.name) = {
-      description = "FAST Secure Source Manager repository for GKE multitenant development stage."
+      description     = "FAST Secure Source Manager repository for GKE multitenant development stage."
+      service_account = module.branch-gke-dev-sa-cicd[0].email
       initial_config = {
         default_branch = coalesce(each.value.branch, "main")
       }
@@ -66,7 +67,8 @@ module "branch-gke-prod-cicd-repo" {
   instance_create = false
   repositories = {
     (each.value.name) = {
-      description = "FAST Secure Source Manager repository for GKE multitenant production stage."
+      description     = "FAST Secure Source Manager repository for GKE multitenant production stage."
+      service_account = module.branch-gke-prod-sa-cicd[0].email
       initial_config = {
         default_branch = coalesce(each.value.branch, "main")
       }
@@ -107,7 +109,8 @@ module "branch-gke-dev-sa-cicd" {
     ? {
       "roles/iam.serviceAccountTokenCreator" = [local.ssm_service_agent_iam_email]
       "roles/iam.serviceAccountUser" = [
-        "serviceAccount:dev-resman-gke-cicd-1@${var.automation.project_id}.iam.gserviceaccount.com"
+        "serviceAccount:dev-resman-gke-cicd-1@${var.automation.project_id}.iam.gserviceaccount.com",
+        "serviceAccount:${var.automation.service_accounts.resman}",
       ]
     }
     # impersonated via workload identity federation for external repos
@@ -156,7 +159,8 @@ module "branch-gke-prod-sa-cicd" {
     ? {
       "roles/iam.serviceAccountTokenCreator" = [local.ssm_service_agent_iam_email]
       "roles/iam.serviceAccountUser" = [
-        "serviceAccount:prod-resman-gke-cicd-1@${var.automation.project_id}.iam.gserviceaccount.com"
+        "serviceAccount:prod-resman-gke-cicd-1@${var.automation.project_id}.iam.gserviceaccount.com",
+        "serviceAccount:${var.automation.service_accounts.resman}",
       ]
     }
     # impersonated via workload identity federation for external repos

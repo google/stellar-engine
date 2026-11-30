@@ -315,9 +315,7 @@ Complete the repository setup manually after `terraform apply`:
 - Create one repository per stage populated with that stage's Terraform files and rewrite relative module `source` paths (`source\s*= "../../../modules/([^"]+)"`) to reference your versioned modules repository:
   - For GitHub, use `source = "git@github.com:my-org/fast-modules.git//$1?ref=v1.0"`.
   - For GitLab, use `source = "git::ssh://git@gitlab.com/my-org/fast-modules.git//$1?ref=v1.0"`.
-  - For Secure Source Manager, configure the `gcloud.sh` credential helper (`git config --global credential.'https://*.*.sourcemanager.dev'.helper gcloud.sh`) and use `source = "git::https://<instance-id>-<project-number>.<location>.sourcemanager.dev/<project-id>/fast-modules.git//$1?ref=v1.0"`.
-- For Secure Source Manager repositories, associate each repository with its stage apply CI/CD service account so `.cloudbuild/triggers.yaml` can submit Cloud Build runs:
-  `gcloud source-manager repos update <repo-id> --region=<location> --project=<iac-core-project-id> --service-account=prod-<stage>-cicd-1@<iac-core-project-id>.iam.gserviceaccount.com`
+  - For Secure Source Manager, configure the `gcloud.sh` credential helper (`git config --global credential.'https://*.*.sourcemanager.dev'.helper gcloud.sh`) and use `source = "git::https://<instance-id>-<project-number>-git.<location>.sourcemanager.dev/<project-id>/fast-modules.git//$1?ref=v1.0"`.
 - Copy each generated workflow file from the Stage 0 outputs bucket or local `outputs_location` directory into `.github/workflows/` for GitHub, `.gitlab-ci.yml` for GitLab, or `.cloudbuild/workflow.yaml` and `.cloudbuild/triggers.yaml` (from `<stage>-triggers.yaml`) on the default branch for Secure Source Manager.
 
 ### Feature toggles
