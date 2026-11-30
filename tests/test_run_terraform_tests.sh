@@ -96,5 +96,28 @@ PATH="${SB1}/bin:${PATH}" STUB_LOG="${LOG2}" STUB_ENV_LOG="${ENV_LOG}" \
   bash "${SB1}/tools/run_terraform_tests.sh" >/dev/null
 assert_eq "scrubs ambient GCP credentials" "ADC=/dev/null CRED= TOKEN=" "$(cat "${ENV_LOG}")"
 
+# 5. Initializes serially before parallel terraform test execution and fails closed.
+SB5="${TMP_ROOT}/sb5"
+make_sandbox "${SB5}"
+mkdir -p "${SB5}/fast/stage-a/tests" "${SB5}/fast/stage-b/tests"
+touch "${SB5}/fast/stage-a/tests/plan.tftest.hcl" "${SB5}/fast/stage-b/tests/plan.tftest.hcl"
+LOG5="${TMP_ROOT}/log5.txt"
+: > "${LOG5}"
+OUT5="$(PATH="${SB5}/bin:${PATH}" STUB_LOG="${LOG5}" TF_TEST_JOBS=2 bash "${SB5}/tools/run_terraform_tests.sh")"
+assert_eq "parallel run executes init for all 3 dirs" "3" "$(grep -c "init -backend=false -input=false" "${LOG5}")"
+assert_eq "parallel run executes test for all 3 dirs" "3" "$(grep -c " test$" "${LOG5}")"
+FIRST_TEST_LINE="$(grep -n " test$" "${LOG5}" | head -n 1 | cut -d: -f1)"
+LAST_INIT_LINE="$(grep -n "init -backend=false -input=false" "${LOG5}" | tail -n 1 | cut -d: -f1)"
+assert_eq "all serial inits finish before parallel tests start" "1" "$([ "${LAST_INIT_LINE}" -lt "${FIRST_TEST_LINE}" ] && echo 1 || echo 0)"
+assert_eq "parallel summary reports 3 directories 0 failed" "1" "$(printf '%s\n' "${OUT5}" | grep -c 'checked 3 directories, 0 failed.')"
+
+RC5=0
+PATH="${SB5}/bin:${PATH}" STUB_LOG="${LOG5}" TF_TEST_JOBS=2 STUB_FAIL_TEST=1 bash "${SB5}/tools/run_terraform_tests.sh" >/dev/null 2>&1 || RC5=$?
+assert_eq "parallel run fails closed on terraform test error" "1" "${RC5}"
+
+RC6=0
+PATH="${SB5}/bin:${PATH}" STUB_LOG="${LOG5}" TF_TEST_JOBS=0 bash "${SB5}/tools/run_terraform_tests.sh" >/dev/null 2>&1 || RC6=$?
+assert_eq "rejects invalid TF_TEST_JOBS=0" "1" "${RC6}"
+
 echo "Summary: ${PASS} passed, ${FAIL} failed."
 [ "${FAIL}" -eq 0 ]
