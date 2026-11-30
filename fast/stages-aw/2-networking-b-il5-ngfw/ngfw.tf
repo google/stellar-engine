@@ -93,9 +93,20 @@ locals {
   _ngfw_auth_code_data = (
     data.google_secret_manager_regional_secret_version.ngfw_auth_code
   )
-  _ngfw_auth_code = (
+  _ngfw_auth_code = sensitive(
     local._ngfw_byol_enabled
     ? trimspace(local._ngfw_auth_code_data[0].secret_data)
+    : ""
+  )
+  # Instance metadata is readable with compute.instances.get, and an MD5 of a
+  # short auth code is brute-forceable offline. Derive the rollout marker from
+  # the resolved secret version identity instead of the secret payload.
+  _ngfw_auth_code_marker = (
+    local._ngfw_byol_enabled
+    ? sha256(join("\n", [
+      local._ngfw_auth_code_data[0].name,
+      local._ngfw_auth_code_data[0].create_time,
+    ]))
     : ""
   )
   _ngfw_ssh_pubkey   = tls_private_key.ngfw_ssh.public_key_openssh
@@ -515,9 +526,10 @@ resource "google_storage_bucket_object" "init_cfg" {
   name     = "config/init-cfg.txt"
   for_each = var.regions
 
+  # Keep secrets out of init-cfg.txt: init-cfg-md5 publishes its digest in
+  # instance metadata. PAN-OS reads BYOL auth codes from license/authcodes.
   content = templatefile("${path.module}/templates/init-cfg.txt.tpl", {
     op-command-modes = "mgmt-interface-swap"
-    auth_code        = local._ngfw_auth_code
   })
   bucket = module.ngfw-bootstrap-bucket[each.key].name
 }
@@ -590,10 +602,10 @@ resource "google_compute_region_instance_template" "ngfw_template" {
         google_storage_bucket_object.bootstrap_xml[each.key].md5hash
       )
     },
+    # Roll out on a new auth code secret version without publishing any
+    # digest of the auth code itself.
     local._ngfw_byol_enabled ? {
-      authcodes-md5 = (
-        google_storage_bucket_object.authcodes[each.key].md5hash
-      )
+      authcodes-version = local._ngfw_auth_code_marker
       init-cfg-md5 = (
         google_storage_bucket_object.init_cfg[each.key].md5hash
       )

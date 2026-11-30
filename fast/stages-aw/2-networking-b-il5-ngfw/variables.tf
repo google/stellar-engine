@@ -492,9 +492,9 @@ variable "ngfw_byol_license" {
   description = "Regional Secret Manager reference for NGFW BYOL auth code."
   # Sources the Palo Alto VM-Series BYOL authorization code from a regional
   # Secret Manager secret instead of inline variables or checked-in files.
-  # Rendered license/authcodes and config/init-cfg.txt contents remain in
-  # Terraform state and the regional bootstrap bucket, so restrict access to
-  # both storage buckets strictly.
+  # The rendered license/authcodes contents remain in Terraform state and the
+  # regional bootstrap bucket, so restrict access to both storage buckets
+  # strictly.
   type = object({
     project_id = optional(string)
     location   = optional(string)
