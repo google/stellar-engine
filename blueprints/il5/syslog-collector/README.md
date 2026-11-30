@@ -25,8 +25,9 @@ This blueprint composes reusable repository modules to deploy a private regional
 - A dedicated service account created with [`modules/iam-service-account`](../../../modules/iam-service-account) holds only `roles/logging.logWriter`, `roles/monitoring.metricWriter`, and per-secret `roles/secretmanager.secretAccessor` bindings.
 - A regional Compute Engine instance template created with [`modules/compute-vm`](../../../modules/compute-vm) provisions private AMD SEV Confidential VMs with Shielded VM controls, CMEK boot disks, OS Login, disabled serial ports, and a pre-baked golden image.
 - A regional Managed Instance Group created with [`modules/compute-mig`](../../../modules/compute-mig) maintains at least two instances spread evenly across zones (`target_shape = "EVEN"` with `PROACTIVE` redistribution), runs `PROACTIVE` rolling replacement with a fixed `max_surge` of at least `4` (valid in every US region, each of which has at most four zones) and zero unavailable instances, and autoheals against the Fluent Bit liveness endpoint `/api/v1/uptime` so Cloud Logging output errors do not trigger instance repairs. Repairs keep `on_repair.allow_changing_zone = "NO"` because Compute Engine does not support alternate-zone repair for regional MIGs with an `EVEN` target shape.
-- A regional internal passthrough network load balancer created with [`modules/net-lb-int`](../../../modules/net-lb-int) exposes only the configured TLS syslog TCP port, enables backend connection logging, and runs a dedicated regional HTTP readiness check against `/api/v1/health` that steers new connections away from collectors whose Cloud Logging output is failing.
+- A regional internal passthrough network load balancer created with [`modules/net-lb-int`](../../../modules/net-lb-int) exposes only the configured TLS syslog TCP port, enables backend connection logging, sets `persist_conn_on_unhealthy = "NEVER_PERSIST"` so long-lived TCP syslog streams fail over immediately when a backend turns unhealthy, and runs a dedicated regional HTTP readiness check against `/api/v1/health` that steers connections away from collectors whose Cloud Logging output is failing.
 - Service-account-targeted ingress firewall rules created with [`modules/net-vpc-firewall`](../../../modules/net-vpc-firewall) permit traffic only from approved client CIDR ranges on the syslog port and from Google Cloud health check ranges `35.191.0.0/16` and `130.211.0.0/22` on the health check port with `INCLUDE_ALL_METADATA` logging.
+- Fluent Bit parses incoming messages with `syslog_parser = "syslog-rfc5424"` by default for IETF-formatted shippers such as PAN-OS IETF syslog profiles, and supports `syslog_parser = "syslog-rfc3164"` for BSD-formatted shippers such as default PAN-OS BSD syslog profiles. When using `syslog-rfc3164`, align shippers and collector VMs to UTC because BSD timestamps omit timezone offsets.
 - Fluent Bit buffers syslog chunks in `/var/lib/fluent-bit/buffer` on the CMEK boot disk (`storage.type filesystem`), retries Cloud Logging writes without a retry limit (`Retry_Limit no_limits`, backoff capped at 300 seconds), and caps the output queue at `storage.total_limit_size 5G` by discarding the oldest chunks first, so Cloud Logging outages delay delivery instead of dropping recent logs or recycling collectors.
 
 ## 3 Security controls
@@ -36,7 +37,7 @@ This configuration enforces runtime and infrastructure guardrails aligned with F
 - Regional Secret Manager secrets keep TLS key material outside Terraform variables, state files, instance metadata, and persistent disks.
 - `fluent-bit-tls.service` fails closed when `/run` is not a `tmpfs` mount or the pre-baked `gcloud` binary is absent, and a `fluent-bit.service` drop-in declares `Requires=` and `After=` on it so Fluent Bit never starts without TLS material. Startup initialization fails closed when the pre-baked `fluent-bit` binary is absent, copies `/opt/fluent-bit/etc/parsers.conf` into `/etc/fluent-bit/parsers.conf` when needed for `/opt/fluent-bit` builds, and prevents unverified runtime downloads.
 - Fluent Bit enforces RFC 5425 octet-counting framing by default via `Format octet_counting`, TLS 1.2 or higher, and mutual TLS client certificate verification via `tls.verify_client_cert On` on the TCP syslog listener, validates configuration with `--dry-run` before service restart, and keeps `firewalld` policies intact without flushing `nftables`.
-- Plan-time variable validations reject wildcard `0.0.0.0/0` or `::/0` client CIDR ranges, single-replica non-HA sizing, privileged (`< 1024`) or colliding port numbers so non-root `fluent-bit.service` units never fail `bind()` with `EACCES`, unsupported framing formats, non-SEV or non-existent custom machine types, global or cross-region Cloud KMS keys, and inline PEM strings in secret ID inputs.
+- Plan-time variable validations reject wildcard `0.0.0.0/0` or `::/0` client CIDR ranges, single-replica non-HA sizing, privileged (`< 1024`) or colliding port numbers so non-root `fluent-bit.service` units never fail `bind()` with `EACCES`, unsupported framing formats and syslog parsers, non-SEV or non-existent custom machine types, global or cross-region Cloud KMS keys, and inline PEM strings in secret ID inputs.
 
 ## 4 Deployment prerequisites
 
@@ -79,7 +80,7 @@ terraform apply
 | [project_id](variables.tf#L303) | Workload project ID hosting the collector MIG, ILB, and SA. | <code>string</code> | ✓ |  |
 | [region](variables.tf#L316) | US Google Cloud region for MIG, ILB, and regional secrets. | <code>string</code> | ✓ |  |
 | [subnetwork_name](variables.tf#L344) | Name of the regional subnetwork in var.network_project_id. | <code>string</code> | ✓ |  |
-| [tls_secret_ids](variables.tf#L392) | Regional CMEK Secret Manager IDs for TLS cert, key, and CA. | <code>object&#40;&#123;&#8230;&#125;&#41;</code> | ✓ |  |
+| [tls_secret_ids](variables.tf#L409) | Regional CMEK Secret Manager IDs for TLS cert, key, and CA. | <code>object&#40;&#123;&#8230;&#125;&#41;</code> | ✓ |  |
 | [boot_disk_size_gb](variables.tf#L44) | Size in GiB for each CMEK-encrypted collector boot disk. | <code>number</code> |  | <code>50</code> |
 | [distribution_zones](variables.tf#L60) | Optional list of at least two compute zones in var.region. | <code>list&#40;string&#41;</code> |  | <code>null</code> |
 | [enable_apis](variables.tf#L82) | Enable required Google Cloud APIs on var.project_id. | <code>bool</code> |  | <code>true</code> |
@@ -95,7 +96,8 @@ terraform apply
 | [name_prefix](variables.tf#L261) | Lowercase naming prefix applied to collector resources. | <code>string</code> |  | <code>&#34;syslog-collector&#34;</code> |
 | [secret_project_id](variables.tf#L327) | Optional project ID hosting Regional Secret Manager secrets. | <code>string</code> |  | <code>null</code> |
 | [syslog_framing_format](variables.tf#L357) | TCP framing format for RFC 5425 syslog. | <code>string</code> |  | <code>&#34;octet_counting&#34;</code> |
-| [syslog_port](variables.tf#L374) | Unprivileged TCP port for RFC 5425 mutual TLS syslog. | <code>number</code> |  | <code>6514</code> |
+| [syslog_parser](variables.tf#L374) | Fluent Bit parser for incoming TLS syslog messages. | <code>string</code> |  | <code>&#34;syslog-rfc5424&#34;</code> |
+| [syslog_port](variables.tf#L391) | Unprivileged TCP port for RFC 5425 mutual TLS syslog. | <code>number</code> |  | <code>6514</code> |
 
 ## Outputs
 

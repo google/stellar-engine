@@ -141,6 +141,19 @@ run "plan_hardened_syslog_collector" {
 
   assert {
     condition = (
+      nonsensitive(
+        module.syslog-ilb.backend_service.connection_tracking_policy[
+          0
+        ].connection_persistence_on_unhealthy_backends
+      ) == "NEVER_PERSIST"
+    )
+    error_message = (
+      "Expected ILB backend NEVER_PERSIST connection tracking policy."
+    )
+  }
+
+  assert {
+    condition = (
       module.syslog-firewall.rules[
         "syslog-collector-allow-syslog"
       ].project == "my-network-project" &&
@@ -357,6 +370,18 @@ run "apply_mock_hardened_syslog_collector" {
       ) &&
       strcontains(
         module.syslog-template.template.metadata_startup_script,
+        "Tag syslog.rfc5424",
+      ) &&
+      strcontains(
+        module.syslog-template.template.metadata_startup_script,
+        "Parser syslog-rfc5424",
+      ) &&
+      strcontains(
+        module.syslog-template.template.metadata_startup_script,
+        "Match syslog.*",
+      ) &&
+      strcontains(
+        module.syslog-template.template.metadata_startup_script,
         "tls.verify_client_cert On",
       ) &&
       strcontains(
@@ -516,12 +541,61 @@ run "apply_mock_hardened_syslog_collector" {
 
   assert {
     condition = (
+      nonsensitive(
+        module.syslog-ilb.backend_service.connection_tracking_policy[
+          0
+        ].connection_persistence_on_unhealthy_backends
+      ) == "NEVER_PERSIST"
+    )
+    error_message = (
+      "Expected ILB backend NEVER_PERSIST connection tracking policy."
+    )
+  }
+
+  assert {
+    condition = (
       output.ilb_ip_address == "192.0.2.10" &&
       output.service_account_email
       == "syslog-collector-sa@my-syslog-project.iam.gserviceaccount.com" &&
       output.instance_group_manager_id != ""
     )
     error_message = "Expected non-secret blueprint outputs."
+  }
+}
+
+run "apply_mock_rfc3164_syslog_parser" {
+  command = apply
+
+  variables {
+    syslog_parser = "syslog-rfc3164"
+  }
+
+  assert {
+    condition = (
+      strcontains(
+        module.syslog-template.template.metadata_startup_script,
+        "Parser syslog-rfc3164",
+      ) &&
+      strcontains(
+        module.syslog-template.template.metadata_startup_script,
+        "Tag syslog.rfc3164",
+      ) &&
+      strcontains(
+        module.syslog-template.template.metadata_startup_script,
+        "Match syslog.*",
+      ) &&
+      !strcontains(
+        module.syslog-template.template.metadata_startup_script,
+        "Parser syslog-rfc5424",
+      ) &&
+      !strcontains(
+        module.syslog-template.template.metadata_startup_script,
+        "Tag syslog.rfc5424",
+      )
+    )
+    error_message = (
+      "Expected RFC 3164 parser and syslog.rfc3164 tag with Match syslog.*."
+    )
   }
 }
 
@@ -712,5 +786,17 @@ run "reject_invalid_syslog_framing_format" {
 
   expect_failures = [
     var.syslog_framing_format,
+  ]
+}
+
+run "reject_invalid_syslog_parser" {
+  command = plan
+
+  variables {
+    syslog_parser = "syslog-bsd"
+  }
+
+  expect_failures = [
+    var.syslog_parser,
   ]
 }
