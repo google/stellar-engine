@@ -38,6 +38,8 @@ This blueprint provisions four core networking components inside `hub_project_id
 ## 3 Deployment steps
 
 1. Copy `terraform.tfvars.sample` to `terraform.tfvars` and populate values for your environment. Set `create_vpc = false` when attaching BCAP resources to an existing Stage 2 VPC, and populate `additional_regions` with two additional region entries for a 4-region 8-attachment deployment.
+   - In IL4/IL5 deployments using `2-networking-b-il5-ngfw`, keep `create_vpc = true` to create a dedicated `vdss-bcap-0` VPC inside `xxxx-net-vdss-host`, or set `create_vpc = false` and `network_name = "vdss-dmz-0"` to attach BCAP to the existing DMZ VPC in `xxxx-net-vdss-host` on the untrusted side of the VDSS NGFW appliances. Avoid `vdss-landing-0` when mission inspection policies require NGFW inspection because it sits on the trusted side of the VDSS boundary and connects directly to environment spokes, where learned partner prefixes bypass the NGFW unless custom routing is configured outside this blueprint.
+   - In FedRAMP High deployments using `2-networking-a-fedramp`, which provisions `hub-0` in `xxxx-net-hub-host` rather than `xxxx-net-vdss-host` VDSS VPCs, set `hub_project_id = "xxxx-net-hub-host"` and either set `network_name = "hub-0"` with `create_vpc = false` or keep `create_vpc = true` for an isolated BCAP VPC.
 2. Initialize and apply the Terraform configuration:
 
 ```bash
@@ -66,7 +68,7 @@ terraform apply
 
 ## 5 Compliance scope
 
-- Deploy this blueprint inside an IL4 or IL5 Assured Workloads folder within your Google Cloud organization.
+- Deploy this blueprint inside a FedRAMP High, IL4, or IL5 Assured Workloads folder within your Google Cloud organization.
 <!-- BEGIN TFDOC -->
 ## Variables
 
