@@ -7,7 +7,7 @@ Stage 0 enables organization-level Google Cloud capabilities that require broad 
   - [Assured Workloads](#assured-workloads)
   - [User groups](#user-groups)
   - [Organization IAM](#organization-iam)
-  - [Organization policy tags](#organization-policy-tags)
+  - [Organization policies](#organization-policies)
   - [Automation project](#automation-project)
   - [Billing account](#billing-account)
     - [Billing budgets](#billing-budgets)
@@ -55,35 +55,17 @@ To avoid granting full Organization Admin privileges, Stage 0 defines a custom r
 
 See [IAM.md](./IAM.md) for the full list of IAM roles managed by this stage.
 
-### Organization policy tags
+### Organization policies
 
 Deploying organization policies during Stage 0 enforces location restrictions, default network removal, and IAM guardrails before downstream projects exist.
 
-Stage 0 manages organization policy exceptions through a dedicated tag hierarchy rooted at the `org-policies` tag key. A built-in condition on `iam.allowedPolicyMemberDomains` relaxes domain restrictions on resources that bind or inherit the `org-policies/allowed-policy-member-domains-all` tag value.
+`organization.tf` merges YAML constraint definitions from `factories_config.org_policy` (when set), `data/org-policies/*_policy.yaml`, and templated `data/custom-org-policies/*_policy.yaml` in that order, so any constraint key defined in `data/custom-org-policies/` overrides the same key in `data/org-policies/` or `factories_config.org_policy`:
 
-- Define additional tag values and `tagUser` IAM bindings through the `org_policies_config.tag_values` variable.
-- Stage 0 exports managed tag keys and values into `0-bootstrap.auto.tfvars` so downstream stages can reference their IDs.
-- Stage 1 manages the remaining resource hierarchy tags alongside the folder structure.
+- `org_policies_config.constraints.allowed_policy_member_domains` appends customer IDs to `iam.allowedPolicyMemberDomains` in `data/custom-org-policies/platform_policy.yaml`.
+- `org_policies_config.constraints.allowed_vpc_peering_producers` populates `compute.restrictVpcPeering` in `data/custom-org-policies/networking_policy.yaml`.
+- Stage 0 does not create or export Resource Manager tag keys or values (`modules/organization-se` defines no tag resources, `org_policies_config.tag_values` is unused, and `0-bootstrap.auto.tfvars.json` exports no tag IDs); Stage 1 (`1-resman`) manages hierarchy tags alongside the folder structure.
 
-The following example defines a custom tag value under `org-policies` via `org_policies_config` and grants `roles/resourcemanager.tagUser` to a group:
-
-```hcl
-# stage 0 custom tfvars
-org_policies_config = {
-  tag_values = {
-    compute-require-oslogin-false = {
-      description = "Bind this tag to set oslogin to false."
-      iam = {
-        "roles/resourcemanager.tagUser" = [
-          "group:foo@example.com"
-        ]
-      }
-    }
-  }
-}
-```
-
-Reference that tag value inside a constraint condition in `data/org-policies/compute.yaml` or another policy factory file using your numeric organization ID and tag key name:
+To customize a constraint or add a conditional rule (such as a `resource.matchTag('<org_id>/<tag_key>', '<tag_value>')` exception referencing a tag created outside Stage 0), edit the policy file that stays active after the merge for your compliance regime. For example, `data/custom-org-policies/compute_policy.yaml` defines `compute.requireOsLogin` (`enforce: true`) on non-`IL4`/`IL5` regimes (including `FEDRAMP_MODERATE` and `FEDRAMP_HIGH`) and overrides any `compute.requireOsLogin` entry in `data/org-policies/compute_policy.yaml`, whereas on `IL4` and `IL5` that custom template renders `{}` so `compute.requireOsLogin` rules belong in `data/org-policies/compute_policy.yaml`:
 
 ```yaml
 compute.requireOsLogin:
@@ -91,7 +73,7 @@ compute.requireOsLogin:
   - enforce: true
   - enforce: false
     condition:
-      expression: resource.matchTag('12345678/org-policies-config', 'compute-require-oslogin-false')
+      expression: resource.matchTag('12345678/<tag-key>', '<tag-value>')
 ```
 
 ### Automation project
@@ -190,20 +172,15 @@ Most required variables such as `billing_account` and `organization` supply envi
 
 The `groups` variable maps logical group keys from the [Google Cloud Enterprise Setup Checklist](https://cloud.google.com/docs/enterprise/setup-checklist) to your organization's group local-parts so you can customize group addresses without modifying module code.
 
-For example, to map the network administrator group to `net-rockstars@example.com`, specify the group name without the domain, which Terraform appends from `organization.domain`:
+For example, to map the network administrator group to `net-rockstars@example.com`, set the override in `terraform.tfvars` without modifying `variables.tf` (`var.groups` uses an `object` type with defaults matching the setup checklist):
 
-```hcl
-variable "groups" {
-  description = "Group names to grant organization-level permissions."
-  type        = map(string)
-  default = {
-    gcp-vpc-network-admins = "net-rockstars"
-    # [...]
-  }
+```tfvars
+groups = {
+  gcp-vpc-network-admins = "net-rockstars"
 }
 ```
 
-If your group structure differs from the checklist layout, define your group keys in `groups` and update the role mappings in `organization-iam.tf`.
+In `variables.tf`, `var.groups` defines the six supported group keys as optional object attributes (`gcp-billing-admins`, `gcp-devops`, `gcp-vpc-network-admins`, `gcp-organization-admins`, `gcp-security-admins`, and `gcp-support`). If your group structure requires additional custom group keys beyond those six, add them to `variables.tf` and update the role mappings in `organization-iam.tf`.
 
 ### IAM bindings
 
@@ -412,9 +389,11 @@ Complete the repository setup manually after `terraform apply`:
 
 ### Feature toggles
 
-Feature toggles in `fast_features` are experimental and not officially supported in Stellar Engine. Downstream stages read `fast_features` to conditionally provision optional hierarchy branches:
+Feature toggles in `fast_features` are experimental (except `envs`, which the Detailed Deployment Guide and `scripts/deploy.sh` set to `true`) and control optional hierarchy branches provisioned by Stage 1:
 
 - The `data_platform` toggle provisions folders, service accounts, buckets, and IAM bindings for the [3-data-platform](https://github.com/GoogleCloudPlatform/cloud-foundation-fabric/tree/master/fast/stages/3-data-platform) stage.
+- The `envs` toggle creates the `prod-resman-envs-0` service account and grants it Owner, Folder Admin, Project Creator, Shared VPC Admin, and Logging Admin on the environment folders, which Stage 1 creates from `envs_folders` whether or not the toggle is set.
+- The `gcve` toggle provisions a `GCVE` folder with `Development` and `Production` subfolders, automation service accounts, state buckets, and IAM bindings for Google Cloud VMware Engine (`3-gcve`) stages.
 - The `gke` toggle provisions prerequisites for the [3-gke-multitenant](https://github.com/GoogleCloudPlatform/cloud-foundation-fabric/tree/master/fast/stages/3-gke-multitenant) stage.
 - The `project_factory` toggle provisions prerequisites for the [3-project-factory](https://github.com/GoogleCloudPlatform/cloud-foundation-fabric/tree/master/fast/stages/3-project-factory) stage.
 - The `sandbox` toggle creates a top-level `Sandbox` folder with relaxed policies for experimentation.
