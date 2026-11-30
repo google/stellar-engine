@@ -55,6 +55,21 @@ _VERIFIED_DENY_PERMISSIONS = frozenset(
         "cloudkms.googleapis.com/cryptoKeys.update",
         "cloudkms.googleapis.com/keyRings.delete",
         "cloudkms.googleapis.com/keyRings.setIamPolicy",
+        # Resource Manager folder/project lifecycle, liens, billing (14)
+        "cloudresourcemanager.googleapis.com/folders.create",
+        "cloudresourcemanager.googleapis.com/folders.delete",
+        "cloudresourcemanager.googleapis.com/folders.move",
+        "cloudresourcemanager.googleapis.com/folders.setIamPolicy",
+        "cloudresourcemanager.googleapis.com/folders.undelete",
+        "cloudresourcemanager.googleapis.com/folders.update",
+        "cloudresourcemanager.googleapis.com/projects.create",
+        "cloudresourcemanager.googleapis.com/projects.createBillingAssignment",
+        "cloudresourcemanager.googleapis.com/projects.delete",
+        "cloudresourcemanager.googleapis.com/projects.deleteBillingAssignment",
+        "cloudresourcemanager.googleapis.com/projects.move",
+        "cloudresourcemanager.googleapis.com/projects.undelete",
+        "cloudresourcemanager.googleapis.com/projects.update",
+        "cloudresourcemanager.googleapis.com/projects.updateLiens",
         # GKE Hub fleet, membership, namespace, RBAC, and gateway mutations (32)
         "gkehub.googleapis.com/features.create",
         "gkehub.googleapis.com/features.delete",
@@ -97,6 +112,40 @@ _VERIFIED_DENY_PERMISSIONS = frozenset(
         "iam.googleapis.com/serviceAccounts.setIamPolicy",
         "iam.googleapis.com/serviceAccounts.signBlob",
         "iam.googleapis.com/serviceAccounts.signJwt",
+        # IAM Workload Identity Pool, Provider, and Provider Key management (12)
+        "iam.googleapis.com/workloadIdentityPoolProviderKeys.create",
+        "iam.googleapis.com/workloadIdentityPoolProviderKeys.delete",
+        "iam.googleapis.com/workloadIdentityPoolProviderKeys.undelete",
+        "iam.googleapis.com/workloadIdentityPoolProviders.create",
+        "iam.googleapis.com/workloadIdentityPoolProviders.delete",
+        "iam.googleapis.com/workloadIdentityPoolProviders.undelete",
+        "iam.googleapis.com/workloadIdentityPoolProviders.update",
+        "iam.googleapis.com/workloadIdentityPools.create",
+        "iam.googleapis.com/workloadIdentityPools.delete",
+        "iam.googleapis.com/workloadIdentityPools.setIamPolicy",
+        "iam.googleapis.com/workloadIdentityPools.undelete",
+        "iam.googleapis.com/workloadIdentityPools.update",
+        # Network Connectivity Center hub, spoke, and group mutations (11)
+        "networkconnectivity.googleapis.com/groups.acceptSpoke",
+        "networkconnectivity.googleapis.com/groups.rejectSpoke",
+        "networkconnectivity.googleapis.com/groups.setIamPolicy",
+        "networkconnectivity.googleapis.com/hubs.create",
+        "networkconnectivity.googleapis.com/hubs.delete",
+        "networkconnectivity.googleapis.com/hubs.setIamPolicy",
+        "networkconnectivity.googleapis.com/hubs.update",
+        "networkconnectivity.googleapis.com/spokes.create",
+        "networkconnectivity.googleapis.com/spokes.delete",
+        "networkconnectivity.googleapis.com/spokes.setIamPolicy",
+        "networkconnectivity.googleapis.com/spokes.update",
+        # Organization Policy v1 and v2 mutations (4)
+        "orgpolicy.googleapis.com/policies.create",
+        "orgpolicy.googleapis.com/policies.delete",
+        "orgpolicy.googleapis.com/policies.update",
+        "orgpolicy.googleapis.com/policy.set",
+        # Service Usage API enablement, disablement, and consumer policy (3)
+        "serviceusage.googleapis.com/consumerpolicy.update",
+        "serviceusage.googleapis.com/services.disable",
+        "serviceusage.googleapis.com/services.enable",
         # Cloud Storage read, write, folders, contexts, delete, IAM, tags (34)
         "storage.googleapis.com/buckets.createTagBinding",
         "storage.googleapis.com/buckets.delete",
@@ -205,6 +254,12 @@ class TestIamDenyGuardrails(unittest.TestCase):
                 ),
             ),
             (
+                "1-resman-platform-boundary",
+                _extract_list_permissions(
+                    stage1_tf, "_tenant_platform_boundary_denied_permissions"
+                ),
+            ),
+            (
                 "2-networking-b-il5-ngfw",
                 _extract_list_permissions(
                     stage2b_tf, "_ngfw_bootstrap_denied_permissions"
@@ -301,6 +356,70 @@ class TestIamDenyGuardrails(unittest.TestCase):
         self.assertIn('"gkehub.googleapis.com/namespaces.create"', tf_text)
         self.assertIn('"gkehub.googleapis.com/gateway.post"', tf_text)
         self.assertNotIn("attribute.repository", tf_text)
+
+    def test_stage1_platform_boundary_defaults_and_exclusions(self):
+        tf_text = (_STAGE1_DIR / "branch-tenants.tf").read_text(
+            encoding="utf-8"
+        )
+        vars_block = _extract_variable_block(_STAGE1_DIR, "iam_deny_guardrails")
+        readme = (_STAGE1_DIR / "README.md").read_text(encoding="utf-8")
+
+        self.assertRegex(
+            vars_block,
+            r"tenant_platform_boundary\s*=\s*optional\(bool,\s*false\)",
+        )
+        self.assertRegex(
+            vars_block,
+            r"platform_boundary_exception_principals\s*=\s*"
+            r"optional\(list\(string\),\s*\[\]\)",
+        )
+        self.assertIn(
+            "var.iam_deny_guardrails.platform_boundary_exception_principals",
+            vars_block,
+        )
+
+        perms = _extract_list_permissions(
+            tf_text, "_tenant_platform_boundary_denied_permissions"
+        )
+        self.assertEqual(len(perms), 44)
+        self.assertNotIn(
+            "cloudresourcemanager.googleapis.com/projects.setIamPolicy",
+            perms,
+        )
+        self.assertEqual(
+            [p for p in perms if p.startswith("cloudbilling.googleapis.com/")],
+            [],
+        )
+
+        # Platform boundary exceptions must exempt platform automation SAs,
+        # deduplicate with distinct(concat()), and exclude
+        # tenant-self-iac-sa and read-only plan SAs.
+        static_match = re.search(
+            r"_tenant_deny_platform_boundary_static_exceptions\s*=\s*\{"
+            r"([\s\S]*?)\n  \}\n  _tenant_deny_platform_boundary_exceptions",
+            tf_text,
+        )
+        self.assertIsNotNone(static_match)
+        static_block = static_match.group(1)
+        self.assertNotIn("tenant-self-iac-sa", static_block)
+        self.assertNotIn("branch-network-r-sa", static_block)
+        self.assertNotIn("branch-security-r-sa", static_block)
+        self.assertNotIn("branch-pf-dev-r-sa", static_block)
+        self.assertNotIn("branch-pf-prod-r-sa", static_block)
+        self.assertIn("module.branch-network-sa.email", static_block)
+        self.assertIn("module.branch-security-sa.email", static_block)
+        self.assertIn("module.branch-pf-dev-sa[0].email", static_block)
+        self.assertIn("module.branch-pf-prod-sa[0].email", static_block)
+        self.assertRegex(
+            tf_text,
+            r"_tenant_deny_platform_boundary_exceptions\s*=\s*\{\s*"
+            r"for k, _ in local\.tenant_envs : k => distinct\(concat\(",
+        )
+
+        self.assertIn("tenant_platform_boundary", readme)
+        self.assertIn("platform_boundary_exception_principals", readme)
+        self.assertIn("tenant-self-iac-sa", readme)
+        self.assertIn("4-tenant-factory", readme)
 
     def test_stage2b_uses_project_module_tag_condition_and_full_verbs(self):
         iam_deny_tf = (_STAGE2B_DIR / "iam-deny.tf").read_text(encoding="utf-8")

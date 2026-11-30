@@ -127,6 +127,58 @@ locals {
     "iam.googleapis.com/serviceAccounts.signBlob",
     "iam.googleapis.com/serviceAccounts.signJwt",
   ]
+  # Verified against:
+  # https://cloud.google.com/iam/docs/deny-permissions-support
+  # Cloud Billing API permissions (cloudbilling.googleapis.com/*) are not
+  # supported by IAM Deny v2; project billing linkage is enforced via the
+  # Resource Manager BillingAssignment permissions below. Project-level
+  # setIamPolicy is intentionally omitted so tenants retain workload IAM.
+  _tenant_platform_boundary_denied_permissions = [
+    "cloudresourcemanager.googleapis.com/folders.create",
+    "cloudresourcemanager.googleapis.com/folders.delete",
+    "cloudresourcemanager.googleapis.com/folders.move",
+    "cloudresourcemanager.googleapis.com/folders.setIamPolicy",
+    "cloudresourcemanager.googleapis.com/folders.undelete",
+    "cloudresourcemanager.googleapis.com/folders.update",
+    "cloudresourcemanager.googleapis.com/projects.create",
+    "cloudresourcemanager.googleapis.com/projects.createBillingAssignment",
+    "cloudresourcemanager.googleapis.com/projects.delete",
+    "cloudresourcemanager.googleapis.com/projects.deleteBillingAssignment",
+    "cloudresourcemanager.googleapis.com/projects.move",
+    "cloudresourcemanager.googleapis.com/projects.undelete",
+    "cloudresourcemanager.googleapis.com/projects.update",
+    "cloudresourcemanager.googleapis.com/projects.updateLiens",
+    "iam.googleapis.com/workloadIdentityPoolProviderKeys.create",
+    "iam.googleapis.com/workloadIdentityPoolProviderKeys.delete",
+    "iam.googleapis.com/workloadIdentityPoolProviderKeys.undelete",
+    "iam.googleapis.com/workloadIdentityPoolProviders.create",
+    "iam.googleapis.com/workloadIdentityPoolProviders.delete",
+    "iam.googleapis.com/workloadIdentityPoolProviders.undelete",
+    "iam.googleapis.com/workloadIdentityPoolProviders.update",
+    "iam.googleapis.com/workloadIdentityPools.create",
+    "iam.googleapis.com/workloadIdentityPools.delete",
+    "iam.googleapis.com/workloadIdentityPools.setIamPolicy",
+    "iam.googleapis.com/workloadIdentityPools.undelete",
+    "iam.googleapis.com/workloadIdentityPools.update",
+    "networkconnectivity.googleapis.com/groups.acceptSpoke",
+    "networkconnectivity.googleapis.com/groups.rejectSpoke",
+    "networkconnectivity.googleapis.com/groups.setIamPolicy",
+    "networkconnectivity.googleapis.com/hubs.create",
+    "networkconnectivity.googleapis.com/hubs.delete",
+    "networkconnectivity.googleapis.com/hubs.setIamPolicy",
+    "networkconnectivity.googleapis.com/hubs.update",
+    "networkconnectivity.googleapis.com/spokes.create",
+    "networkconnectivity.googleapis.com/spokes.delete",
+    "networkconnectivity.googleapis.com/spokes.setIamPolicy",
+    "networkconnectivity.googleapis.com/spokes.update",
+    "orgpolicy.googleapis.com/policies.create",
+    "orgpolicy.googleapis.com/policies.delete",
+    "orgpolicy.googleapis.com/policies.update",
+    "orgpolicy.googleapis.com/policy.set",
+    "serviceusage.googleapis.com/consumerpolicy.update",
+    "serviceusage.googleapis.com/services.disable",
+    "serviceusage.googleapis.com/services.enable",
+  ]
   _tenant_null_denial_condition = (
     true
     ? null
@@ -254,6 +306,38 @@ locals {
       [local._tenant_deny_service_agent_set[k]]
     ))
   }
+  # Exempt platform-owned automation SAs (resman, networking, security,
+  # env-matched project-factory, tenant-core-sa), folder service agents, and
+  # explicit platform-boundary or operator exceptions. Intentionally excludes
+  # tenant-self-iac-sa and read-only plan SAs.
+  _tenant_deny_platform_boundary_static_exceptions = {
+    for k, v in local.tenant_envs : k => distinct(concat(
+      local._tenant_deny_base_exceptions[k],
+      var.iam_deny_guardrails.platform_boundary_exception_principals,
+      [
+        for sa in compact([
+          module.branch-network-sa.email,
+          module.branch-security-sa.email,
+          (
+            lower(v.env) != "prod"
+            ? try(module.branch-pf-dev-sa[0].email, null)
+            : null
+          ),
+          (
+            lower(v.env) == "prod"
+            ? try(module.branch-pf-prod-sa[0].email, null)
+            : null
+          ),
+        ]) : "principal://iam.googleapis.com/projects/-/serviceAccounts/${sa}"
+      ]
+    ))
+  }
+  _tenant_deny_platform_boundary_exceptions = {
+    for k, _ in local.tenant_envs : k => distinct(concat(
+      local._tenant_deny_platform_boundary_static_exceptions[k],
+      [local._tenant_deny_service_agent_set[k]]
+    ))
+  }
   _tenant_enabled_deny_rules = {
     for k, _ in local.tenant_envs : k => concat(
       !var.iam_deny_guardrails.kms_key_destruction ? [] : [{
@@ -292,6 +376,20 @@ locals {
         denial_condition = local._tenant_sa_impersonation_condition
         exception_principals = tolist(
           local._tenant_deny_automation_exceptions[k]
+        )
+      }],
+      !var.iam_deny_guardrails.tenant_platform_boundary ? [] : [{
+        description = join(" ", [
+          "Blocks platform-owned API, lifecycle, billing, NCC, org policy,",
+          "and WIF pool mutations in tenant folders.",
+        ])
+        denied_principals = tolist(["principalSet://goog/public:all"])
+        denied_permissions = tolist(
+          local._tenant_platform_boundary_denied_permissions
+        )
+        denial_condition = local._tenant_null_denial_condition
+        exception_principals = tolist(
+          local._tenant_deny_platform_boundary_exceptions[k]
         )
       }]
     )

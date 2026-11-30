@@ -376,6 +376,7 @@ run "enabled_with_all_sub_toggles_false_creates_zero_policies" {
       kms_key_destruction           = false
       sa_impersonation_lockdown     = false
       tenant_gke_fleet_registration = false
+      tenant_platform_boundary      = false
     }
   }
 
@@ -385,6 +386,355 @@ run "enabled_with_all_sub_toggles_false_creates_zero_policies" {
     ])
     error_message = "Expected zero tenant IAM Deny policies when all rule sub-toggles are false."
   }
+}
+
+run "enabled_platform_boundary_blocks_self_iac_and_exempts_platform_sas" {
+  command = plan
+
+  override_resource {
+    target          = module.tenant-top-folders["Prod-alpha"].google_folder.folder[0]
+    override_during = plan
+    values = {
+      id = "folders/999888777666"
+    }
+  }
+
+  providers = {
+    google              = google
+    google-beta         = google-beta
+    google.billing      = google.billing
+    google-beta.billing = google-beta.billing
+  }
+
+  variables {
+    iam_deny_guardrails = {
+      enabled                       = true
+      kms_iam_lockdown              = true
+      kms_key_destruction           = true
+      sa_impersonation_lockdown     = true
+      tenant_gke_fleet_registration = true
+      tenant_platform_boundary      = true
+      sa_impersonation_tag = {
+        key   = "111111111111/scope"
+        value = "platform"
+      }
+      exception_principals = [
+        "principalSet://goog/group/breakglass@example.com",
+      ]
+      env_exception_principals = {
+        Dev  = ["principalSet://goog/group/dev-admins@example.com"]
+        Prod = ["principalSet://goog/group/prod-admins@example.com"]
+      }
+      platform_boundary_exception_principals = [
+        "principal://iam.googleapis.com/projects/-/serviceAccounts/tenant-factory@test-automation.iam.gserviceaccount.com",
+      ]
+    }
+  }
+
+  # All five rules consolidate into a single tenant-baseline-lockdown policy
+  # with all 44 verified platform-boundary permissions and no projects.setIamPolicy.
+  assert {
+    condition = (
+      toset(keys(local._tenant_iam_deny_policies["Prod-alpha"])) == toset(["tenant-baseline-lockdown"]) &&
+      length(local._tenant_iam_deny_policies["Prod-alpha"]["tenant-baseline-lockdown"].rules) == 5 &&
+      length(local._tenant_iam_deny_policies["Prod-alpha"]["tenant-baseline-lockdown"].rules[4].denied_permissions) == 44 &&
+      contains(
+        local._tenant_iam_deny_policies["Prod-alpha"]["tenant-baseline-lockdown"].rules[4].denied_permissions,
+        "serviceusage.googleapis.com/services.enable"
+      ) &&
+      contains(
+        local._tenant_iam_deny_policies["Prod-alpha"]["tenant-baseline-lockdown"].rules[4].denied_permissions,
+        "serviceusage.googleapis.com/services.disable"
+      ) &&
+      contains(
+        local._tenant_iam_deny_policies["Prod-alpha"]["tenant-baseline-lockdown"].rules[4].denied_permissions,
+        "serviceusage.googleapis.com/consumerpolicy.update"
+      ) &&
+      contains(
+        local._tenant_iam_deny_policies["Prod-alpha"]["tenant-baseline-lockdown"].rules[4].denied_permissions,
+        "cloudresourcemanager.googleapis.com/projects.createBillingAssignment"
+      ) &&
+      contains(
+        local._tenant_iam_deny_policies["Prod-alpha"]["tenant-baseline-lockdown"].rules[4].denied_permissions,
+        "cloudresourcemanager.googleapis.com/projects.deleteBillingAssignment"
+      ) &&
+      contains(
+        local._tenant_iam_deny_policies["Prod-alpha"]["tenant-baseline-lockdown"].rules[4].denied_permissions,
+        "cloudresourcemanager.googleapis.com/projects.move"
+      ) &&
+      contains(
+        local._tenant_iam_deny_policies["Prod-alpha"]["tenant-baseline-lockdown"].rules[4].denied_permissions,
+        "cloudresourcemanager.googleapis.com/projects.updateLiens"
+      ) &&
+      contains(
+        local._tenant_iam_deny_policies["Prod-alpha"]["tenant-baseline-lockdown"].rules[4].denied_permissions,
+        "cloudresourcemanager.googleapis.com/folders.setIamPolicy"
+      ) &&
+      !contains(
+        local._tenant_iam_deny_policies["Prod-alpha"]["tenant-baseline-lockdown"].rules[4].denied_permissions,
+        "cloudresourcemanager.googleapis.com/projects.setIamPolicy"
+      ) &&
+      contains(
+        local._tenant_iam_deny_policies["Prod-alpha"]["tenant-baseline-lockdown"].rules[4].denied_permissions,
+        "networkconnectivity.googleapis.com/hubs.create"
+      ) &&
+      contains(
+        local._tenant_iam_deny_policies["Prod-alpha"]["tenant-baseline-lockdown"].rules[4].denied_permissions,
+        "networkconnectivity.googleapis.com/spokes.create"
+      ) &&
+      contains(
+        local._tenant_iam_deny_policies["Prod-alpha"]["tenant-baseline-lockdown"].rules[4].denied_permissions,
+        "networkconnectivity.googleapis.com/groups.acceptSpoke"
+      ) &&
+      contains(
+        local._tenant_iam_deny_policies["Prod-alpha"]["tenant-baseline-lockdown"].rules[4].denied_permissions,
+        "orgpolicy.googleapis.com/policies.update"
+      ) &&
+      contains(
+        local._tenant_iam_deny_policies["Prod-alpha"]["tenant-baseline-lockdown"].rules[4].denied_permissions,
+        "orgpolicy.googleapis.com/policy.set"
+      ) &&
+      contains(
+        local._tenant_iam_deny_policies["Prod-alpha"]["tenant-baseline-lockdown"].rules[4].denied_permissions,
+        "iam.googleapis.com/workloadIdentityPools.create"
+      ) &&
+      contains(
+        local._tenant_iam_deny_policies["Prod-alpha"]["tenant-baseline-lockdown"].rules[4].denied_permissions,
+        "iam.googleapis.com/workloadIdentityPoolProviders.create"
+      ) &&
+      contains(
+        local._tenant_iam_deny_policies["Prod-alpha"]["tenant-baseline-lockdown"].rules[4].denied_permissions,
+        "iam.googleapis.com/workloadIdentityPoolProviderKeys.create"
+      )
+    )
+    error_message = "Expected 5 consolidated rules with all 44 verified tenant_platform_boundary denied permissions and projects.setIamPolicy omitted."
+  }
+
+  # Exempts platform SAs, folder ServiceAgent set, and operator exceptions,
+  # while excluding tenant-self-iac-sa, read-only SAs, and other tenants.
+  assert {
+    condition = (
+      contains(
+        local._tenant_iam_deny_policies["Prod-alpha"]["tenant-baseline-lockdown"].rules[4].exception_principals,
+        "principal://iam.googleapis.com/projects/-/serviceAccounts/resman@test-automation.iam.gserviceaccount.com"
+      ) &&
+      contains(
+        local._tenant_iam_deny_policies["Prod-alpha"]["tenant-baseline-lockdown"].rules[4].exception_principals,
+        "principal://iam.googleapis.com/projects/-/serviceAccounts/${module.tenant-core-sa["Prod-alpha"].email}"
+      ) &&
+      contains(
+        local._tenant_iam_deny_policies["Prod-alpha"]["tenant-baseline-lockdown"].rules[4].exception_principals,
+        "principal://iam.googleapis.com/projects/-/serviceAccounts/${module.branch-network-sa.email}"
+      ) &&
+      contains(
+        local._tenant_iam_deny_policies["Prod-alpha"]["tenant-baseline-lockdown"].rules[4].exception_principals,
+        "principal://iam.googleapis.com/projects/-/serviceAccounts/${module.branch-security-sa.email}"
+      ) &&
+      contains(
+        local._tenant_iam_deny_policies["Prod-alpha"]["tenant-baseline-lockdown"].rules[4].exception_principals,
+        "principal://iam.googleapis.com/projects/-/serviceAccounts/${module.branch-pf-prod-sa[0].email}"
+      ) &&
+      contains(
+        local._tenant_iam_deny_policies["Prod-alpha"]["tenant-baseline-lockdown"].rules[4].exception_principals,
+        "principal://iam.googleapis.com/projects/-/serviceAccounts/tenant-factory@test-automation.iam.gserviceaccount.com"
+      ) &&
+      contains(
+        local._tenant_iam_deny_policies["Prod-alpha"]["tenant-baseline-lockdown"].rules[4].exception_principals,
+        "principalSet://goog/group/breakglass@example.com"
+      ) &&
+      contains(
+        local._tenant_iam_deny_policies["Prod-alpha"]["tenant-baseline-lockdown"].rules[4].exception_principals,
+        "principalSet://goog/group/prod-admins@example.com"
+      ) &&
+      contains(
+        local._tenant_iam_deny_policies["Prod-alpha"]["tenant-baseline-lockdown"].rules[4].exception_principals,
+        "principalSet://cloudresourcemanager.googleapis.com/folders/999888777666/type/ServiceAgent"
+      ) &&
+      !contains(
+        local._tenant_iam_deny_policies["Prod-alpha"]["tenant-baseline-lockdown"].rules[4].exception_principals,
+        "principal://iam.googleapis.com/projects/-/serviceAccounts/${module.tenant-self-iac-sa["Prod-alpha"].email}"
+      ) &&
+      !contains(
+        local._tenant_iam_deny_policies["Prod-alpha"]["tenant-baseline-lockdown"].rules[4].exception_principals,
+        "principal://iam.googleapis.com/projects/-/serviceAccounts/${module.tenant-core-sa["Prod-beta"].email}"
+      ) &&
+      !contains(
+        local._tenant_iam_deny_policies["Prod-alpha"]["tenant-baseline-lockdown"].rules[4].exception_principals,
+        "principal://iam.googleapis.com/projects/-/serviceAccounts/${module.branch-pf-dev-sa[0].email}"
+      ) &&
+      !contains(
+        local._tenant_iam_deny_policies["Prod-alpha"]["tenant-baseline-lockdown"].rules[4].exception_principals,
+        "principal://iam.googleapis.com/projects/-/serviceAccounts/resman-r@test-automation.iam.gserviceaccount.com"
+      ) &&
+      !contains(
+        local._tenant_iam_deny_policies["Prod-alpha"]["tenant-baseline-lockdown"].rules[4].exception_principals,
+        "principal://iam.googleapis.com/projects/-/serviceAccounts/${module.branch-network-r-sa.email}"
+      ) &&
+      !contains(
+        local._tenant_iam_deny_policies["Prod-alpha"]["tenant-baseline-lockdown"].rules[4].exception_principals,
+        "principal://iam.googleapis.com/projects/-/serviceAccounts/${module.branch-security-r-sa.email}"
+      )
+    )
+    error_message = "Expected platform_boundary rule to exempt platform SAs and ServiceAgents while blocking tenant-self-iac-sa, read-only SAs, and cross-env/cross-tenant SAs."
+  }
+
+  # Non-prod folders exempt branch-pf-dev-sa (never prod) and never exempt
+  # tenant-self-iac-sa; platform_boundary_exception_principals does not widen
+  # kms_key_destruction or other rules.
+  assert {
+    condition = (
+      alltrue([
+        for env_key in ["Dev-alpha", "Int-alpha", "Test-alpha"] : (
+          contains(
+            local._tenant_deny_platform_boundary_static_exceptions[env_key],
+            "principal://iam.googleapis.com/projects/-/serviceAccounts/${module.branch-pf-dev-sa[0].email}"
+          ) &&
+          !contains(
+            local._tenant_deny_platform_boundary_static_exceptions[env_key],
+            "principal://iam.googleapis.com/projects/-/serviceAccounts/${module.branch-pf-prod-sa[0].email}"
+          ) &&
+          !contains(
+            local._tenant_deny_platform_boundary_static_exceptions[env_key],
+            "principal://iam.googleapis.com/projects/-/serviceAccounts/${module.tenant-self-iac-sa[env_key].email}"
+          )
+        )
+      ]) &&
+      !contains(
+        local._tenant_iam_deny_policies["Prod-alpha"]["tenant-baseline-lockdown"].rules[0].exception_principals,
+        "principal://iam.googleapis.com/projects/-/serviceAccounts/tenant-factory@test-automation.iam.gserviceaccount.com"
+      ) &&
+      !contains(
+        local._tenant_iam_deny_policies["Prod-alpha"]["tenant-baseline-lockdown"].rules[1].exception_principals,
+        "principal://iam.googleapis.com/projects/-/serviceAccounts/tenant-factory@test-automation.iam.gserviceaccount.com"
+      ) &&
+      !contains(
+        local._tenant_iam_deny_policies["Prod-alpha"]["tenant-baseline-lockdown"].rules[2].exception_principals,
+        "principal://iam.googleapis.com/projects/-/serviceAccounts/tenant-factory@test-automation.iam.gserviceaccount.com"
+      ) &&
+      !contains(
+        local._tenant_iam_deny_policies["Prod-alpha"]["tenant-baseline-lockdown"].rules[3].exception_principals,
+        "principal://iam.googleapis.com/projects/-/serviceAccounts/tenant-factory@test-automation.iam.gserviceaccount.com"
+      )
+    )
+    error_message = "Expected strict non-prod/prod PF SA isolation and zero leakage of platform_boundary_exception_principals into other rules."
+  }
+}
+
+run "enabled_platform_boundary_standalone_with_other_rules_false" {
+  command = plan
+
+  providers = {
+    google              = google
+    google-beta         = google-beta
+    google.billing      = google.billing
+    google-beta.billing = google-beta.billing
+  }
+
+  variables {
+    fast_features = {
+      envs            = true
+      gke             = false
+      project_factory = false
+    }
+    iam_deny_guardrails = {
+      enabled                       = true
+      kms_iam_lockdown              = false
+      kms_key_destruction           = false
+      sa_impersonation_lockdown     = false
+      tenant_gke_fleet_registration = false
+      tenant_platform_boundary      = true
+    }
+  }
+
+  assert {
+    condition = alltrue([
+      for k, policies in local._tenant_iam_deny_policies : (
+        toset(keys(policies)) == toset(["tenant-baseline-lockdown"]) &&
+        length(policies["tenant-baseline-lockdown"].rules) == 1 &&
+        length(policies["tenant-baseline-lockdown"].rules[0].denied_permissions) == 44 &&
+        !contains(
+          local._tenant_deny_platform_boundary_static_exceptions[k],
+          "principal://iam.googleapis.com/projects/-/serviceAccounts/${module.tenant-self-iac-sa[k].email}"
+        )
+      )
+    ])
+    error_message = "Expected standalone tenant_platform_boundary = true to create a single-rule policy cleanly even with project_factory disabled."
+  }
+}
+
+run "deduplicates_manual_service_agent_in_platform_boundary_exceptions" {
+  command = plan
+
+  override_resource {
+    target          = module.tenant-top-folders["Prod-alpha"].google_folder.folder[0]
+    override_during = plan
+    values = {
+      id = "folders/999888777666"
+    }
+  }
+
+  providers = {
+    google              = google
+    google-beta         = google-beta
+    google.billing      = google.billing
+    google-beta.billing = google-beta.billing
+  }
+
+  variables {
+    iam_deny_guardrails = {
+      enabled                       = true
+      kms_iam_lockdown              = false
+      kms_key_destruction           = false
+      tenant_gke_fleet_registration = false
+      tenant_platform_boundary      = true
+      platform_boundary_exception_principals = [
+        "principalSet://cloudresourcemanager.googleapis.com/folders/999888777666/type/ServiceAgent",
+        "principal://iam.googleapis.com/projects/-/serviceAccounts/resman@test-automation.iam.gserviceaccount.com",
+      ]
+    }
+  }
+
+  assert {
+    condition = (
+      length([
+        for p in local._tenant_iam_deny_policies["Prod-alpha"]["tenant-baseline-lockdown"].rules[0].exception_principals :
+        p if p == "principalSet://cloudresourcemanager.googleapis.com/folders/999888777666/type/ServiceAgent"
+      ]) == 1 &&
+      length([
+        for p in local._tenant_iam_deny_policies["Prod-alpha"]["tenant-baseline-lockdown"].rules[0].exception_principals :
+        p if p == "principal://iam.googleapis.com/projects/-/serviceAccounts/resman@test-automation.iam.gserviceaccount.com"
+      ]) == 1 &&
+      length(local._tenant_iam_deny_policies["Prod-alpha"]["tenant-baseline-lockdown"].rules[0].exception_principals) == length(
+        distinct(local._tenant_iam_deny_policies["Prod-alpha"]["tenant-baseline-lockdown"].rules[0].exception_principals)
+      )
+    )
+    error_message = "Expected distinct() to deduplicate manual ServiceAgent and resman entries in tenant_platform_boundary exception_principals."
+  }
+}
+
+run "rejects_non_v2_platform_boundary_exception_principal" {
+  command = plan
+
+  providers = {
+    google              = google
+    google-beta         = google-beta
+    google.billing      = google.billing
+    google-beta.billing = google-beta.billing
+  }
+
+  variables {
+    iam_deny_guardrails = {
+      enabled                  = true
+      tenant_platform_boundary = true
+      platform_boundary_exception_principals = [
+        "serviceAccount:tenant-factory@test-automation.iam.gserviceaccount.com",
+      ]
+    }
+  }
+
+  expect_failures = [
+    var.iam_deny_guardrails,
+  ]
 }
 
 run "rejects_sa_impersonation_lockdown_without_tag" {
