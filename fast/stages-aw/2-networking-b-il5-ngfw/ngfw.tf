@@ -109,6 +109,49 @@ locals {
     ]))
     : ""
   )
+  _ngfw_pano             = var.ngfw_panorama_config
+  _ngfw_panorama_enabled = local._ngfw_pano != null
+  _ngfw_panorama_key_data = (
+    data.google_secret_manager_regional_secret_version.ngfw_panorama_key
+  )
+  _ngfw_panorama_vm_auth_key = (
+    local._ngfw_panorama_enabled
+    ? sensitive(trimspace(local._ngfw_panorama_key_data[0].secret_data))
+    : ""
+  )
+  # Derive the Panorama rollout marker from the resolved secret version
+  # identity, never from the VM auth key itself.
+  _ngfw_panorama_key_marker = (
+    local._ngfw_panorama_enabled
+    ? sha256(join("\n", [
+      local._ngfw_panorama_key_data[0].name,
+      local._ngfw_panorama_key_data[0].create_time,
+    ]))
+    : ""
+  )
+  # Unset Panorama fields render as "" so init-cfg.txt omits those lines.
+  _ngfw_panorama_init_cfg = {
+    for k, v in {
+      panorama_server   = try(local._ngfw_pano.panorama_server, null)
+      panorama_server_2 = try(local._ngfw_pano.panorama_server_2, null)
+      tplname           = try(local._ngfw_pano.template_stack, null)
+      dgname            = try(local._ngfw_pano.device_group, null)
+    } : k => v == null ? "" : v
+  }
+  _ngfw_init_cfg_tpl = "${path.module}/templates/init-cfg.txt.tpl"
+  _ngfw_init_cfg_vars = merge(
+    { op-command-modes = "mgmt-interface-swap" },
+    local._ngfw_panorama_init_cfg
+  )
+  # Digest init-cfg.txt with a blank vm-auth-key so init-cfg-md5 metadata
+  # never derives from the VM auth key.
+  _ngfw_init_cfg_public_md5 = md5(templatefile(
+    local._ngfw_init_cfg_tpl,
+    merge(local._ngfw_init_cfg_vars, { vm_auth_key = "" })
+  ))
+  _ngfw_init_cfg_md5_enabled = (
+    local._ngfw_byol_enabled || local._ngfw_panorama_enabled
+  )
   _ngfw_ssh_pubkey   = tls_private_key.ngfw_ssh.public_key_openssh
   _ngfw_ssh_metadata = "admin:${local._ngfw_ssh_pubkey}"
   # ngfw_health_check.protocol is TCP or HTTPS (bootstrap.xml disables HTTP).
@@ -283,6 +326,33 @@ data "google_secret_manager_regional_secret_version" "ngfw_auth_code" {
       ))
       error_message = (
         "BYOL auth code secret must be a single non-empty token."
+      )
+    }
+  }
+}
+
+data "google_secret_manager_regional_secret_version" "ngfw_panorama_key" {
+  count = local._ngfw_panorama_enabled ? 1 : 0
+  project = coalesce(
+    try(var.ngfw_panorama_config.vm_auth_key_secret.project_id, null),
+    "${var.prefix}-net-vdss-host"
+  )
+  location = coalesce(
+    try(var.ngfw_panorama_config.vm_auth_key_secret.location, null),
+    var.regions.primary
+  )
+  secret  = var.ngfw_panorama_config.vm_auth_key_secret.secret_id
+  version = var.ngfw_panorama_config.vm_auth_key_secret.version
+
+  lifecycle {
+    postcondition {
+      # A single token keeps the key from injecting init-cfg.txt lines.
+      condition = can(regex(
+        "^[A-Za-z0-9:_+/=.-]+$",
+        trimspace(self.secret_data)
+      ))
+      error_message = (
+        "Panorama VM auth key secret must be a single non-empty token."
       )
     }
   }
@@ -526,11 +596,14 @@ resource "google_storage_bucket_object" "init_cfg" {
   name     = "config/init-cfg.txt"
   for_each = var.regions
 
-  # Keep secrets out of init-cfg.txt: init-cfg-md5 publishes its digest in
-  # instance metadata. PAN-OS reads BYOL auth codes from license/authcodes.
-  content = templatefile("${path.module}/templates/init-cfg.txt.tpl", {
-    op-command-modes = "mgmt-interface-swap"
-  })
+  # PAN-OS reads BYOL auth codes from license/authcodes. The Panorama VM auth
+  # key is rendered here, so init-cfg-md5 hashes a copy without the key.
+  content = templatefile(
+    local._ngfw_init_cfg_tpl,
+    merge(local._ngfw_init_cfg_vars, {
+      vm_auth_key = local._ngfw_panorama_vm_auth_key
+    })
+  )
   bucket = module.ngfw-bootstrap-bucket[each.key].name
 }
 
@@ -606,8 +679,19 @@ resource "google_compute_region_instance_template" "ngfw_template" {
     # digest of the auth code itself.
     local._ngfw_byol_enabled ? {
       authcodes-version = local._ngfw_auth_code_marker
+    } : {},
+    # Roll out on a new Panorama VM auth key secret version without
+    # publishing any digest of the key itself.
+    local._ngfw_panorama_enabled ? {
+      panorama-key-version = local._ngfw_panorama_key_marker
+    } : {},
+    # With Panorama enabled, init-cfg-md5 hashes init-cfg.txt rendered with
+    # a blank vm-auth-key instead of the secret-bearing bucket object.
+    local._ngfw_init_cfg_md5_enabled ? {
       init-cfg-md5 = (
-        google_storage_bucket_object.init_cfg[each.key].md5hash
+        local._ngfw_panorama_enabled
+        ? local._ngfw_init_cfg_public_md5
+        : google_storage_bucket_object.init_cfg[each.key].md5hash
       )
     } : {}
   )

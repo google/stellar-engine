@@ -49,6 +49,7 @@ Stage 2 deploys centralized hub-and-spoke Shared VPC infrastructure inspected by
   - [NGFW STIG hardening and secrets](#ngfw-stig-hardening-and-secrets)
   - [NGFW TLS syslog forwarding](#ngfw-tls-syslog-forwarding)
   - [NGFW BYOL licensing](#ngfw-byol-licensing)
+  - [NGFW Panorama registration](#ngfw-panorama-registration)
   - [IAM Deny guardrails](#iam-deny-guardrails)
 - [5 Palo Alto NGFW configuration](#5-palo-alto-ngfw-configuration)
   - [Management console access](#management-console-access)
@@ -363,6 +364,31 @@ Configure `ngfw_byol_license` with a regional Secret Manager reference (`secret_
 - The authorization code still persists in Terraform state and in the `license/authcodes` bootstrap bucket object. Protect the Terraform state bucket with the cross-stage state lockdown, and protect the regional NGFW bootstrap buckets with the evicted legacy bucket bindings and the opt-in [IAM Deny guardrails](#iam-deny-guardrails).
 - Operators using capacity or flexible BYOL license pools should configure Palo Alto automated license deactivation before scaling in or replacing managed instance group instances.
 
+### NGFW Panorama registration
+
+Configure `ngfw_panorama_config` to register every bootstrapped NGFW instance with Panorama for centralized policy, template, and log management:
+
+```hcl
+ngfw_panorama_config = {
+  panorama_server   = "10.10.1.10"
+  panorama_server_2 = "panorama-2.example.com"
+  template_stack    = "ngfw-template-stack"
+  device_group      = "ngfw-device-group"
+  vm_auth_key_secret = {
+    secret_id = "ngfw-panorama-vm-auth-key"
+  }
+}
+```
+
+- Leaving `ngfw_panorama_config = null` (default) leaves `config/init-cfg.txt` byte-for-byte unchanged, reads no Panorama secret, and adds no `ngfw_template` metadata.
+- When enabled, Stage 2 appends `panorama-server`, optional `panorama-server-2`, optional `tplname` (from `template_stack`), optional `dgname` (from `device_group`), and `vm-auth-key` to `config/init-cfg.txt` in each regional bootstrap bucket.
+- Stage 2 adds a `panorama-key-version` rollout marker and `init-cfg-md5` to `ngfw_template` metadata so a new VM auth key secret version or a changed Panorama setting rolls a new instance template through the managed instance group. `panorama-key-version` is a SHA-256 digest of the resolved secret version resource name and creation time, and `init-cfg-md5` is an MD5 digest of `config/init-cfg.txt` rendered with a blank `vm-auth-key`, so no metadata value derives from the VM auth key.
+- Generate the VM auth key on Panorama (`request bootstrap vm-auth-key generate lifetime <hours>` or the Device Registration Auth Key page), then store it in a regional Secret Manager secret protected by a Cloud KMS customer-managed encryption key in the NGFW region. The secret defaults to the `<prefix>-net-vdss-host` project, the primary region, and the `latest` version; override these with `vm_auth_key_secret.project_id`, `location`, and `version`.
+- Grant `roles/secretmanager.secretAccessor` on the VM auth key secret to the Stage 2 deploying service account. Plan-time validation rejects raw VM auth keys in `vm_auth_key_secret.secret_id`, and a data source postcondition rejects secret payloads containing whitespace or line breaks that could inject extra `init-cfg.txt` keys.
+- Panorama must be reachable from the NGFW management interface in the `vdss-mgmt-0` VPC because `mgmt-interface-swap` moves management traffic to that interface. Route the management subnet to Panorama through Cloud NAT or hybrid connectivity, and allow egress on TCP `3978` (device management and log forwarding) and TCP `28443` (content updates from Panorama) through `firewall_rules.mgmt.egress`.
+- Choose a key lifetime that covers managed instance group autohealing and scale-out events, because new instances fail registration once the key expires. Adding a new secret version changes `panorama-key-version`, which rolls every NGFW instance on the next apply when `vm_auth_key_secret.version` is `latest`.
+- Terraform marks the VM auth key as sensitive so plan output redacts it, but the key still persists in Terraform state and in the `config/init-cfg.txt` bootstrap bucket object. Protect the Terraform state bucket with the cross-stage state lockdown, and protect the regional NGFW bootstrap buckets with the opt-in [IAM Deny guardrails](#iam-deny-guardrails).
+
 ### IAM Deny guardrails
 
 Set `iam_deny_guardrails.enabled = true` to enforce an IAM v2 Deny policy on the VDSS host project that protects every regional NGFW bootstrap bucket from unauthorized reads, writes, deletions, IAM edits, and tag removals. Google Cloud only supports `roles/iam.denyAdmin` and `roles/iam.denyReviewer` at the organization scope and rejects bindings on folders or projects. Bind `roles/iam.denyAdmin` for the Stage 2 automation service account (`networking`) and `roles/iam.denyReviewer` for the split read-only CI/CD `plan` service account (`networking-r` / `<prefix>-prod-resman-net-0r`) at the organization scope before enabling these guardrails, and grant `roles/resourcemanager.tagAdmin` and `roles/resourcemanager.tagUser` to `networking` plus `roles/resourcemanager.tagViewer` to `networking-r` on the `Networking` folder or VDSS host project.
@@ -427,10 +453,10 @@ When redeploying this stage with the same `prefix` after teardown or state loss,
 | [billing_account](variables.tf#L41) | Billing account id. If billing account is not part of the same org set `is_org_level` to false. | <code>object&#40;&#123;&#8230;&#125;&#41;</code> | ✓ |  |
 | [envs_folders](variables.tf#L176) | List of environments to be created for projects to go into. | <code>map&#40;object&#40;&#123;&#8230;&#125;&#41;&#41;</code> | ✓ |  |
 | [folder_ids](variables.tf#L263) | Folders to be used for the networking resources in folders/nnnnnnnnnnn format. If null, folder will be created. | <code>object&#40;&#123;&#8230;&#125;&#41;</code> | ✓ |  |
-| [organization](variables.tf#L881) | Organization details. | <code>object&#40;&#123;&#8230;&#125;&#41;</code> | ✓ |  |
-| [prefix](variables.tf#L897) | Prefix used for resources that need unique names. Use 7 characters or less. | <code>string</code> | ✓ |  |
-| [regions](variables.tf#L981) | Region definitions. Inherited from 0-bootstrap outputs. Must be specified in bootstrap terraform.tfvars. | <code>object&#40;&#123;&#8230;&#125;&#41;</code> | ✓ |  |
-| [tenant_accounts](variables.tf#L1060) | Base Tenant accounts that are created for each folder, provided as a combination of environment and tenant. | <code>map&#40;object&#40;&#123;&#8230;&#125;&#41;&#41;</code> | ✓ |  |
+| [organization](variables.tf#L1020) | Organization details. | <code>object&#40;&#123;&#8230;&#125;&#41;</code> | ✓ |  |
+| [prefix](variables.tf#L1036) | Prefix used for resources that need unique names. Use 7 characters or less. | <code>string</code> | ✓ |  |
+| [regions](variables.tf#L1120) | Region definitions. Inherited from 0-bootstrap outputs. Must be specified in bootstrap terraform.tfvars. | <code>object&#40;&#123;&#8230;&#125;&#41;</code> | ✓ |  |
+| [tenant_accounts](variables.tf#L1199) | Base Tenant accounts that are created for each folder, provided as a combination of environment and tenant. | <code>map&#40;object&#40;&#123;&#8230;&#125;&#41;&#41;</code> | ✓ |  |
 | [assured_workloads](variables.tf#L22) | Configuration for Assured Workloads. | <code>object&#40;&#123;&#8230;&#125;&#41;</code> |  | <code>&#123;&#125;</code> |
 | [billing_override](variables.tf#L54) | Optional billing override configuration. If set, disables service account impersonation for project billing linkage and runs under the user account using the specified quota projects. | <code>object&#40;&#123;&#8230;&#125;&#41;</code> |  | <code>null</code> |
 | [cidrs](variables.tf#L63) | Named CIDR ranges to use in firewall rules. | <code>map&#40;list&#40;string&#41;&#41;</code> |  | <code>&#123;&#125;</code> |
@@ -455,18 +481,19 @@ When redeploying this stage with the same `prefix` after teardown or state loss,
 | [ngfw_health_check](variables.tf#L560) | Health check configuration for NGFW managed instance groups and internal load balancers. Defaults to TCP port 22 for backward compatibility; set protocol to HTTPS with port 443 and request_path /unauth/php/health.php for dataplane health probing after adding TCP/443 health check firewall rules on landing and dmz. | <code>object&#40;&#123;&#8230;&#125;&#41;</code> |  | <code>&#123;&#125;</code> |
 | [ngfw_ilb_config](variables.tf#L596) | Optional internal passthrough load balancer hardening and static VIP configuration for the NGFW trusted landing and untrusted DMZ frontends. | <code>object&#40;&#123;&#8230;&#125;&#41;</code> |  | <code>&#123;&#125;</code> |
 | [ngfw_machine_type](variables.tf#L633) | Compute Engine machine type for Palo Alto NGFW instances. | <code>string</code> |  | <code>&#34;n2d-standard-4&#34;</code> |
-| [ngfw_stig_config](variables.tf#L646) | Optional DISA STIG hardening settings for the Palo Alto NGFW bootstrap XML template. Leave null to keep legacy defaults. FIPS-CC mode requires post-boot CLI or MRT activation rather than bootstrap files. | <code>object&#40;&#123;&#8230;&#125;&#41;</code> |  | <code>null</code> |
-| [ngfw_syslog_config](variables.tf#L703) | Optional off-box TLS syslog forwarding settings for NGFW. | <code>object&#40;&#123;&#8230;&#125;&#41;</code> |  | <code>null</code> |
-| [outputs_location](variables.tf#L891) | Path where providers and tfvars files for the following stages are written. Leave empty to disable. | <code>string</code> |  | <code>null</code> |
-| [proxy_subnets](variables.tf#L908) | VPC proxy-only subnet CIDRs keyed by environment. | <code>map&#40;string&#41;</code> |  | <code>&#123;&#125;</code> |
-| [psa_ranges](variables.tf#L915) | IP ranges used for Private Service Access (e.g. CloudSQL) keyed by lowercase environment name (for example prod, int, test, or dev fallback). | <code>map&#40;list&#40;object&#40;&#123;&#8230;&#125;&#41;&#41;&#41;</code> |  | <code>&#123;&#125;</code> |
-| [psc_google_apis](variables.tf#L935) | Optional per-VPC Private Service Connect endpoints for Google APIs created in the landing hub VPC and environment spoke VPCs. Defaults Service Directory registration to regions.primary when service_directory_registration or its region is unset. | <code>object&#40;&#123;&#8230;&#125;&#41;</code> |  | <code>&#123;&#125;</code> |
-| [regime_mapping](variables.tf#L975) | Compliance regime shorthand mapping. | <code>any</code> |  | <code>null</code> |
-| [service_accounts](variables.tf#L989) | Automation service accounts in name => email format. | <code>object&#40;&#123;&#8230;&#125;&#41;</code> |  | <code>null</code> |
-| [spoke_project_iam](variables.tf#L1005) | Additional authoritative IAM bindings for environment spoke host projects, keyed by environment name (for example dev or prod) and role. | <code>map&#40;map&#40;list&#40;string&#41;&#41;&#41;</code> |  | <code>&#123;&#125;</code> |
-| [subnets](variables.tf#L1012) | VPC subnet configurations keyed by network name. | <code>map&#40;list&#40;object&#40;&#123;&#8230;&#125;&#41;&#41;&#41;</code> |  | <code>&#123;&#125;</code> |
-| [transit_mode](variables.tf#L1071) | Spoke-to-landing transit mode: peering for classic VPC peering or ncc for Network Connectivity Center. | <code>string</code> |  | <code>&#34;peering&#34;</code> |
-| [vmseries_image](variables.tf#L1085) | The image name from which to boot an instance, including a license type (bundle/flex) and version. | <code>string</code> |  | <code>&#34;vmseries-112&#34;</code> |
+| [ngfw_panorama_config](variables.tf#L646) | Opt-in Panorama registration settings for NGFW bootstrap. | <code>object&#40;&#123;&#8230;&#125;&#41;</code> |  | <code>null</code> |
+| [ngfw_stig_config](variables.tf#L785) | Optional DISA STIG hardening settings for the Palo Alto NGFW bootstrap XML template. Leave null to keep legacy defaults. FIPS-CC mode requires post-boot CLI or MRT activation rather than bootstrap files. | <code>object&#40;&#123;&#8230;&#125;&#41;</code> |  | <code>null</code> |
+| [ngfw_syslog_config](variables.tf#L842) | Optional off-box TLS syslog forwarding settings for NGFW. | <code>object&#40;&#123;&#8230;&#125;&#41;</code> |  | <code>null</code> |
+| [outputs_location](variables.tf#L1030) | Path where providers and tfvars files for the following stages are written. Leave empty to disable. | <code>string</code> |  | <code>null</code> |
+| [proxy_subnets](variables.tf#L1047) | VPC proxy-only subnet CIDRs keyed by environment. | <code>map&#40;string&#41;</code> |  | <code>&#123;&#125;</code> |
+| [psa_ranges](variables.tf#L1054) | IP ranges used for Private Service Access (e.g. CloudSQL) keyed by lowercase environment name (for example prod, int, test, or dev fallback). | <code>map&#40;list&#40;object&#40;&#123;&#8230;&#125;&#41;&#41;&#41;</code> |  | <code>&#123;&#125;</code> |
+| [psc_google_apis](variables.tf#L1074) | Optional per-VPC Private Service Connect endpoints for Google APIs created in the landing hub VPC and environment spoke VPCs. Defaults Service Directory registration to regions.primary when service_directory_registration or its region is unset. | <code>object&#40;&#123;&#8230;&#125;&#41;</code> |  | <code>&#123;&#125;</code> |
+| [regime_mapping](variables.tf#L1114) | Compliance regime shorthand mapping. | <code>any</code> |  | <code>null</code> |
+| [service_accounts](variables.tf#L1128) | Automation service accounts in name => email format. | <code>object&#40;&#123;&#8230;&#125;&#41;</code> |  | <code>null</code> |
+| [spoke_project_iam](variables.tf#L1144) | Additional authoritative IAM bindings for environment spoke host projects, keyed by environment name (for example dev or prod) and role. | <code>map&#40;map&#40;list&#40;string&#41;&#41;&#41;</code> |  | <code>&#123;&#125;</code> |
+| [subnets](variables.tf#L1151) | VPC subnet configurations keyed by network name. | <code>map&#40;list&#40;object&#40;&#123;&#8230;&#125;&#41;&#41;&#41;</code> |  | <code>&#123;&#125;</code> |
+| [transit_mode](variables.tf#L1210) | Spoke-to-landing transit mode: peering for classic VPC peering or ncc for Network Connectivity Center. | <code>string</code> |  | <code>&#34;peering&#34;</code> |
+| [vmseries_image](variables.tf#L1224) | The image name from which to boot an instance, including a license type (bundle/flex) and version. | <code>string</code> |  | <code>&#34;vmseries-112&#34;</code> |
 
 ## Outputs
 
