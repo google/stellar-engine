@@ -643,6 +643,159 @@ variable "ngfw_machine_type" {
   }
 }
 
+variable "ngfw_panorama_config" {
+  description = "Opt-in Panorama registration settings for NGFW bootstrap."
+  # Renders panorama-server, panorama-server-2, tplname, dgname, and
+  # vm-auth-key into config/init-cfg.txt. The VM auth key is read from a
+  # regional Secret Manager secret and is never accepted as a literal. The
+  # rendered init-cfg.txt remains in Terraform state and the regional
+  # bootstrap bucket, so restrict access to both storage buckets strictly.
+  type = object({
+    panorama_server   = string
+    panorama_server_2 = optional(string)
+    template_stack    = optional(string)
+    device_group      = optional(string)
+    vm_auth_key_secret = object({
+      project_id = optional(string)
+      location   = optional(string)
+      secret_id  = string
+      version    = optional(string, "latest")
+    })
+  })
+  default = null
+  validation {
+    condition = (
+      var.ngfw_panorama_config == null
+      ? true
+      : try(
+        trimspace(var.ngfw_panorama_config.panorama_server) != "" &&
+        alltrue([
+          for s in compact([
+            var.ngfw_panorama_config.panorama_server,
+            var.ngfw_panorama_config.panorama_server_2,
+          ]) :
+          can(cidrhost("${s}/32", 0)) ||
+          can(cidrhost("${s}/128", 0)) ||
+          (
+            length(s) <= 253 &&
+            can(regex(
+              join("", [
+                "^([A-Za-z0-9]([A-Za-z0-9-]{0,61}[A-Za-z0-9])?\\.)+",
+                "[A-Za-z]([A-Za-z0-9-]{0,61}[A-Za-z0-9])?$",
+              ]),
+              s
+            ))
+          )
+        ]),
+        false
+      )
+    )
+    error_message = join(" ", [
+      "ngfw_panorama_config.panorama_server and panorama_server_2",
+      "must be IP addresses or FQDNs.",
+    ])
+  }
+  validation {
+    condition = (
+      try(var.ngfw_panorama_config.panorama_server_2, null) == null
+      ? true
+      : try(
+        lower(var.ngfw_panorama_config.panorama_server_2) !=
+        lower(var.ngfw_panorama_config.panorama_server),
+        true
+      )
+    )
+    error_message = join(" ", [
+      "ngfw_panorama_config.panorama_server_2 must differ from",
+      "panorama_server.",
+    ])
+  }
+  validation {
+    condition = (
+      var.ngfw_panorama_config == null
+      ? true
+      : alltrue([
+        for n in compact([
+          var.ngfw_panorama_config.template_stack,
+          var.ngfw_panorama_config.device_group,
+        ]) :
+        can(regex(
+          "^[A-Za-z0-9]([A-Za-z0-9._-]{0,61}[A-Za-z0-9._-])?$",
+          n
+        ))
+      ])
+    )
+    error_message = join(" ", [
+      "ngfw_panorama_config template_stack and device_group must be",
+      "1-63 characters of letters, digits, periods, underscores, or",
+      "hyphens.",
+    ])
+  }
+  validation {
+    condition = (
+      var.ngfw_panorama_config == null
+      ? true
+      : try(
+        can(regex(
+          "^[a-zA-Z0-9_-]{1,255}$",
+          var.ngfw_panorama_config.vm_auth_key_secret.secret_id
+        )) &&
+        !can(regex(
+          "^(_AQ__|[0-9]{8,}$)",
+          var.ngfw_panorama_config.vm_auth_key_secret.secret_id
+        )),
+        false
+      )
+    )
+    error_message = join(" ", [
+      "ngfw_panorama_config.vm_auth_key_secret.secret_id must be a",
+      "Secret Manager ID, not a raw VM auth key.",
+    ])
+  }
+  validation {
+    condition = (
+      try(var.ngfw_panorama_config.vm_auth_key_secret.project_id, null) == null
+      ? true
+      : can(regex(
+        "^[a-z][a-z0-9-]{4,28}[a-z0-9]$",
+        var.ngfw_panorama_config.vm_auth_key_secret.project_id
+      ))
+    )
+    error_message = join(" ", [
+      "ngfw_panorama_config.vm_auth_key_secret.project_id must be",
+      "null or a valid GCP project ID.",
+    ])
+  }
+  validation {
+    condition = (
+      try(var.ngfw_panorama_config.vm_auth_key_secret.location, null) == null
+      ? true
+      : can(regex(
+        "^[a-z]+-[a-z]+[0-9]+$",
+        var.ngfw_panorama_config.vm_auth_key_secret.location
+      ))
+    )
+    error_message = join(" ", [
+      "ngfw_panorama_config.vm_auth_key_secret.location must be null",
+      "or a valid GCP region.",
+    ])
+  }
+  validation {
+    condition = (
+      var.ngfw_panorama_config == null
+      ? true
+      : can(regex(
+        "^(latest|[1-9][0-9]*)$",
+        var.ngfw_panorama_config.vm_auth_key_secret.version
+      ))
+    )
+    error_message = join(" ", [
+      "ngfw_panorama_config.vm_auth_key_secret.version must be",
+      "latest or a positive integer string.",
+    ])
+  }
+}
+
 variable "ngfw_stig_config" {
   description = "Optional DISA STIG hardening settings for the Palo Alto NGFW bootstrap XML template. Leave null to keep legacy defaults. FIPS-CC mode requires post-boot CLI or MRT activation rather than bootstrap files."
   type = object({
