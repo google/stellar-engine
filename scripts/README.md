@@ -36,9 +36,6 @@ WARNING: DESTRUCTIVE. A utility for cleaning up organization-level resources suc
 ### restore.sh (Experimental)
 A helper script to assist in restoring an environment where the prefix has not changed. It can undelete projects, re-enable billing, and import Terraform state. Use with caution.
 
-### allow_bq.sh
-A targeted fix for BigQuery permission issues (`gcp.restrictServiceUsage`) that can occur during deployment.
-
 ## Configuration
 
 The `config.env` file is the single source of truth for your deployment configuration.

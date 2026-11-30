@@ -51,7 +51,7 @@ cicd_repositories = {
 # tftest skip
 ```
 
-If no merge branch is set in the repository configuration as in the example above, the current behaviour will be preserved allowing exchange and impersonation of the `apply`-enabled service account from any branch.
+If no merge branch is set in the repository configuration as in the example above, no Workload Identity Federation impersonation binding is created on the `apply`-enabled (`-1`) service account. Only the read-only `plan` (`-1r`) service account receives a repository-scoped binding until a `branch` is configured.
 
 ### Implementation
 
@@ -66,7 +66,7 @@ The following resource changes will need to be implemented:
   - grant `roles/iam.workloadIdentityUser` on the new CI/CD service account to the `principalSet:` matching any branch
   - define a new provider file that impersonates the new automation service account and use it in the workflow for checks
   - keep the existing token exchange via `principal:`, impersonation and provider file for the `apply` part of the workflow only matching the specified merge branch
-- if a branch is not set the current behaviour will be kept
+- if a branch is not set, fail closed by granting no `roles/iam.workloadIdentityUser` binding on the `apply`-enabled CI/CD service account while still granting the repository-scoped `principalSet:` binding on the read-only `plan` CI/CD service account
 
 Implementation will modify in stages 0 and 1
 

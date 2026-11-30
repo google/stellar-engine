@@ -12,8 +12,13 @@
 # See the License for the specific language governing permissions and
 # limitations under the License.
 
-# This prevents users from creating keys that are not CIS compliant
-# Keys must be rotated within a period of 90 days (CIS Compliance Benchmark 1.10)
+# Enforce CIS Compliance Benchmark 1.10 (90-day KMS key rotation):
+# - custom.kmsRotation blocks rotation periods over 90 days on CREATE and
+#   UPDATE while still allowing terraform destroy to clear rotationPeriod via
+#   UPDATE prior to key version destruction.
+# - custom.kmsRotationRequired blocks CREATE of native symmetric
+#   ENCRYPT_DECRYPT keys that omit rotationPeriod, exempting asymmetric,
+#   import-only, and External Key Manager (EXTERNAL / EXTERNAL_VPC) keys.
 # SHOULD HAVE
 
 custom.kmsRotation:
@@ -27,3 +32,18 @@ custom.kmsRotation:
     - UPDATE
   condition: "has(resource.rotationPeriod) && resource.rotationPeriod > duration('7776000s')"
   description: The rotation period for Cloud KMS keys must be set to 90 days or less.
+
+custom.kmsRotationRequired:
+  display_name: Require rotation period for symmetric Cloud KMS keys
+  action_type: DENY
+  resource_types:
+    - cloudkms.googleapis.com/CryptoKey
+  method_types:
+    - CREATE
+  condition: >-
+    resource.purpose == 'ENCRYPT_DECRYPT' &&
+    (!has(resource.importOnly) || !resource.importOnly) &&
+    (!has(resource.versionTemplate) ||
+    !(resource.versionTemplate.protectionLevel in ['EXTERNAL', 'EXTERNAL_VPC'])) &&
+    !has(resource.rotationPeriod)
+  description: Native symmetric Cloud KMS keys must define a rotation period at creation, exempting asymmetric, import-only, and external keys.
