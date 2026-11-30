@@ -69,11 +69,17 @@
     "contacts": {
       "$ref": "#/definitions/contacts_map"
     },
+    "delegated_iam_admin_principals": {
+      "$ref": "#/definitions/delegated_iam_principals_list"
+    },
     "iam": {
       "$ref": "#/definitions/iam_role_map"
     },
     "labels": {
       "$ref": "#/definitions/labels_map"
+    },
+    "logging": {
+      "$ref": "#/definitions/tenant_logging"
     },
     "tag_bindings": {
       "type": "object",
@@ -111,6 +117,9 @@
             }
           },
           "properties": {
+            "billing_enabled": {
+              "type": "boolean"
+            },
             "name": {
               "type": "string",
               "pattern": "^[a-z][a-z0-9-]{0,23}[a-z0-9]$"
@@ -126,6 +135,9 @@
             },
             "contacts": {
               "$ref": "#/definitions/contacts_map"
+            },
+            "delegated_iam_admin_principals": {
+              "$ref": "#/definitions/delegated_iam_principals_list"
             },
             "iam": {
               "$ref": "#/definitions/iam_role_map"
@@ -189,6 +201,26 @@
                         "$ref": "#/definitions/allowed_role"
                       }
                     }
+                  }
+                }
+              }
+            },
+            "service_agents_config": {
+              "type": "object",
+              "additionalProperties": false,
+              "properties": {
+                "create_primary_agents": {
+                  "type": "boolean"
+                },
+                "grant_default_roles": {
+                  "type": "boolean"
+                },
+                "skip_iam": {
+                  "type": "array",
+                  "uniqueItems": true,
+                  "items": {
+                    "type": "string",
+                    "pattern": "^[a-z0-9-]+$"
                   }
                 }
               }
@@ -279,6 +311,20 @@
         ]
       }
     },
+    "automation_sa_iam_role_map": {
+      "description": "Allowlisted SA-scoped impersonation and WIF roles.",
+      "type": "object",
+      "propertyNames": {
+        "$ref": "#/definitions/sa_scoped_role"
+      },
+      "additionalProperties": {
+        "type": "array",
+        "minItems": 1,
+        "items": {
+          "$ref": "#/definitions/safe_iam_member"
+        }
+      }
+    },
     "automation_service_account": {
       "type": "object",
       "additionalProperties": false,
@@ -288,7 +334,19 @@
         },
         "display_name": {
           "type": "string"
+        },
+        "iam": {
+          "$ref": "#/definitions/automation_sa_iam_role_map"
         }
+      }
+    },
+    "delegated_iam_principals_list": {
+      "description": "Concrete principals granted conditional delegated projectIamAdmin.",
+      "type": "array",
+      "uniqueItems": true,
+      "items": {
+        "type": "string",
+        "pattern": "^(group:|user:|serviceAccount:)[^\\s]+$"
       }
     },
     "contacts_map": {
@@ -491,6 +549,11 @@
         "roles/iam.workloadIdentityUser"
       ]
     },
+    "safe_iam_member": {
+      "description": "Mirrors local._automation_sa_member_regex in main.tf.",
+      "type": "string",
+      "pattern": "^(group:|user:|serviceAccount:|principal(Set)?://iam\\.googleapis\\.com/)[^\\s]+$"
+    },
     "service_agent_role": {
       "description": "Case-insensitive serviceAgent role name match.",
       "type": "string",
@@ -513,6 +576,92 @@
         "items": {
           "type": "string",
           "pattern": "^\\$service_agents:[a-z0-9-]+$"
+        }
+      }
+    },
+    "tenant_logging": {
+      "description": "Opt-in per-tenant folder log sink, CMEK bucket, and SIEM topic.",
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "enabled": {
+          "type": "boolean"
+        },
+        "project_id": {
+          "type": "string",
+          "pattern": "^[a-z][a-z0-9-]{4,28}[a-z0-9]$"
+        },
+        "location": {
+          "type": "string",
+          "pattern": "^[a-z0-9-]+$",
+          "not": {
+            "pattern": "^[Gg][Ll][Oo][Bb][Aa][Ll]$"
+          }
+        },
+        "bucket_name": {
+          "type": "string",
+          "pattern": "^[a-z0-9][a-z0-9_-]{0,99}$"
+        },
+        "bucket_kms_key": {
+          "$ref": "#/definitions/kms_key_ref"
+        },
+        "retention_days": {
+          "type": "integer",
+          "minimum": 1,
+          "maximum": 3650
+        },
+        "filter": {
+          "type": "string"
+        },
+        "siem_pubsub": {
+          "type": "object",
+          "additionalProperties": false,
+          "properties": {
+            "enabled": {
+              "type": "boolean"
+            },
+            "topic_name": {
+              "type": "string",
+              "pattern": "^[a-z][a-z0-9-]{2,60}[a-z0-9]$"
+            },
+            "location": {
+              "type": "string",
+              "pattern": "^[a-z]+-[a-z]+[0-9]+$"
+            },
+            "kms_key": {
+              "$ref": "#/definitions/kms_key_ref"
+            },
+            "filter": {
+              "type": "string"
+            },
+            "ack_deadline_seconds": {
+              "type": "integer",
+              "minimum": 10,
+              "maximum": 600
+            },
+            "expiration_policy_ttl": {
+              "type": "string",
+              "anyOf": [
+                {
+                  "const": ""
+                },
+                {
+                  "pattern": "^[0-9]+s$"
+                }
+              ]
+            },
+            "message_retention_duration": {
+              "type": "string",
+              "pattern": "^[0-9]+s$"
+            },
+            "subscribers": {
+              "type": "array",
+              "uniqueItems": true,
+              "items": {
+                "$ref": "#/definitions/safe_iam_member"
+              }
+            }
+          }
         }
       }
     }
