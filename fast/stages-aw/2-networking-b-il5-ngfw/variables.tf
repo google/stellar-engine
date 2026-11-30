@@ -169,7 +169,7 @@ variable "dns_policy_rules" {
 variable "envs_folders" {
   description = "List of environments to be created for projects to go into."
   type = map(object({
-    admin = string
+    admin = optional(string)
   }))
 }
 
