@@ -50,9 +50,16 @@ locals {
       health_check_port     = var.health_check_port
       log_project_id        = var.project_id
       syslog_framing_format = var.syslog_framing_format
+      syslog_parser         = var.syslog_parser
       syslog_port           = var.syslog_port
+      syslog_tag            = local.syslog_tag
       tls_fetch_script      = local.tls_fetch_script
     }
+  )
+  syslog_tag = (
+    var.syslog_parser == "syslog-rfc3164"
+    ? "syslog.rfc3164"
+    : "syslog.rfc5424"
   )
   template_zone = (
     var.distribution_zones == null
@@ -290,6 +297,11 @@ module "syslog-ilb" {
     connection_draining_timeout_sec = 60
     protocol                        = "TCP"
     session_affinity                = "CLIENT_IP"
+    # Drop established TCP syslog streams as soon as /api/v1/health marks an
+    # instance unhealthy so senders reconnect to a healthy collector.
+    connection_tracking = {
+      persist_conn_on_unhealthy = "NEVER_PERSIST"
+    }
     log_config = {
       enable      = true
       sample_rate = 1.0

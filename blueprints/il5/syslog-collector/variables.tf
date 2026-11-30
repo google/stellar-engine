@@ -371,6 +371,23 @@ variable "syslog_framing_format" {
   }
 }
 
+variable "syslog_parser" {
+  description = "Fluent Bit parser for incoming TLS syslog messages."
+  type        = string
+  default     = "syslog-rfc5424"
+  nullable    = false
+
+  validation {
+    condition = contains(
+      ["syslog-rfc5424", "syslog-rfc3164"],
+      var.syslog_parser
+    )
+    error_message = (
+      "syslog_parser must be syslog-rfc5424 or syslog-rfc3164."
+    )
+  }
+}
+
 variable "syslog_port" {
   description = "Unprivileged TCP port for RFC 5425 mutual TLS syslog."
   type        = number

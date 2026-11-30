@@ -153,12 +153,12 @@ write_file 0640 "root:$${fb_group}" "$${CONFIG_FILE}" <<EOF
 
 [INPUT]
     Name syslog
-    Tag syslog.rfc5424
+    Tag ${syslog_tag}
     Mode tcp
     Format ${syslog_framing_format}
     Listen 0.0.0.0
     Port $${SYSLOG_PORT}
-    Parser syslog-rfc5424
+    Parser ${syslog_parser}
     Buffer_Chunk_Size 32k
     Buffer_Max_Size 64k
     Mem_Buf_Limit 64M
