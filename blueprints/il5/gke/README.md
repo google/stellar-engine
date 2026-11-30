@@ -29,10 +29,11 @@ Ensure the following projects, network ranges, keys, and IAM bindings exist befo
 - Attach `main_project_id` to `landing_project_id` as a Shared VPC service project.
 - Configure the target Shared VPC subnet with two secondary IP CIDR ranges dedicated to GKE Pods and GKE Services.
 - Provision the Cloud KMS key ring and CryptoKey in `core_project_id` in the target `gcp_region`.
-- Grant required IAM roles across all three projects:
-  - On `main_project_id`, grant the deploying identity `roles/container.admin` and `roles/iam.serviceAccountAdmin`.
-  - On `landing_project_id`, grant `roles/compute.networkUser` on the target subnet to the `main_project_id` GKE service agent, Google APIs service agent, and Compute Engine service agent, and grant `roles/container.hostServiceAgentUser` to the `main_project_id` GKE service agent.
-  - On `core_project_id`, grant `roles/cloudkms.cryptoKeyEncrypterDecrypter` on the KMS CryptoKey to the `main_project_id` GKE service agent and Compute Engine service agent.
+- Grant required IAM roles to the deploying identity across all three projects (`main.tf` enables APIs on all three projects and creates cross-project IAM bindings and firewall rules):
+  - On `main_project_id`, grant `roles/container.admin`, `roles/compute.instanceAdmin.v1`, `roles/iam.serviceAccountAdmin`, `roles/iam.serviceAccountUser`, and `roles/serviceusage.serviceUsageAdmin`.
+  - On `landing_project_id`, grant `roles/serviceusage.serviceUsageAdmin`, `roles/compute.securityAdmin`, `roles/compute.networkUser`, and `roles/resourcemanager.projectIamAdmin` so Terraform can create the node-to-master firewall rule and grant `roles/container.hostServiceAgentUser` to the `main_project_id` GKE service agent and `roles/compute.networkUser` to the `main_project_id` GKE and Google APIs (`@cloudservices.gserviceaccount.com`) service agents.
+  - On `core_project_id`, grant `roles/serviceusage.serviceUsageAdmin`, `roles/cloudkms.viewer`, and `roles/cloudkms.admin` (or a custom role with `cloudkms.cryptoKeys.getIamPolicy` and `cloudkms.cryptoKeys.setIamPolicy`) so Terraform can grant `roles/cloudkms.cryptoKeyEncrypterDecrypter` on the KMS CryptoKey to the `main_project_id` GKE and Compute Engine service agents.
+- To connect to the bastion VM over Identity-Aware Proxy, permit TCP `22` ingress from `35.235.240.0/20` in `landing_project_id` (for example through Stage 2 firewall policies) because this blueprint only creates the node-to-master firewall rule, set `enable-oslogin = "TRUE"` on `main_project_id` or the bastion VM when `compute.requireOsLogin` is not enforced (such as on IL5), and grant the operator `roles/iap.tunnelResourceAccessor` and `roles/compute.osLogin` (or `roles/compute.osAdminLogin`) on `main_project_id` plus `roles/iam.serviceAccountUser` on the bastion service account (`gke_cluster_sa_email`).
 
 ## 3 Compliance scope
 
@@ -76,9 +77,7 @@ Connect to the private GKE control plane from the deployed bastion host VM in `m
 gcloud compute ssh <BASTION_VM_NAME> --zone <BASTION_VM_ZONE> --tunnel-through-iap --project <MAIN_PROJECT_ID>
 ```
 
-The bastion VM has no external IP address (its network interface does not set `nat`), so the SSH session has to go through Identity-Aware Proxy.
-
-This blueprint does not create the IAP access this needs. Its only firewall rule (`allow_gke_nodes_to_master`) covers traffic from the GKE nodes to the control plane, so allow ingress on TCP port 22 from the IAP range `35.235.240.0/20` on the shared VPC network in `landing_project_id`, and grant the connecting user `roles/iap.tunnelResourceAccessor` together with SSH access to the VM (for example OS Login with `roles/compute.osLogin`).
+The bastion VM has no external IP address (its network interface does not set `nat`), so the SSH session connects through Identity-Aware Proxy using the firewall rule, OS Login metadata, and operator IAM roles listed in [2 Prerequisites](#2-prerequisites).
 
 2. Fetch cluster credentials inside the bastion `toolbox` container environment and verify node readiness:
 
