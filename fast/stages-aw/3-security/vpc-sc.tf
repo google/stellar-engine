@@ -25,7 +25,25 @@ locals {
       ), []) : trimsuffix(f, ".yaml")
     ]
   ))
+  _vpc_sc_dry_run_restricted_services = (
+    local._vpc_sc_dry_run_spec == null ? null : (
+      local._vpc_sc_dry_run_spec.restricted_services != null
+      ? local._vpc_sc_dry_run_spec.restricted_services
+      : (
+        local._vpc_sc_dry_run_spec.additional_restricted_services != null
+        ? distinct(concat(
+          local._vpc_sc_perimeter_base.restricted_services,
+          local._vpc_sc_dry_run_spec.additional_restricted_services
+        ))
+        : null
+      )
+    )
+  )
   _vpc_sc_dry_run_spec = try(var.vpc_sc.perimeter_default.dry_run_spec, null)
+  _vpc_sc_enabled = (
+    var.vpc_sc.perimeter_default != null ||
+    var.factories_config.vpc_sc.perimeters != null
+  )
   # map bare access level names to context references so existing
   # configurations keep resolving to the access levels created here, and pass
   # an omitted to.resources as an empty list because the module iterates on it
@@ -115,7 +133,7 @@ locals {
             ingress_policies = local._vpc_sc_dry_run_spec.ingress_policies
             resources        = local._vpc_sc_dry_run_spec.resources
             restricted_services = (
-              local._vpc_sc_dry_run_spec.restricted_services
+              local._vpc_sc_dry_run_restricted_services
             )
           } : a => l if l != null
         },
@@ -190,8 +208,8 @@ module "vpc-sc-discovery" {
 
 module "vpc-sc" {
   source = "../../../modules/vpc-sc"
-  # only enable if the default perimeter is defined
-  count         = var.vpc_sc.perimeter_default == null ? 0 : 1
+  # enable when the default perimeter or perimeter factory is configured
+  count         = local._vpc_sc_enabled ? 1 : 0
   access_policy = var.vpc_sc.access_policy
   access_policy_create = (
     var.vpc_sc.access_policy != null ? null : {
@@ -209,10 +227,14 @@ module "vpc-sc" {
     access_levels    = var.factories_config.vpc_sc.access_levels
     egress_policies  = var.factories_config.vpc_sc.egress_policies
     ingress_policies = var.factories_config.vpc_sc.ingress_policies
+    perimeters       = var.factories_config.vpc_sc.perimeters
   }
   project_id_search_scope = var.vpc_sc.project_id_search_scope
-  perimeters = {
+  perimeters = var.vpc_sc.perimeter_default == null ? {} : {
     default = {
+      ignore_resource_changes = (
+        var.vpc_sc.perimeter_default.ignore_resource_changes
+      )
       spec = (
         local._vpc_sc_use_dry_run_spec ? local.vpc_sc_perimeters.spec : null
       )

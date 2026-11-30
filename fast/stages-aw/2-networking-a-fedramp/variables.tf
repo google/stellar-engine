@@ -163,6 +163,13 @@ variable "enable_default_ncc_hub" {
   nullable    = false
 }
 
+variable "enable_psa_vpc_sc" {
+  description = "Enable VPC Service Controls on Private Services Access (servicenetworking.googleapis.com) peerings for spoke VPCs with PSA configured in psa_ranges."
+  type        = bool
+  default     = false
+  nullable    = false
+}
+
 variable "envs_folders" {
   description = "List of environments to be created for projects to go into."
   type = map(object({

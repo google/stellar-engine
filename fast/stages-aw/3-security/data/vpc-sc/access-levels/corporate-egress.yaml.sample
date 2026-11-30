@@ -1,0 +1,35 @@
+# Copyright 2026 Google LLC
+#
+# Licensed under the Apache License, Version 2.0 (the "License");
+# you may not use this file except in compliance with the License.
+# You may obtain a copy of the License at
+#
+#     http://www.apache.org/licenses/LICENSE-2.0
+#
+# Unless required by applicable law or agreed to in writing, software
+# distributed under the License is distributed on an "AS IS" BASIS,
+# WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+# See the License for the specific language governing permissions and
+# limitations under the License.
+
+# Copy this sample to corporate_egress.yaml (using underscores, because Access
+# Context Manager access level names allow only letters, numbers, and
+# underscores) to enable the access level via the VPC-SC access-levels factory,
+# then reference "corporate_egress" in vpc_sc.perimeter_default.access_levels.
+#
+# Replace the RFC 5737 documentation CIDRs below with your approved corporate
+# egress, Cloud NAT, NGFW gateway, and CI/CD runner NAT ranges discovered
+# during dry-run evaluation before enforcing the perimeter.
+---
+title: corporate_egress
+description: "Approved corporate, Cloud NAT, and CI/CD runner egress CIDRs permitted through the VPC-SC perimeter."
+combining_function: OR
+conditions:
+  - ip_subnetworks:
+      # Corporate / enterprise public egress CIDRs (replace RFC 5737 examples)
+      - 203.0.113.0/24
+      - 198.51.100.0/24
+      # Add Cloud NAT, NGFW / egress gateway, and CI/CD runner NAT CIDRs
+      # discovered from dry-run VPC-SC audit logs before enforcing:
+      # - 192.0.2.10/32
+      # - 2001:db8::/32
