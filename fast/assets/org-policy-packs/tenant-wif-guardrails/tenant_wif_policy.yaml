@@ -1,0 +1,41 @@
+# Copyright 2026 Google LLC
+#
+# Licensed under the Apache License, Version 2.0 (the "License");
+# you may not use this file except in compliance with the License.
+# You may obtain a copy of the License at
+#
+#     https://www.apache.org/licenses/LICENSE-2.0
+#
+# Unless required by applicable law or agreed to in writing, software
+# distributed under the License is distributed on an "AS IS" BASIS,
+# WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+# See the License for the specific language governing permissions and
+# limitations under the License.
+
+---
+# Opt-in tenant Workload Identity Federation (WIF) guardrails.
+# Neither constraint supports the "dry_run:" prefix. Inventory existing
+# workload identity pools and providers before applying, and replace
+# <ALLOWED_DOMAIN> with your approved external OIDC or SAML issuer host.
+
+# Restricts OIDC and SAML Workload Identity Pool providers to approved issuer
+# URIs. Include both the bare origin and trailing-slash forms to match exact
+# issuer URI checks. Setting inherit_from_parent to false prevents
+# organization-level platform issuers from leaking into tenant folders.
+iam.workloadIdentityPoolProviders:
+  inherit_from_parent: false
+  rules:
+    - allow:
+        values:
+          - https://<ALLOWED_DOMAIN>
+          - https://<ALLOWED_DOMAIN>/
+
+# Blocks AWS Workload Identity Pool providers on tenant folders. Required
+# alongside iam.workloadIdentityPoolProviders because the issuer URI allowlist
+# governs OIDC and SAML providers only and does not block AWS account
+# federation.
+iam.workloadIdentityPoolAwsAccounts:
+  inherit_from_parent: false
+  rules:
+    - deny:
+        all: true

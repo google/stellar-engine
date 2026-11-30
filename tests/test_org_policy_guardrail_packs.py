@@ -56,6 +56,7 @@ _EXPECTED_COMPUTE_DATA_BOOLEAN_CONSTRAINTS = {
 }
 
 _EXPECTED_CUSTOM_CONSTRAINTS = {
+    "custom.alloydbRequirePrivateEncrypted",
     "custom.artifactRegistryDisallowRemoteRepos",
     "custom.bigqueryDisallowExternalDatasets",
     "custom.cloudBuildWorkerPoolNoPublicEgress",
@@ -63,9 +64,15 @@ _EXPECTED_CUSTOM_CONSTRAINTS = {
     "custom.composerRestrictWebServerAccess",
     "custom.dataprocRequireInternalIp",
     "custom.dnsDisallowPublicZones",
+    "custom.filestoreRequireRootSquash",
     "custom.gkeRequirePrivateControlPlane",
+    "custom.loggingRestrictTenantSinkDestinations",
     "custom.preventServiceAccountPrivilegeEscalation",
     "custom.pubsubDisallowPushSubscriptions",
+    "custom.vertexaiCustomJobDisallowWebAccess",
+    "custom.vertexaiEndpointRequirePrivate",
+    "custom.vertexaiIndexEndpointRequirePrivate",
+    "custom.vertexaiNotebookRequirePrivateVpc",
 }
 
 _ALLOWED_METHOD_TYPES = {"CREATE", "UPDATE", "DELETE"}

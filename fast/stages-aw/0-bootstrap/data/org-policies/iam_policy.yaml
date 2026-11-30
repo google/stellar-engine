@@ -80,7 +80,8 @@ iam.disableServiceAccountKeyUpload:
 # List of AWS account IDs that can be configured for workload identity
 # federation in Cloud IAM.
 # SHOULD HAVE
-# contraints/iam.workloadIdentityPoolAwsAccounts:
+# iam.workloadIdentityPoolAwsAccounts:
+#   inherit_from_parent: false
 #   rules:
 #   - deny:
 #       all: true
@@ -106,9 +107,11 @@ iam.disableServiceAccountKeyUpload:
 # change pre-existing keys.
 # SHOULD HAVE
 # iam.serviceAccountKeyExpiryHours:
+#   inherit_from_parent: false
 #   rules:
 #   - allow:
-#       - 720h
+#       values:
+#         - 720h
 
 iam.serviceAccountKeyExposureResponse:
   rules:

@@ -13,11 +13,23 @@
 # limitations under the License.
 
 ---
-# Dry-run organization policy bindings for all 10 custom constraints in
+# Dry-run organization policy bindings for all 17 custom constraints in
 # ../constraints/. Each key uses the "dry_run:" prefix consumed by
 # modules/organization-se and modules/folder to populate dry_run_spec without
 # blocking live traffic. Remove the "dry_run:" prefix one constraint at a time
 # after dry-run telemetry and Policy Simulator verification pass.
+#
+# Scope notes:
+# - Attach custom.loggingRestrictTenantSinkDestinations and
+#   custom.preventServiceAccountPrivilegeEscalation to workload or tenant
+#   folders rather than the organization root.
+# - Keep custom.alloydbRequirePrivateEncrypted and
+#   custom.vertexaiEndpointRequirePrivate in dry-run while their custom
+#   constraint resource types remain in Google Cloud Preview.
+
+dry_run:custom.alloydbRequirePrivateEncrypted:
+  rules:
+    - enforce: true
 
 dry_run:custom.artifactRegistryDisallowRemoteRepos:
   rules:
@@ -47,7 +59,15 @@ dry_run:custom.dnsDisallowPublicZones:
   rules:
     - enforce: true
 
+dry_run:custom.filestoreRequireRootSquash:
+  rules:
+    - enforce: true
+
 dry_run:custom.gkeRequirePrivateControlPlane:
+  rules:
+    - enforce: true
+
+dry_run:custom.loggingRestrictTenantSinkDestinations:
   rules:
     - enforce: true
 
@@ -56,5 +76,21 @@ dry_run:custom.preventServiceAccountPrivilegeEscalation:
     - enforce: true
 
 dry_run:custom.pubsubDisallowPushSubscriptions:
+  rules:
+    - enforce: true
+
+dry_run:custom.vertexaiCustomJobDisallowWebAccess:
+  rules:
+    - enforce: true
+
+dry_run:custom.vertexaiEndpointRequirePrivate:
+  rules:
+    - enforce: true
+
+dry_run:custom.vertexaiIndexEndpointRequirePrivate:
+  rules:
+    - enforce: true
+
+dry_run:custom.vertexaiNotebookRequirePrivateVpc:
   rules:
     - enforce: true

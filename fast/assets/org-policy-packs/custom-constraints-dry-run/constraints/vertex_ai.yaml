@@ -1,0 +1,60 @@
+# Copyright 2026 Google LLC
+#
+# Licensed under the Apache License, Version 2.0 (the "License");
+# you may not use this file except in compliance with the License.
+# You may obtain a copy of the License at
+#
+#     https://www.apache.org/licenses/LICENSE-2.0
+#
+# Unless required by applicable law or agreed to in writing, software
+# distributed under the License is distributed on an "AS IS" BASIS,
+# WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+# See the License for the specific language governing permissions and
+# limitations under the License.
+
+# Fail-closed private networking and access controls for Vertex AI resources.
+# Keep custom.vertexaiEndpointRequirePrivate in dry-run until
+# aiplatform.googleapis.com/Endpoint exits Google Cloud Preview, and keep it
+# CREATE-only so publisher-model UPDATE RPCs are not blocked.
+
+custom.vertexaiIndexEndpointRequirePrivate:
+  display_name: Require private networking on Vertex AI Index Endpoints
+  description: Blocks public Vertex AI Vector Search index endpoints and requires VPC peering or Private Service Connect.
+  action_type: ALLOW
+  resource_types:
+    - aiplatform.googleapis.com/IndexEndpoint
+  method_types:
+    - CREATE
+    - UPDATE
+  condition: "resource.publicEndpointEnabled == false && (resource.network != '' || (has(resource.privateServiceConnectConfig) && resource.privateServiceConnectConfig.enablePrivateServiceConnect == true))"
+
+custom.vertexaiNotebookRequirePrivateVpc:
+  display_name: Require private VPC and disable internet access on Colab Enterprise templates
+  description: Blocks Colab Enterprise runtime templates that lack explicit VPC and subnet bindings or enable direct internet access.
+  action_type: ALLOW
+  resource_types:
+    - aiplatform.googleapis.com/NotebookRuntimeTemplate
+  method_types:
+    - CREATE
+    - UPDATE
+  condition: "has(resource.networkSpec) && resource.networkSpec.enableInternetAccess == false && resource.networkSpec.network != '' && resource.networkSpec.subnetwork != ''"
+
+custom.vertexaiCustomJobDisallowWebAccess:
+  display_name: Disallow web shell and dashboard access on Vertex AI CustomJobs
+  description: Denies interactive web shell and dashboard proxy access on Vertex AI custom training jobs.
+  action_type: DENY
+  resource_types:
+    - aiplatform.googleapis.com/CustomJob
+  method_types:
+    - CREATE
+  condition: "has(resource.jobSpec) && (resource.jobSpec.enableWebAccess == true || resource.jobSpec.enableDashboardAccess == true)"
+
+custom.vertexaiEndpointRequirePrivate:
+  display_name: Require private networking on Vertex AI Endpoints
+  description: Blocks public Vertex AI online prediction endpoint creation and requires VPC peering or Private Service Connect.
+  action_type: ALLOW
+  resource_types:
+    - aiplatform.googleapis.com/Endpoint
+  method_types:
+    - CREATE
+  condition: "resource.network != '' || (has(resource.privateServiceConnectConfig) && resource.privateServiceConnectConfig.enablePrivateServiceConnect == true)"
