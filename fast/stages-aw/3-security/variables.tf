@@ -110,6 +110,7 @@ variable "factories_config" {
       access_levels       = optional(string, "data/vpc-sc/access-levels")
       egress_policies     = optional(string, "data/vpc-sc/egress-policies")
       ingress_policies    = optional(string, "data/vpc-sc/ingress-policies")
+      perimeters          = optional(string)
       restricted_services = optional(string, "data/vpc-sc/restricted-services.yaml")
     }), {})
   })
@@ -339,7 +340,7 @@ variable "tenant_accounts" {
 }
 
 variable "vpc_sc" {
-  description = "VPC SC configuration. Setting `perimeter_default.dry_run_spec` keeps the perimeter enforced and trials the overridden attributes in the dry-run spec."
+  description = "VPC SC configuration. Setting `perimeter_default.dry_run_spec` keeps the perimeter enforced and trials overridden or additive attributes in the dry-run spec."
   type = object({
     access_levels    = optional(map(any), {})
     access_policy    = optional(string)
@@ -349,11 +350,12 @@ variable "vpc_sc" {
       access_levels = optional(list(string), [])
       dry_run       = optional(bool, false)
       dry_run_spec = optional(object({
-        access_levels       = optional(list(string))
-        egress_policies     = optional(list(string))
-        ingress_policies    = optional(list(string))
-        resources           = optional(list(string))
-        restricted_services = optional(list(string))
+        access_levels                  = optional(list(string))
+        additional_restricted_services = optional(list(string))
+        egress_policies                = optional(list(string))
+        ingress_policies               = optional(list(string))
+        resources                      = optional(list(string))
+        restricted_services            = optional(list(string))
         vpc_accessible_services = optional(object({
           allow_all_restricted_services = optional(bool, true)
           allowed_service_patterns = optional(map(object({
@@ -364,9 +366,10 @@ variable "vpc_sc" {
           enable_restriction = optional(bool, true)
         }))
       }))
-      egress_policies  = optional(list(string), [])
-      ingress_policies = optional(list(string), [])
-      resources        = optional(list(string), [])
+      egress_policies         = optional(list(string), [])
+      ignore_resource_changes = optional(bool, false)
+      ingress_policies        = optional(list(string), [])
+      resources               = optional(list(string), [])
       vpc_accessible_services = optional(object({
         allow_all_restricted_services = optional(bool, true)
         allowed_service_patterns = optional(map(object({
@@ -404,6 +407,40 @@ variable "vpc_sc" {
       ])
     )
     error_message = "Set at least one attribute in `perimeter_default.dry_run_spec`, or omit it."
+  }
+  validation {
+    condition = (
+      try(
+        var.vpc_sc.perimeter_default.dry_run_spec.restricted_services,
+        null
+      ) == null ||
+      try(
+        var.vpc_sc.perimeter_default.dry_run_spec[
+          "additional_restricted_services"
+        ],
+        null
+      ) == null
+    )
+    error_message = "Set either `dry_run_spec.restricted_services` or `dry_run_spec.additional_restricted_services`, not both."
+  }
+  validation {
+    condition = (
+      try(
+        var.vpc_sc.perimeter_default.dry_run_spec[
+          "additional_restricted_services"
+        ],
+        null
+      ) == null ||
+      try(
+        length(
+          var.vpc_sc.perimeter_default.dry_run_spec[
+            "additional_restricted_services"
+          ]
+        ) > 0,
+        false
+      )
+    )
+    error_message = "Set `dry_run_spec.additional_restricted_services` to a non-empty list of services, or omit it."
   }
   validation {
     condition = (

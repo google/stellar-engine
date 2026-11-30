@@ -39,6 +39,7 @@ The following diagram illustrates the high-level design of created resources and
   - [KMS keys](#kms-keys)
   - [VPC Service Controls configuration](#vpc-service-controls-configuration)
     - [Trial a candidate configuration](#trial-a-candidate-configuration)
+    - [Source-network access levels and dry-run egress discovery](#source-network-access-levels-and-dry-run-egress-discovery)
   - [IAM Deny guardrails](#iam-deny-guardrails)
 - [Notes](#notes)
 - [Variables](#variables)
@@ -369,9 +370,11 @@ The `vpc_sc` variable has the following attributes
 
 - `access_levels`, `egress_policies`, `ingress_policies` define the corresponding objects, internally merged with any data coming from the YAML factories
 - `access_policy` specifies the numeric ID of an existing Access Context Manager policy without the `accessPolicies/` prefix so the stage reuses it instead of creating a new organization-level policy; in folder-scoped deployments, bind `roles/accesscontextmanager.policyAdmin` on `accessPolicies/<id>` or at the organization level
-- `perimeter_default` configures the single organization-wide perimeter by referencing access levels and policies by key, setting included Google Cloud Projects, optionally restricting `vpc_accessible_services`, and allowing to turn on dry run mode
+- `perimeter_default` configures the single organization-wide perimeter by referencing access levels and policies by key, setting included Google Cloud Projects, optionally restricting `vpc_accessible_services`, toggling `ignore_resource_changes` for additive project enrollment from downstream stages such as [4-tenant-factory](../4-tenant-factory/README.md), and allowing dry-run evaluation
 - `project_id_search_scope` sets an organization `organizations/<id>` or folder `folders/<id>` Cloud Asset Inventory scope so the `vpc-sc` module translates `projects/<project-id>` references to project numbers
 - `resource_discovery` controls automatic discovery of Google Cloud Projects via Asset Inventory, including an optional `parent` scope in `organizations/<id>` or `folders/<id>` format that defaults to the organization, plus inclusion and exclusion lists
+
+Additional regular service perimeters can also be loaded from YAML files by setting `factories_config.vpc_sc.perimeters` to a directory path (for example `data/vpc-sc/perimeters`). Leaving `factories_config.vpc_sc.perimeters` unset (`null`) preserves the default single-perimeter behavior. If a YAML perimeter uses the key `default` while `perimeter_default` is also set, `perimeter_default` takes precedence.
 
 A few things to note on the default perimeter
 
@@ -379,8 +382,10 @@ A few things to note on the default perimeter
 - the perimeter is brought up in enforced mode by default
 - setting `dry_run` to `true` configures only the dry-run spec and removes the enforced configuration, so nothing is enforced
 - setting `dry_run_spec` keeps the perimeter enforced and trials a candidate configuration in the dry-run spec, as the next section describes
+- setting `ignore_resource_changes = true` switches the underlying `modules/vpc-sc` perimeter resource from `google_access_context_manager_service_perimeter.regular["default"]` to `google_access_context_manager_service_perimeter.additive["default"]` with `ignore_changes` on `status[0].resources` and `spec[0].resources` so downstream stages can attach projects additively without Stage 3 drift; in brownfield deployments, add a `moved` block from `regular["default"]` to `additive["default"]` before switching so Terraform does not recreate the perimeter
 - Google Cloud Project discovery is turned on by default and includes all Google Cloud Projects in the Google Cloud Organization unless `resource_discovery.parent` scopes discovery to a folder
 - the stage resolves access level names in `perimeter_default` and in policies defined through the `vpc_sc` variable, while ingress and egress policy YAML files reference access levels as `$access_levels:<name>`
+- [restricted-services.yaml](./data/vpc-sc/restricted-services.yaml) includes `alloydb.googleapis.com`, `bigquerydatapolicy.googleapis.com`, `bigquerymigration.googleapis.com`, `cloudtasks.googleapis.com`, `datalineage.googleapis.com`, and `dataplex.googleapis.com`; when `cloudtasks.googleapis.com` is enforced in a perimeter, Cloud Tasks permits HTTP targets only for authenticated VPC-SC-compliant Cloud Run and Cloud Run functions endpoints and rejects other HTTP targets with `TARGET_TYPE_NOT_PERMITTED_FOR_VPC`
 
 The following example configures the default perimeter, with a single broad geo-based access level. Refer to the [vpc-sc module](../../../modules/vpc-sc/) for details on how to configure ingress/egress policies, and how to leverage the YAML factories. The perimeter is set to enforced mode and leverages auto discovery of Google Cloud Projects.
 
@@ -414,11 +419,11 @@ The `dry_run_spec` attribute of `perimeter_default` lets you trial a change to a
 - each `dry_run_spec` attribute you set replaces the matching enforced value in the dry-run spec only, and an empty list clears a list attribute
 - setting `vpc_accessible_services = {}` enables restriction with `RESTRICTED-SERVICES` because `enable_restriction` defaults to `true`; to disable restriction in `dry_run_spec`, set `{ enable_restriction = false }`
 - each attribute you omit or set to `null` inherits the enforced value
-- `access_levels`, `egress_policies`, `ingress_policies`, `resources`, and `vpc_accessible_services` override the `perimeter_default` attributes with the same names, and `restricted_services` overrides the list in the restricted services YAML file
+- `access_levels`, `egress_policies`, `ingress_policies`, `resources`, and `vpc_accessible_services` override the `perimeter_default` attributes with the same names; `restricted_services` replaces the list in the restricted services YAML file, whereas `additional_restricted_services` appends extra services on top of that YAML baseline via `distinct(concat(baseline, additional))` so you can trial one or two new APIs without duplicating the full restricted-services list
 - the dry-run spec still receives the log sink ingress policy and the discovered Google Cloud Projects
-- the stage rejects `dry_run_spec` when `dry_run` is `true`, and rejects a `dry_run_spec` that sets no attribute
+- the stage rejects `dry_run_spec` when `dry_run` is `true`, rejects a `dry_run_spec` that sets no attribute, rejects setting both `restricted_services` and `additional_restricted_services` together, and rejects an empty `additional_restricted_services` list
 
-The following example keeps the perimeter enforced and trials one more ingress policy and a shorter list of restricted services.
+The following example keeps the perimeter enforced and trials one more ingress policy plus one additional restricted service on top of the baseline YAML list.
 
 ```tfvars
 # terraform.tfvars
@@ -428,8 +433,8 @@ vpc_sc = {
     access_levels    = ["geo-default"]
     ingress_policies = ["partner-read"]
     dry_run_spec = {
-      ingress_policies    = ["partner-read", "partner-write"]
-      restricted_services = ["bigquery.googleapis.com", "storage.googleapis.com"]
+      ingress_policies               = ["partner-read", "partner-write"]
+      additional_restricted_services = ["cloudtasks.googleapis.com"]
     }
   }
 }
@@ -441,6 +446,24 @@ The enforced status and the dry-run spec share the access level definitions, the
 
 - editing an access level or a policy that `perimeter_default` references changes the enforced perimeter on the same apply, so define the candidate under a new key and reference that key in `dry_run_spec`
 - a change to `resource_discovery` adds or removes Google Cloud Projects in both the enforced status and the dry-run spec, so to trial a new Google Cloud Project keep it in `resource_discovery.ignore_projects` and add `projects/<number>` to `dry_run_spec.resources` together with the enforced `perimeter_default.resources` values
+
+#### Source-network access levels and dry-run egress discovery
+
+Google APIs (`*.googleapis.com`) and Identity-Aware Proxy TCP tunnels (`iaptunnel.googleapis.com`, such as `gcloud compute ssh --tunnel-through-iap`) are reachable over Google's public edge even when VPC firewalls restrict L3/L4 traffic. Binding a source-IP access level to `perimeter_default.access_levels` restricts API and IAP-tunnel requests for protected services to approved egress CIDRs (see [securing TCP with VPC-SC](https://cloud.google.com/iap/docs/securing-tcp-with-vpc-sc)).
+
+- Copy [corporate-egress.yaml.sample](./data/vpc-sc/access-levels/corporate-egress.yaml.sample) to `data/vpc-sc/access-levels/corporate_egress.yaml` (using underscores, because Access Context Manager access level names permit only letters, numbers, and underscores) and replace the RFC 5737 documentation CIDRs (`203.0.113.0/24`, `198.51.100.0/24`) with your approved corporate, Cloud NAT, NGFW gateway, and CI/CD runner egress CIDRs. The factory loads only `*.yaml` files, so the `.yaml.sample` file never deploys automatically.
+- An organization can hold only [one organization-level access policy](https://cloud.google.com/access-context-manager/docs/create-access-policy). Set `vpc_sc.access_policy` to the numeric ID of an existing policy rather than creating a duplicate, and verify that the security automation service account holds `roles/accesscontextmanager.policyAdmin`.
+- Standard [IAM Condition attributes](https://cloud.google.com/iam/docs/conditions-attribute-reference) do not provide a `request.origin.ip` attribute. Enforce source-IP checks either by binding the access level to the VPC-SC perimeter or, for IAP bindings, through `'accessPolicies/<POLICY_ID>/accessLevels/corporate_egress' in request.auth.access_levels`.
+- Before enforcing a new source-IP access level, run the perimeter with `perimeter_default.dry_run = true` (for initial rollout) or reference a candidate access level in `perimeter_default.dry_run_spec.access_levels` (on an already-enforced perimeter). Inspect dry-run audit logs in each project's `cloudaudit.googleapis.com/policy` log to capture legitimate Cloud NAT, NGFW, and CI/CD runner egress IPs (`protoPayload.requestMetadata.callerIp`) before adding them to `corporate_egress.yaml` and promoting to enforced mode:
+
+```bash
+gcloud logging read \
+  'protoPayload.metadata."@type"="type.googleapis.com/google.cloud.audit.VpcServiceControlAuditMetadata" AND protoPayload.metadata.dryRun=true' \
+  --project=<project-id> \
+  --freshness=14d \
+  --limit=100 \
+  --format='table(timestamp,protoPayload.serviceName,protoPayload.methodName,protoPayload.requestMetadata.callerIp,protoPayload.authenticationInfo.principalEmail,protoPayload.metadata.violationReason)'
+```
 
 ### IAM Deny guardrails
 
@@ -469,28 +492,28 @@ Some references that might be useful in setting up this stage
 | [automation](variables.tf#L35) | Automation resources created by the bootstrap stage. | <code>object&#40;&#123;&#8230;&#125;&#41;</code> | ✓ |  |
 | [billing_account](variables.tf#L43) | Billing account id. If billing account is not part of the same org set `is_org_level` to false. | <code>object&#40;&#123;&#8230;&#125;&#41;</code> | ✓ |  |
 | [envs_folders](variables.tf#L84) | List of environments to be created for projects to go into. | <code>map&#40;object&#40;&#123;&#8230;&#125;&#41;&#41;</code> | ✓ |  |
-| [folder_ids](variables.tf#L136) | Folder name => id mappings, the 'security' folder name must exist. | <code>object&#40;&#123;&#8230;&#125;&#41;</code> | ✓ |  |
-| [organization](variables.tf#L271) | Organization details. | <code>object&#40;&#123;&#8230;&#125;&#41;</code> | ✓ |  |
-| [prefix](variables.tf#L287) | Prefix used for resources that need unique names. Use 7 characters or less. | <code>string</code> | ✓ |  |
-| [regions](variables.tf#L304) | Region definitions. Inherited from 0-bootstrap outputs. Must be specified in bootstrap terraform.tfvars. | <code>object&#40;&#123;&#8230;&#125;&#41;</code> | ✓ |  |
-| [service_accounts](variables.tf#L313) | Automation service accounts that can assign the encrypt/decrypt roles on keys. | <code>object&#40;&#123;&#8230;&#125;&#41;</code> | ✓ |  |
-| [tenant_accounts](variables.tf#L330) | Base Tenant accounts that are created for each folder, provided as a combination of environment and tenant. | <code>map&#40;object&#40;&#123;&#8230;&#125;&#41;&#41;</code> | ✓ |  |
+| [folder_ids](variables.tf#L137) | Folder name => id mappings, the 'security' folder name must exist. | <code>object&#40;&#123;&#8230;&#125;&#41;</code> | ✓ |  |
+| [organization](variables.tf#L272) | Organization details. | <code>object&#40;&#123;&#8230;&#125;&#41;</code> | ✓ |  |
+| [prefix](variables.tf#L288) | Prefix used for resources that need unique names. Use 7 characters or less. | <code>string</code> | ✓ |  |
+| [regions](variables.tf#L305) | Region definitions. Inherited from 0-bootstrap outputs. Must be specified in bootstrap terraform.tfvars. | <code>object&#40;&#123;&#8230;&#125;&#41;</code> | ✓ |  |
+| [service_accounts](variables.tf#L314) | Automation service accounts that can assign the encrypt/decrypt roles on keys. | <code>object&#40;&#123;&#8230;&#125;&#41;</code> | ✓ |  |
+| [tenant_accounts](variables.tf#L331) | Base Tenant accounts that are created for each folder, provided as a combination of environment and tenant. | <code>map&#40;object&#40;&#123;&#8230;&#125;&#41;&#41;</code> | ✓ |  |
 | [assured_workloads](variables.tf#L23) | Configuration for Assured Workloads. | <code>object&#40;&#123;&#8230;&#125;&#41;</code> |  | <code>&#123;&#125;</code> |
 | [billing_override](variables.tf#L56) | Optional billing override configuration. If set, disables service account impersonation for project billing linkage and runs under the user account using the specified quota projects. | <code>object&#40;&#123;&#8230;&#125;&#41;</code> |  | <code>null</code> |
 | [common_services_folder](variables.tf#L65) | Common services folder where non-tenant related resources should be kept. | <code>string</code> |  | <code>null</code> |
 | [custom_roles](variables.tf#L72) | Custom roles defined at the org level, in key => id format. | <code>object&#40;&#123;&#8230;&#125;&#41;</code> |  | <code>null</code> |
 | [essential_contacts](variables.tf#L92) | Email or map of emails to notification category lists used for essential contacts, unset if null or empty. | <code>any</code> |  | <code>&#123;&#125;</code> |
 | [factories_config](variables.tf#L106) | Paths to folders that enable factory functionality. | <code>object&#40;&#123;&#8230;&#125;&#41;</code> |  | <code>&#123;&#125;</code> |
-| [fast_features](variables.tf#L120) | Selective control for top-level FAST features. | <code>object&#40;&#123;&#8230;&#125;&#41;</code> |  | <code>&#123;&#125;</code> |
-| [gcp_ranges](variables.tf#L144) | GCP address ranges configuration. | <code>any</code> |  | <code>null</code> |
-| [groups](variables.tf#L151) | IAM groups configuration. | <code>any</code> |  | <code>null</code> |
-| [iam_deny_guardrails](variables.tf#L158) | Opt-in IAM v2 Deny baseline guardrails locking down Access Context Manager and VPC Service Controls mutations. Requires roles/iam.denyAdmin for apply and roles/iam.denyReviewer for read-only plan bound at the organization scope rather than on folders or projects. | <code>object&#40;&#123;&#8230;&#125;&#41;</code> |  | <code>&#123;&#125;</code> |
-| [kms_keys](variables.tf#L211) | KMS keys to create, keyed by name. | <code>map&#40;object&#40;&#123;&#8230;&#125;&#41;&#41;</code> |  | <code>&#123;&#125;</code> |
-| [kms_protection_level](variables.tf#L254) | Protection level (HSM or SOFTWARE) applied to every key in kms_keys that does not set its own version_template. | <code>string</code> |  | <code>null</code> |
-| [logging](variables.tf#L261) | Log writer identities for organization / folders. | <code>object&#40;&#123;&#8230;&#125;&#41;</code> |  | <code>null</code> |
-| [outputs_location](variables.tf#L281) | Path where providers, tfvars files, and lists for the following stages are written. Leave empty to disable. | <code>string</code> |  | <code>null</code> |
-| [regime_mapping](variables.tf#L297) | Compliance regime shorthand mapping. | <code>any</code> |  | <code>null</code> |
-| [vpc_sc](variables.tf#L341) | VPC SC configuration. Setting `perimeter_default.dry_run_spec` keeps the perimeter enforced and trials the overridden attributes in the dry-run spec. | <code>object&#40;&#123;&#8230;&#125;&#41;</code> |  | <code>&#123;&#125;</code> |
+| [fast_features](variables.tf#L121) | Selective control for top-level FAST features. | <code>object&#40;&#123;&#8230;&#125;&#41;</code> |  | <code>&#123;&#125;</code> |
+| [gcp_ranges](variables.tf#L145) | GCP address ranges configuration. | <code>any</code> |  | <code>null</code> |
+| [groups](variables.tf#L152) | IAM groups configuration. | <code>any</code> |  | <code>null</code> |
+| [iam_deny_guardrails](variables.tf#L159) | Opt-in IAM v2 Deny baseline guardrails locking down Access Context Manager and VPC Service Controls mutations. Requires roles/iam.denyAdmin for apply and roles/iam.denyReviewer for read-only plan bound at the organization scope rather than on folders or projects. | <code>object&#40;&#123;&#8230;&#125;&#41;</code> |  | <code>&#123;&#125;</code> |
+| [kms_keys](variables.tf#L212) | KMS keys to create, keyed by name. | <code>map&#40;object&#40;&#123;&#8230;&#125;&#41;&#41;</code> |  | <code>&#123;&#125;</code> |
+| [kms_protection_level](variables.tf#L255) | Protection level (HSM or SOFTWARE) applied to every key in kms_keys that does not set its own version_template. | <code>string</code> |  | <code>null</code> |
+| [logging](variables.tf#L262) | Log writer identities for organization / folders. | <code>object&#40;&#123;&#8230;&#125;&#41;</code> |  | <code>null</code> |
+| [outputs_location](variables.tf#L282) | Path where providers, tfvars files, and lists for the following stages are written. Leave empty to disable. | <code>string</code> |  | <code>null</code> |
+| [regime_mapping](variables.tf#L298) | Compliance regime shorthand mapping. | <code>any</code> |  | <code>null</code> |
+| [vpc_sc](variables.tf#L342) | VPC SC configuration. Setting `perimeter_default.dry_run_spec` keeps the perimeter enforced and trials overridden or additive attributes in the dry-run spec. | <code>object&#40;&#123;&#8230;&#125;&#41;</code> |  | <code>&#123;&#125;</code> |
 
 ## Outputs
 

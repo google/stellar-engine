@@ -16,6 +16,7 @@
 - accessapproval.googleapis.com
 - adsdatahub.googleapis.com
 - aiplatform.googleapis.com
+- alloydb.googleapis.com
 - alpha-documentai.googleapis.com
 - apigee.googleapis.com
 - apigeeconnect.googleapis.com
@@ -23,7 +24,9 @@
 - assuredworkloads.googleapis.com
 - automl.googleapis.com
 - bigquery.googleapis.com
+- bigquerydatapolicy.googleapis.com
 - bigquerydatatransfer.googleapis.com
+- bigquerymigration.googleapis.com
 - bigtable.googleapis.com
 - binaryauthorization.googleapis.com
 - cloudasset.googleapis.com
@@ -33,6 +36,7 @@
 - cloudprofiler.googleapis.com
 - cloudresourcemanager.googleapis.com
 - cloudsearch.googleapis.com
+- cloudtasks.googleapis.com
 - cloudtrace.googleapis.com
 - composer.googleapis.com
 - compute.googleapis.com
@@ -45,6 +49,8 @@
 - datacatalog.googleapis.com
 - dataflow.googleapis.com
 - datafusion.googleapis.com
+- datalineage.googleapis.com
+- dataplex.googleapis.com
 - dataproc.googleapis.com
 - datastream.googleapis.com
 - dialogflow.googleapis.com
