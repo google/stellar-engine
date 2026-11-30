@@ -13,8 +13,10 @@ This stage provisions multi-project tenant environments from declarative YAML ma
 - [6 Lifecycle and safe offboarding](#6-lifecycle-and-safe-offboarding)
 - [7 VPC Service Controls enrollment](#7-vpc-service-controls-enrollment)
 - [8 Project templates](#8-project-templates)
-- [9 Stage runner permissions](#9-stage-runner-permissions)
-- [10 Manifest validation](#10-manifest-validation)
+- [9 Per-tenant logging and SIEM](#9-per-tenant-logging-and-siem)
+- [10 Per-tenant state isolation](#10-per-tenant-state-isolation)
+- [11 Stage runner permissions](#11-stage-runner-permissions)
+- [12 Manifest validation](#12-manifest-validation)
 - [Variables](#variables)
 - [Outputs](#outputs)
 <!-- END TOC -->
@@ -26,9 +28,9 @@ This stage layers a strict tenant translation surface over the vendored [project
 * Environment-separated folders place every tenant under its matching parent in `var.environment_folders` using `<environment>/<tenant>` keys so the same tenant slug can coexist across `dev`, `test`, and `prod` without flattening environments into one folder.
 * Tenant IAM guardrails reject privilege escalation roles, service agent roles, and unapproved custom roles across JSON Schema validation, `variables.tf` checks, and `terraform_data.tenant_validation` preconditions, as described in [Tenant IAM guardrails](#2-tenant-iam-guardrails).
 * Shared VPC attachments always use the host project that the stage maps to the tenant environment, grant `roles/compute.networkUser` only on listed subnets, and gate privileged service presets, as described in [Shared VPC isolation and service grants](#3-shared-vpc-isolation-and-service-grants).
-* Project defaults apply `default_service_account = "deprivilege"` and disable automatic `roles/editor` grants for the Google APIs service agent on every tenant project.
+* Project defaults apply `default_service_account = "deprivilege"`, disable automatic `roles/editor` grants for the Google APIs service agent, and automatically exclude non-primary lazy Vertex AI service agents via `service_agents_config.skip_iam` whenever `aiplatform.googleapis.com` is enabled so fresh projects apply cleanly.
 * Per-tenant `org_policies` overrides are blocked so `constraints/gcp.restrictServiceUsage` stays enforced once on the Assured Workloads or environment parent folder without `inherit_from_parent = false` drift.
-* Controlling-project automation creates isolated per-tenant Terraform state buckets and `rw` or `ro` service accounts scoped strictly to each tenant bucket, never granting Organization Admin, `roles/storage.admin` on the core automation project, or decrypt access to central landing zone state KMS keys.
+* Controlling-project automation creates isolated per-tenant Terraform state buckets (evicting `roles/storage.legacyObjectOwner` and `roles/storage.legacyObjectReader` so project basic roles cannot read or modify state objects) and `rw` or `ro` service accounts scoped strictly to each tenant bucket, supports allowlisted keyless impersonation and Workload Identity Federation grants on those service accounts, and never grants Organization Admin, `roles/storage.admin` on the core automation project, or decrypt access to central landing zone state KMS keys.
 * Malformed YAML aborts the plan: syntax errors stop `yamldecode`, and empty, comment-only, or non-mapping tenant manifests and project templates fail `tenant_validation` instead of silently removing a tenant or template attributes.
 
 ## 2 Tenant IAM guardrails
@@ -45,6 +47,8 @@ Tenant folder and project IAM inputs (`iam`, `iam_by_principals`, `iam_bindings_
 The remaining rules split by scope and role type:
 
 * `service_accounts.<name>.iam` binds roles on that workload service account only. It allows `roles/iam.serviceAccountUser`, `roles/iam.serviceAccountTokenCreator`, and `roles/iam.workloadIdentityUser` so deployers can act as one runtime identity and Kubernetes service accounts can use Workload Identity, and it rejects every other denylisted role.
+* `automation.service_accounts.<rw|ro>.iam` accepts only `roles/iam.serviceAccountTokenCreator`, `roles/iam.serviceAccountUser`, and `roles/iam.workloadIdentityUser` bound strictly on that automation service account, restricted to concrete `group:`, `user:`, `serviceAccount:`, or `iam.googleapis.com` Workload and Workforce Identity principals. Project-scope grants of those roles remain denylisted.
+* Opt-in conditional delegated `roles/resourcemanager.projectIamAdmin` is disabled by default. Enable `delegated_project_iam_admin.enabled = true` at the stage level and list principals in `delegated_iam_admin_principals` on a tenant or project to emit additive conditional `roles/resourcemanager.projectIamAdmin` bindings guarded by `api.getAttribute('iam.googleapis.com/modifiedGrantsByRole', []).hasOnly([<roles>])`. When `delegated_project_iam_admin.allowed_roles` is omitted, the allowlist defaults to the Stage 0 separation-of-duties tenant custom roles present in `custom_roles` (`tenant_key_manager`, `tenant_project_admin`, and `tenant_readonly`). Denylisted and service agent roles are permanently rejected in `allowed_roles`, even if listed in `allowed_privileged_roles`.
 * `iam` and `iam_by_principals` are authoritative per role: listing a role replaces every member of that role on the folder or project. Roles whose name contains `serviceAgent` in any case are rejected in every IAM input, because authoritative grants would remove the service agent bindings that `modules/project` manages and service agent roles are meant only for Google-managed service agents. Use `iam_bindings_additive` for roles that other systems also grant.
 * Custom role IDs (`organizations/<id>/roles/<name>` or `projects/<id>/roles/<name>`) plan only when listed in `allowed_custom_roles`. Stage 0 `$custom_roles:<key>` references resolve through `custom_roles` and also need an `allowed_custom_roles` entry, either the reference or its resolved ID, because Stage 0 exports administrative roles such as `organization_iam_admin` and `service_project_network_admin`.
 * `allowed_privileged_roles` is a deliberate escape hatch that exempts specific denylisted or service agent roles for every tenant, so review each entry as a security exception. The JSON Schema cannot read stage variables and keeps the full denylist, so grant exempted roles through operator-owned HCL `tenants` entries rather than tenant-authored YAML.
@@ -75,7 +79,7 @@ These roles apply to the whole environment host project, so an opted-in tenant s
 
 Consume upstream landing zone outputs either by copying curated `.auto.tfvars.json` files into this directory or by setting `read_stage_outputs_from_gcs = true` with `automation.outputs_bucket` populated.
 
-* Stage 0 (`0-bootstrap.auto.tfvars.json`) exports `automation` (outputs bucket, project ID, and `kms_keys.gcs`) and `custom_roles`. Stage 0 sets `custom_roles` to `null` when it skips custom roles, which this stage treats as an empty map. This stage forwards `custom_roles` into the folder, project, and service account IAM contexts so allowlisted `$custom_roles:<key>` references resolve.
+* Stage 0 (`0-bootstrap.auto.tfvars.json`) exports `automation` (outputs bucket, project ID, and `kms_keys.gcs`), `logging` (`project_id` and `project_number` for optional per-tenant logging), and `custom_roles`. Stage 0 sets `custom_roles` to `null` when it skips custom roles, which this stage treats as an empty map. This stage forwards `custom_roles` into the folder, project, and service account IAM contexts so allowlisted `$custom_roles:<key>` references resolve.
 * Stage 1 (`1-resman.auto.tfvars.json`) exports environment folder IDs under `folder_ids.envs`, which this stage normalizes to lowercase keys and merges when `environment_folders` lacks an entry, with explicit `environment_folders` entries taking precedence.
 * Stage 2 (`2-networking.auto.tfvars.json`) exports `host_project_ids` keyed by lowercase environment from both [2-networking-a-fedramp](../2-networking-a-fedramp/README.md) and [2-networking-b-il5-ngfw](../2-networking-b-il5-ngfw/README.md). This stage uses it as the per-environment fallback for `shared_vpc_host_projects`.
 
@@ -90,7 +94,8 @@ Every `kms_services` reference and `automation.bucket_kms_key` must be a `kms_ke
 Set `billing_linkage_mode` to select how projects attach to a Cloud Billing account:
 
 * Use `managed` when this stage links `billing_account.id` directly during project creation. Terraform rejects a null `billing_account.id` at plan time in this mode.
-* Use `external_gate` when an external financial or governance workflow attaches billing accounts out of band. Terraform passes `billing_account = null` to `modules/project` so unlinked projects plan and apply cleanly.
+* Use `external_gate` when an external financial or governance workflow attaches billing accounts out of band. In this mode, Stage 4 creates a stage-owned `google_project.tenant_project_shells` resource with `lifecycle { ignore_changes = [auto_create_network, billing_account] }` and passes it to `modules/project` through `project_reuse` (`use_data_source = false`), so re-applying Terraform never strips an externally attached billing account.
+* Set `billing_enabled = false` on a project in `external_gate` mode to create only the project shell during initial onboarding and hold billable service activation, project IAM, Shared VPC attachment, BigQuery CMEK, and workload service accounts until the external workflow links billing. Flip `billing_enabled` back to `true` after billing is active to finish configuring the project without recreating the shell.
 
 ## 6 Lifecycle and safe offboarding
 
@@ -99,7 +104,7 @@ Set `lifecycle_state` on every tenant manifest to prevent accidental project del
 To archive a production tenant while keeping its projects and state in Google Cloud:
 
 1. Set `lifecycle_state: archived` and apply with `force_destroy = false`. Terraform switches project `deletion_policy` to `ABANDON` and removes the project liens and folder deletion protection, while the tenant `tf-state` bucket keeps `force_destroy = false`.
-2. Remove the tenant folder and the non-empty state bucket from Terraform state, using the `module.project-factory.module.folder-2["<env>/<tenant>"].google_folder.folder[0]` and `module.project-factory.module.automation-bucket["<env>/<tenant>/automation/tf-state"].google_storage_bucket.bucket[0]` addresses with `terraform state rm`. To keep the abandoned projects fully working, also remove each `module.tenant-projects["<env>/<tenant>/<project>"]`, `module.tenant-service-accounts["<env>/<tenant>/<project>/<sa>"]`, and `google_kms_crypto_key_iam_member.tenant_bigquery_cmek["<env>/<tenant>/<project>/<idx>"]` instance, or the next apply revokes their IAM, CMEK grants, and Shared VPC attachments. `terraform state list | grep -F '"<env>/<tenant>/'` lists every per-project instance to remove.
+2. Remove the tenant folder and the non-empty state bucket from Terraform state, using the `module.project-factory.module.folder-2["<env>/<tenant>"].google_folder.folder[0]` and `module.project-factory.module.automation-bucket["<env>/<tenant>/automation/tf-state"].google_storage_bucket.bucket[0]` addresses with `terraform state rm`. To keep the abandoned projects fully working, also remove each `module.tenant-projects["<env>/<tenant>/<project>"]`, `google_project.tenant_project_shells["<env>/<tenant>/<project>"]` (in `external_gate` mode), `module.tenant-service-accounts["<env>/<tenant>/<project>/<sa>"]`, and `google_kms_crypto_key_iam_member.tenant_bigquery_cmek["<env>/<tenant>/<project>/<idx>"]` instance, plus any `module.tenant-log-buckets["<env>/<tenant>"]`, `module.tenant-siem-pubsub["<env>/<tenant>"]`, and `module.tenant-logging-folder-sinks["<env>/<tenant>"]` instances when per-tenant logging is enabled, or the next apply revokes their IAM, CMEK grants, sinks, and Shared VPC attachments. `terraform state list | grep -F '"<env>/<tenant>'` lists every per-tenant instance to remove.
 3. Delete the tenant manifest and apply. Terraform removes only the tenant objects left in state, such as folder IAM bindings, automation service accounts, and state bucket IAM.
 
 To tear down a sandbox tenant completely:
@@ -130,58 +135,101 @@ Set `factories_config.project_templates_path` to a directory of `**/*.yaml` temp
 
 Templates never carry IAM, subnets, or network users, so every IAM and network grant stays in the tenant manifest where the guardrails apply.
 
-## 9 Stage runner permissions
+## 9 Per-tenant logging and SIEM
+
+Add an opt-in `logging` block to any tenant manifest or HCL tenant entry to isolate tenant logs into a dedicated regional CMEK-encrypted Log Analytics bucket and optional Tier-1 SIEM Pub/Sub topic. This capability is off by default and creates zero resources when omitted or when `logging.enabled = false`.
+
+* Bucket provisioning uses [logging-bucket](../../../modules/logging-bucket/README.md) in `logging.project_id` (falling back to Stage 0 `var.logging.project_id`), enables Log Analytics, enforces a non-global regional location, and requires a CMEK key from `logging.bucket_kms_key`, `var.logging.kms_key`, or `var.automation.kms_keys`.
+* CMEK authorization reads `data.google_logging_project_settings` for the target logging project, grants `roles/cloudkms.cryptoKeyEncrypterDecrypter` to the Cloud Logging project CMEK service account (and to the Cloud Pub/Sub service agent when `siem_pubsub` is enabled), and waits 60 seconds per unique `(project_id, kms_key)` grant before creating buckets or topics so live IL5 applies succeed on the first pass.
+* Folder log sinks use [folder](../../../modules/folder/README.md) (`folder_create = false`) with `include_children = true` and `iam = true`, which automatically grants bucket-conditioned `roles/logging.bucketWriter` and topic-scoped `roles/pubsub.publisher` to each sink writer identity.
+* Optional Tier-1 SIEM forwarding (`logging.siem_pubsub.enabled = true`) uses [pubsub](../../../modules/pubsub/README.md) with a regional `message_storage_policy`, CMEK encryption, a pull subscription, and a default filter capturing Cloud Audit Logs and VPC Flow Logs. Subscribers receive `roles/pubsub.subscriber` only and do not need KMS decrypt grants because the Pub/Sub service agent handles envelope decryption.
+
+## 10 Per-tenant state isolation
+
+By default, all manifests under `factories_config.tenants_data_path` share one Terraform state. To limit the blast radius of a bad apply or teardown to a single tenant, run this stage with one remote GCS backend prefix and one single-tenant manifest directory per tenant.
+
+1. Place each tenant manifest in its own subdirectory, such as `data/tenants/dev/acme/acme.yaml` and `data/tenants/prod/beta/beta.yaml`.
+2. Initialize Terraform with a tenant-specific backend prefix and pass that tenant directory as `factories_config.tenants_data_path`:
+
+```bash
+terraform init \
+  -backend-config="bucket=<stage4-state-bucket>" \
+  -backend-config="prefix=4-tenant-factory/dev/acme" \
+  -reconfigure
+
+terraform plan \
+  -var='factories_config={tenants_data_path="data/tenants/dev/acme"}'
+```
+
+3. In CI/CD, detect changed directories under `data/tenants/<env>/<tenant>/` from `git diff` and fan out separate plan and manual apply jobs per changed tenant so unrelated tenants never re-plan or lock the same state file:
+
+```bash
+git diff --name-only origin/main...HEAD -- data/tenants/ \
+  | awk -F/ 'NF >= 4 {print $3 "/" $4}' \
+  | sort -u
+```
+
+Cross-manifest plan checks such as unique computed project IDs, unique per-tenant logging bucket or SIEM topic names, and shared template checks inspect only the manifests loaded into the active state. When running one state per tenant, enforce unique project IDs and tenant slugs across directories in CI alongside `tenant.schema.json` validation.
+
+## 11 Stage runner permissions
 
 The tenant guardrails restrict what manifests grant, not the identity that runs this stage. Grant the Stage 4 service account these permissions, preferring IAM conditions that limit delegated grants where noted:
 
 | scope | purpose | example roles |
 |---|---|---|
-| Each `environment_folders` parent | Tenant folders, projects, project IAM, liens, services, workload service accounts, and essential contacts | `roles/resourcemanager.folderAdmin`, `roles/resourcemanager.projectCreator`, and `roles/owner` or the narrower `roles/resourcemanager.projectIamAdmin`, `roles/serviceusage.serviceUsageAdmin`, `roles/iam.serviceAccountAdmin`, `roles/resourcemanager.lienModifier`, and `roles/essentialcontacts.admin` set, plus `roles/resourcemanager.projectDeleter` only for sandbox teardown |
+| Each `environment_folders` parent | Tenant folders, folder log sinks, projects, project IAM, liens, services, workload service accounts, and essential contacts | `roles/resourcemanager.folderAdmin`, `roles/resourcemanager.projectCreator`, `roles/logging.configWriter` (when per-tenant logging is enabled), and `roles/owner` or the narrower `roles/resourcemanager.projectIamAdmin`, `roles/serviceusage.serviceUsageAdmin`, `roles/iam.serviceAccountAdmin`, `roles/resourcemanager.lienModifier`, and `roles/essentialcontacts.admin` set, plus `roles/resourcemanager.projectDeleter` only for sandbox teardown |
 | Billing account | Project billing links in `managed` mode | `roles/billing.user` |
 | Shared VPC host projects and their parent folder or organization | Service project attachment plus host project and subnet IAM | `roles/compute.xpnAdmin`, the Stage 0 `service_project_network_admin` custom role, and `roles/resourcemanager.projectIamAdmin` conditioned on the agent role allowlist plus any opted-in preset roles |
-| Tenant automation projects | Automation service accounts, state buckets, and `roles/serviceusage.serviceUsageConsumer` grants | `roles/iam.serviceAccountAdmin`, `roles/storage.admin`, and `roles/resourcemanager.projectIamAdmin` conditioned on `roles/serviceusage.serviceUsageConsumer` |
-| Referenced Cloud KMS keys | Service agent CMEK grants | `roles/cloudkms.admin` on tenant key rings, or a custom role with `cloudkms.cryptoKeys.getIamPolicy` and `cloudkms.cryptoKeys.setIamPolicy` |
+| Tenant automation projects | Automation service accounts, automation SA IAM, state buckets, and `roles/serviceusage.serviceUsageConsumer` grants | `roles/iam.serviceAccountAdmin`, `roles/storage.admin`, and `roles/resourcemanager.projectIamAdmin` conditioned on `roles/serviceusage.serviceUsageConsumer` |
+| Central or tenant logging projects | Opt-in per-tenant Log Analytics buckets, sink writer bindings, and optional SIEM Pub/Sub topics and subscriptions | `roles/logging.configWriter`, `roles/pubsub.admin` (when `siem_pubsub` is enabled), and `roles/resourcemanager.projectIamAdmin` conditioned on `roles/logging.bucketWriter` |
+| Referenced Cloud KMS keys | Service agent CMEK grants for projects, logging buckets, and SIEM topics | `roles/cloudkms.admin` on tenant key rings, or a custom role with `cloudkms.cryptoKeys.getIamPolicy` and `cloudkms.cryptoKeys.setIamPolicy` |
 | VPC Service Controls access policy | Additive perimeter membership | `roles/accesscontextmanager.policyEditor` |
 | Tag values | Folder and project tag bindings | `roles/resourcemanager.tagUser` |
 | Stage 0 outputs bucket | `read_stage_outputs_from_gcs` reads | `roles/storage.objectViewer` |
 
-## 10 Manifest validation
+## 12 Manifest validation
 
 Copy [example-tenant.yaml.sample](./data/tenants/example-tenant.yaml.sample) to `data/tenants/<tenant>.yaml` to onboard a tenant. The stage loads only `*.yaml` files under `tenants_data_path`, so the sample never deploys, and the Terraform tests read manifests from `tests/fixtures/` instead.
 
-Validate tenant YAML files against [tenant.schema.json](./schemas/tenant.schema.json) in CI before running Terraform plans. The schema enforces the static rules of each manifest, while cross-manifest checks such as unique computed project IDs, template checks, and rules that depend on stage variables run only at plan time: host project matching, `shared_vpc_subnet_allowlist`, `kms_keys` alias resolution, `allowed_custom_roles`, `allowed_privileged_roles`, Shared VPC preset resolution, and the automation bucket KMS requirement.
+Validate tenant YAML files against [tenant.schema.json](./schemas/tenant.schema.json) in CI before running Terraform plans. The schema enforces the static rules of each manifest, while cross-manifest checks such as unique computed project IDs, unique logging targets, template checks, and rules that depend on stage variables run only at plan time: host project matching, `shared_vpc_subnet_allowlist`, `kms_keys` alias resolution, `allowed_custom_roles`, `allowed_privileged_roles`, `delegated_project_iam_admin` role resolution, `service_agents_config.skip_iam` agent names, Shared VPC preset resolution, `billing_enabled = false` mode gating, and the automation bucket KMS requirement.
 <!-- BEGIN TFDOC -->
 ## Variables
 
 | name | description | type | required | default |
 |---|---|:---:|:---:|:---:|
-| [prefix](variables.tf#L199) | Lowercase prefix up to 10 characters for tenant resources. | <code>string</code> | ✓ |  |
+| [prefix](variables.tf#L303) | Lowercase prefix up to 10 characters for tenant resources. | <code>string</code> | ✓ |  |
 | [allowed_custom_roles](variables.tf#L23) | Custom role IDs or $custom_roles refs tenant IAM may grant. | <code>list&#40;string&#41;</code> |  | <code>&#91;&#93;</code> |
 | [allowed_privileged_roles](variables.tf#L39) | Denylisted or service agent roles deliberately exempted. | <code>list&#40;string&#41;</code> |  | <code>&#91;&#93;</code> |
 | [automation](variables.tf#L54) | Optional Stage 0 outputs bucket, KMS keys, and project ID. | <code>object&#40;&#123;&#8230;&#125;&#41;</code> |  | <code>&#123;&#125;</code> |
-| [billing_account](variables.tf#L67) | Optional billing account used when billing mode is managed. | <code>object&#40;&#123;&#8230;&#125;&#41;</code> |  | <code>null</code> |
-| [billing_linkage_mode](variables.tf#L82) | Billing attachment mode: managed or external_gate. | <code>string</code> |  | <code>&#34;managed&#34;</code> |
-| [custom_roles](variables.tf#L103) | Optional Stage 0 custom role IDs keyed by role name. | <code>map&#40;string&#41;</code> |  | <code>&#123;&#125;</code> |
-| [environment_folders](variables.tf#L119) | Map of environment keys to folders/<id> parent folder IDs. | <code>map&#40;string&#41;</code> |  | <code>&#123;&#125;</code> |
-| [factories_config](variables.tf#L134) | Paths to YAML tenant manifests and optional templates. | <code>object&#40;&#123;&#8230;&#125;&#41;</code> |  | <code>&#123;&#125;</code> |
-| [folder_ids](variables.tf#L144) | Optional Stage 1 folder IDs mapping with envs fallback. | <code>object&#40;&#123;&#8230;&#125;&#41;</code> |  | <code>&#123;&#125;</code> |
-| [force_destroy](variables.tf#L164) | Allow DELETE and state bucket destroy for archived tenants. | <code>bool</code> |  | <code>false</code> |
-| [host_project_ids](variables.tf#L171) | Optional Stage 2 host project IDs keyed by environment. | <code>map&#40;string&#41;</code> |  | <code>&#123;&#125;</code> |
-| [kms_keys](variables.tf#L186) | Map of CMEK aliases to Cloud KMS crypto key resource IDs. | <code>map&#40;string&#41;</code> |  | <code>&#123;&#125;</code> |
-| [privileged_shared_vpc_service_grants](variables.tf#L215) | APIs allowed to use privileged Shared VPC service presets. | <code>list&#40;string&#41;</code> |  | <code>&#91;&#93;</code> |
-| [read_stage_outputs_from_gcs](variables.tf#L229) | Read curated Stage 1 JSON outputs from automation bucket. | <code>bool</code> |  | <code>false</code> |
-| [shared_vpc_host_projects](variables.tf#L243) | Map of environment keys to Shared VPC host project IDs. | <code>map&#40;string&#41;</code> |  | <code>&#123;&#125;</code> |
-| [shared_vpc_subnet_allowlist](variables.tf#L258) | Optional <env>/<tenant> map of allocated Shared VPC subnets. | <code>map&#40;list&#40;string&#41;&#41;</code> |  | <code>null</code> |
-| [storage_location](variables.tf#L275) | Default GCS location for per-tenant automation buckets. | <code>string</code> |  | <code>&#34;us-east4&#34;</code> |
-| [tenants](variables.tf#L282) | Optional HCL tenant definitions merged with YAML manifests. | <code>map&#40;object&#40;&#123;&#8230;&#125;&#41;&#41;</code> |  | <code>&#123;&#125;</code> |
+| [billing_account](variables.tf#L69) | Optional billing account used when billing mode is managed. | <code>object&#40;&#123;&#8230;&#125;&#41;</code> |  | <code>null</code> |
+| [billing_linkage_mode](variables.tf#L84) | Billing attachment mode: managed or external_gate. | <code>string</code> |  | <code>&#34;managed&#34;</code> |
+| [custom_roles](variables.tf#L105) | Optional Stage 0 custom role IDs keyed by role name. | <code>map&#40;string&#41;</code> |  | <code>&#123;&#125;</code> |
+| [delegated_project_iam_admin](variables.tf#L121) | Opt-in conditional delegated projectIamAdmin allowlist. | <code>object&#40;&#123;&#8230;&#125;&#41;</code> |  | <code>&#123;&#125;</code> |
+| [environment_folders](variables.tf#L178) | Map of environment keys to folders/<id> parent folder IDs. | <code>map&#40;string&#41;</code> |  | <code>&#123;&#125;</code> |
+| [factories_config](variables.tf#L193) | Paths to YAML tenant manifests and optional templates. | <code>object&#40;&#123;&#8230;&#125;&#41;</code> |  | <code>&#123;&#125;</code> |
+| [folder_ids](variables.tf#L203) | Optional Stage 1 folder IDs mapping with envs fallback. | <code>object&#40;&#123;&#8230;&#125;&#41;</code> |  | <code>&#123;&#125;</code> |
+| [force_destroy](variables.tf#L223) | Allow DELETE and state bucket destroy for archived tenants. | <code>bool</code> |  | <code>false</code> |
+| [host_project_ids](variables.tf#L230) | Optional Stage 2 host project IDs keyed by environment. | <code>map&#40;string&#41;</code> |  | <code>&#123;&#125;</code> |
+| [kms_keys](variables.tf#L245) | Map of CMEK aliases to Cloud KMS crypto key resource IDs. | <code>map&#40;string&#41;</code> |  | <code>&#123;&#125;</code> |
+| [logging](variables.tf#L258) | Optional Stage 0 central logging project and CMEK keys. | <code>object&#40;&#123;&#8230;&#125;&#41;</code> |  | <code>&#123;&#125;</code> |
+| [privileged_shared_vpc_service_grants](variables.tf#L319) | APIs allowed to use privileged Shared VPC service presets. | <code>list&#40;string&#41;</code> |  | <code>&#91;&#93;</code> |
+| [read_stage_outputs_from_gcs](variables.tf#L333) | Read curated Stage 1 JSON outputs from automation bucket. | <code>bool</code> |  | <code>false</code> |
+| [service_agents_config](variables.tf#L347) | Default service agent settings applied to tenant projects. | <code>object&#40;&#123;&#8230;&#125;&#41;</code> |  | <code>&#123;&#125;</code> |
+| [shared_vpc_host_projects](variables.tf#L369) | Map of environment keys to Shared VPC host project IDs. | <code>map&#40;string&#41;</code> |  | <code>&#123;&#125;</code> |
+| [shared_vpc_subnet_allowlist](variables.tf#L384) | Optional <env>/<tenant> map of allocated Shared VPC subnets. | <code>map&#40;list&#40;string&#41;&#41;</code> |  | <code>null</code> |
+| [storage_location](variables.tf#L401) | Default GCS location for per-tenant automation buckets. | <code>string</code> |  | <code>&#34;us-east4&#34;</code> |
+| [tenants](variables.tf#L408) | Optional HCL tenant definitions merged with YAML manifests. | <code>map&#40;object&#40;&#123;&#8230;&#125;&#41;&#41;</code> |  | <code>&#123;&#125;</code> |
 
 ## Outputs
 
 | name | description | sensitive |
 |---|---|:---:|
 | [tenant_folders](outputs.tf#L19) | Map of environment/tenant keys to tenant folder IDs. |  |
-| [tenant_project_numbers](outputs.tf#L24) | Map of project keys to created tenant project numbers. |  |
-| [tenant_projects](outputs.tf#L31) | Map of project keys to created tenant project IDs. |  |
-| [tenant_service_accounts](outputs.tf#L38) | Map of tenant automation and workload service accounts. |  |
-| [tenant_state_buckets](outputs.tf#L52) | Map of tenant automation state bucket keys to names. |  |
+| [tenant_log_buckets](outputs.tf#L24) | Map of tenant keys to per-tenant Log Analytics bucket IDs. |  |
+| [tenant_log_sinks](outputs.tf#L31) | Map of tenant keys to folder log sink writer identities. |  |
+| [tenant_project_numbers](outputs.tf#L39) | Map of project keys to created tenant project numbers. |  |
+| [tenant_projects](outputs.tf#L50) | Map of project keys to created tenant project IDs. |  |
+| [tenant_service_accounts](outputs.tf#L61) | Map of tenant automation and workload service accounts. |  |
+| [tenant_siem_pubsub](outputs.tf#L75) | Map of tenant keys to SIEM Pub/Sub topic and sub IDs. |  |
+| [tenant_state_buckets](outputs.tf#L85) | Map of tenant automation state bucket keys to names. |  |
 <!-- END TFDOC -->

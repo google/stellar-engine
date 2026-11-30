@@ -99,6 +99,45 @@ locals {
     local._forbidden_project_roles,
     toset([for role in local._sa_scoped_privileged_roles : lower(role)])
   )
+  _automation_sa_member_regex = join("", [
+    "^(group:|user:|serviceAccount:|",
+    "principal(Set)?://iam\\.googleapis\\.com/)[^\\s]+$",
+  ])
+  _delegated_iam_member_regex = "^(group:|user:|serviceAccount:)[^\\s]+$"
+  _default_sod_role_keys = [
+    "tenant_key_manager",
+    "tenant_project_admin",
+    "tenant_readonly",
+  ]
+  _default_sod_roles = [
+    for k in local._default_sod_role_keys : var.custom_roles[k]
+    if contains(keys(var.custom_roles), k)
+  ]
+  _delegated_raw_roles = var.delegated_project_iam_admin.allowed_roles
+  _delegated_resolved_roles = (
+    !var.delegated_project_iam_admin.enabled
+    ? []
+    : sort(distinct(
+      length(local._delegated_raw_roles) > 0
+      ? [
+        for role in local._delegated_raw_roles :
+        lookup(local._custom_role_refs, role, role)
+      ]
+      : local._default_sod_roles
+    ))
+  )
+  _delegated_iam_condition_expression = (
+    length(local._delegated_resolved_roles) == 0
+    ? ""
+    : format(
+      join("", [
+        "api.getAttribute(",
+        "'iam.googleapis.com/modifiedGrantsByRole', []",
+        ").hasOnly([%s])",
+      ]),
+      join(",", formatlist("'%s'", local._delegated_resolved_roles))
+    )
+  )
   _allowed_custom_roles = toset([
     for role in var.allowed_custom_roles : trimspace(role)
   ])
@@ -150,6 +189,18 @@ locals {
   _service_agents_raw = yamldecode(file(
     "${path.module}/../../../modules/project/service-agents.yaml"
   ))
+  _service_agent_names = toset([
+    for entry in local._service_agents_raw : entry.name
+  ])
+  # Non-primary Vertex AI service agents are provisioned lazily on first
+  # feature use rather than at aiplatform.googleapis.com enablement, so
+  # default IAM grants fail on fresh projects unless excluded via skip_iam.
+  _lazy_vertex_service_agents = toset([
+    for entry in local._service_agents_raw : entry.name
+    if try(entry.api, null) == "aiplatform.googleapis.com" &&
+    !try(entry.is_primary, false) &&
+    try(entry.role, null) != null
+  ])
   _service_agent_alias_apis = merge([
     for entry in local._service_agents_raw : {
       for alias in concat([entry.name], try(entry.aliases, [])) :
@@ -331,6 +382,53 @@ locals {
     ]),
     compact([
       for tk, tv in local.tenants : try(tv.automation.bucket_kms_key, null)
+    ]),
+    compact([
+      for tk, tv in local.tenants : try(tv.logging.bucket_kms_key, null)
+    ]),
+    compact([
+      for tk, tv in local.tenants :
+      try(tv.logging.siem_pubsub.kms_key, null)
+    ]),
+    compact([
+      var.logging.kms_key,
+      var.logging.pubsub_kms_key,
+    ])
+  )
+  _all_automation_sa_iam_roles = flatten([
+    for tk, tv in local.tenants :
+    tv.automation == null ? [] : [
+      for sk, sv in tv.automation.service_accounts : keys(sv.iam)
+    ]
+  ])
+  _all_automation_sa_iam_members = flatten([
+    for tk, tv in local.tenants :
+    tv.automation == null ? [] : [
+      for sk, sv in tv.automation.service_accounts : flatten(values(sv.iam))
+    ]
+  ])
+  _all_automation_sa_iam_non_empty = alltrue(flatten([
+    for tk, tv in local.tenants :
+    tv.automation == null ? [] : [
+      for sk, sv in tv.automation.service_accounts : [
+        for role, members in sv.iam : length(members) > 0
+      ]
+    ]
+  ]))
+  _all_delegated_iam_principals = flatten([
+    for tk, tv in local.tenants : concat(
+      tv.delegated_iam_admin_principals,
+      flatten([
+        for pk, pv in tv.projects : pv.delegated_iam_admin_principals
+      ])
+    )
+  ])
+  _all_service_agent_skip_iam = concat(
+    var.service_agents_config.skip_iam,
+    flatten([
+      for tk, tv in local.tenants : [
+        for pk, pv in tv.projects : pv.service_agents_config.skip_iam
+      ]
     ])
   )
   _all_computed_project_ids = [
@@ -391,11 +489,17 @@ locals {
             sk => {
               description  = try(sv.description, null)
               display_name = try(sv.display_name, null)
+              iam          = try(sv.iam, null) == null ? {} : sv.iam
             }
           }
         }
       )
       contacts = try(entry.data.contacts, {})
+      delegated_iam_admin_principals = (
+        try(entry.data.delegated_iam_admin_principals, null) == null
+        ? []
+        : entry.data.delegated_iam_admin_principals
+      )
       descriptive_name = coalesce(
         try(entry.data.descriptive_name, null),
         entry.tenant_slug
@@ -412,9 +516,82 @@ locals {
         try(entry.data.lifecycle_state, null),
         "active"
       )
+      logging = (
+        try(entry.data.logging, null) == null
+        ? null
+        : {
+          bucket_kms_key = try(entry.data.logging.bucket_kms_key, null)
+          bucket_name    = try(entry.data.logging.bucket_name, null)
+          enabled = coalesce(
+            try(entry.data.logging.enabled, null),
+            true
+          )
+          filter = (
+            try(entry.data.logging.filter, null) == null
+            ? ""
+            : entry.data.logging.filter
+          )
+          location   = try(entry.data.logging.location, null)
+          project_id = try(entry.data.logging.project_id, null)
+          retention_days = coalesce(
+            try(entry.data.logging.retention_days, null),
+            30
+          )
+          siem_pubsub = (
+            try(entry.data.logging.siem_pubsub, null) == null
+            ? null
+            : {
+              ack_deadline_seconds = coalesce(
+                try(
+                  entry.data.logging.siem_pubsub.ack_deadline_seconds,
+                  null
+                ),
+                60
+              )
+              enabled = coalesce(
+                try(entry.data.logging.siem_pubsub.enabled, null),
+                true
+              )
+              expiration_policy_ttl = (
+                try(
+                  entry.data.logging.siem_pubsub.expiration_policy_ttl,
+                  null
+                ) == null
+                ? ""
+                : entry.data.logging.siem_pubsub.expiration_policy_ttl
+              )
+              filter   = try(entry.data.logging.siem_pubsub.filter, null)
+              kms_key  = try(entry.data.logging.siem_pubsub.kms_key, null)
+              location = try(entry.data.logging.siem_pubsub.location, null)
+              message_retention_duration = coalesce(
+                try(
+                  entry.data.logging.siem_pubsub.message_retention_duration,
+                  null
+                ),
+                "604800s"
+              )
+              subscribers = (
+                try(entry.data.logging.siem_pubsub.subscribers, null) == null
+                ? []
+                : entry.data.logging.siem_pubsub.subscribers
+              )
+              topic_name = try(
+                entry.data.logging.siem_pubsub.topic_name,
+                null
+              )
+            }
+          )
+        }
+      )
       projects = {
         for pk, pv in try(entry.data.projects, {}) : pk => {
-          contacts         = try(pv.contacts, {})
+          billing_enabled = coalesce(try(pv.billing_enabled, null), true)
+          contacts        = try(pv.contacts, {})
+          delegated_iam_admin_principals = (
+            try(pv.delegated_iam_admin_principals, null) == null
+            ? []
+            : pv.delegated_iam_admin_principals
+          )
           descriptive_name = try(pv.descriptive_name, null)
           iam              = try(pv.iam, {})
           iam_bindings_additive = {
@@ -438,6 +615,21 @@ locals {
               iam            = try(sv.iam, {})
               iam_self_roles = try(sv.iam_self_roles, [])
             }
+          }
+          service_agents_config = {
+            create_primary_agents = try(
+              pv.service_agents_config.create_primary_agents,
+              null
+            )
+            grant_default_roles = try(
+              pv.service_agents_config.grant_default_roles,
+              null
+            )
+            skip_iam = (
+              try(pv.service_agents_config.skip_iam, null) == null
+              ? []
+              : pv.service_agents_config.skip_iam
+            )
           }
           services                 = try(pv.services, [])
           shared_vpc_host_project  = try(pv.shared_vpc_host_project, null)
@@ -485,6 +677,7 @@ locals {
                     sv.display_name,
                     "Tenant ${tv.tenant_slug} ${sk} automation."
                   )
+                  iam = sv.iam
                   iam_project_roles = {
                     (tv.automation.project_id) = [
                       "roles/serviceusage.serviceUsageConsumer"
@@ -510,6 +703,12 @@ locals {
                   tv.lifecycle_state == "archived" && var.force_destroy
                 )
                 iam = merge(
+                  # Evict default GCS legacy object convenience roles so
+                  # project basic roles cannot read or tamper with tfstate.
+                  {
+                    "roles/storage.legacyObjectOwner"  = []
+                    "roles/storage.legacyObjectReader" = []
+                  },
                   contains(keys(tv.automation.service_accounts), "rw") ? {
                     "roles/storage.objectAdmin" = [
                       format(
@@ -572,6 +771,40 @@ locals {
       ]
     ]
   ])
+  _tenant_project_services = {
+    for item in local._tenant_projects_flat : item.key => distinct(concat(
+      item.template.services,
+      item.project.services,
+      [
+        for svc in keys(item.kms_services) : svc
+        if can(regex(local._api_regex, svc))
+      ],
+      flatten([
+        for svc in keys(item.kms_services) :
+        lookup(local._cmek_companion_apis, svc, [])
+      ]),
+      flatten([
+        for grant in item.shared_vpc_service_grants : lookup(
+          local._svpc_grant_companion_apis,
+          trimprefix(grant, "$service_agents:"),
+          [trimprefix(grant, "$service_agents:")]
+        )
+        if endswith(
+          trimprefix(grant, "$service_agents:"),
+          ".googleapis.com"
+        )
+      ]),
+      compact([
+        for member in flatten(
+          values(item.project.shared_vpc_service_agent_iam)
+          ) : lookup(
+          local._service_agent_alias_apis,
+          trimprefix(member, "$service_agents:"),
+          null
+        )
+      ])
+    ))
+  }
   tenant_projects = {
     for item in local._tenant_projects_flat : item.key => {
       bigquery_kms_keys = distinct([
@@ -583,11 +816,16 @@ locals {
         ? try(var.billing_account.id, null)
         : null
       )
+      billing_enabled = item.project.billing_enabled
       contacts = merge(
         item.template.contacts,
         item.tenant.contacts,
         item.project.contacts
       )
+      delegated_iam_admin_principals = distinct(concat(
+        item.tenant.delegated_iam_admin_principals,
+        item.project.delegated_iam_admin_principals
+      ))
       deletion_policy = (
         item.lifecycle_state == "active"
         ? "PREVENT"
@@ -596,6 +834,33 @@ locals {
       descriptive_name = coalesce(
         item.project.descriptive_name,
         "${item.tenant.descriptive_name} ${item.project_key}"
+      )
+      effective_iam_bindings_additive = merge(
+        item.project.iam_bindings_additive,
+        (
+          !var.delegated_project_iam_admin.enabled
+          ? {}
+          : {
+            for principal in distinct(concat(
+              item.tenant.delegated_iam_admin_principals,
+              item.project.delegated_iam_admin_principals
+              )) : format(
+              "delegated-project-iam-admin-%s",
+              substr(sha256(principal), 0, 12)
+              ) => {
+              condition = {
+                description = join(" ", [
+                  "Restricts project IAM changes to allowlisted tenant",
+                  "roles.",
+                ])
+                expression = local._delegated_iam_condition_expression
+                title      = "delegated_tenant_project_iam_admin"
+              }
+              member = principal
+              role   = "roles/resourcemanager.projectIamAdmin"
+            }
+          }
+        )
       )
       environment           = item.environment
       folder_key            = item.folder_key
@@ -642,6 +907,30 @@ locals {
         local.environment_host_projects, item.environment, null
       )
       service_accounts = item.project.service_accounts
+      service_agents_config = {
+        create_primary_agents = coalesce(
+          item.project.service_agents_config.create_primary_agents,
+          var.service_agents_config.create_primary_agents
+        )
+        grant_default_roles = coalesce(
+          item.project.service_agents_config.grant_default_roles,
+          var.service_agents_config.grant_default_roles
+        )
+        # Never allow tenant manifests to grant roles/editor to cloudservices.
+        grant_service_agent_editor = false
+        skip_iam = setunion(
+          (
+            var.service_agents_config.skip_lazy_vertex_agents && contains(
+              local._tenant_project_services[item.key],
+              "aiplatform.googleapis.com"
+            )
+            ? local._lazy_vertex_service_agents
+            : toset([])
+          ),
+          toset(var.service_agents_config.skip_iam),
+          toset(item.project.service_agents_config.skip_iam)
+        )
+      }
       service_encryption_key_ids = {
         for svc, key_refs in item.kms_services : svc => [
           for ref in key_refs : lookup(var.kms_keys, ref, ref)
@@ -651,38 +940,7 @@ locals {
           can(regex(local._api_regex, svc))
         )
       }
-      services = distinct(concat(
-        item.template.services,
-        item.project.services,
-        [
-          for svc in keys(item.kms_services) : svc
-          if can(regex(local._api_regex, svc))
-        ],
-        flatten([
-          for svc in keys(item.kms_services) :
-          lookup(local._cmek_companion_apis, svc, [])
-        ]),
-        flatten([
-          for grant in item.shared_vpc_service_grants : lookup(
-            local._svpc_grant_companion_apis,
-            trimprefix(grant, "$service_agents:"),
-            [trimprefix(grant, "$service_agents:")]
-          )
-          if endswith(
-            trimprefix(grant, "$service_agents:"),
-            ".googleapis.com"
-          )
-        ]),
-        compact([
-          for member in flatten(
-            values(item.project.shared_vpc_service_agent_iam)
-            ) : lookup(
-            local._service_agent_alias_apis,
-            trimprefix(member, "$service_agents:"),
-            null
-          )
-        ])
-      ))
+      services                     = local._tenant_project_services[item.key]
       shared_vpc_host_project      = item.project.shared_vpc_host_project
       shared_vpc_network_users     = item.project.shared_vpc_network_users
       shared_vpc_service_agent_iam = item.project.shared_vpc_service_agent_iam
@@ -701,6 +959,10 @@ locals {
         }
       )
     }
+  }
+  configured_tenant_projects = {
+    for pk, pv in local.tenant_projects : pk => pv
+    if var.billing_linkage_mode != "external_gate" || pv.billing_enabled
   }
   tenant_project_shared_vpc = {
     for k, v in local.tenant_projects : k => (
@@ -747,7 +1009,7 @@ locals {
     )
   }
   tenant_bigquery_projects = {
-    for pk, pv in local.tenant_projects : pk => pv
+    for pk, pv in local.configured_tenant_projects : pk => pv
     if length(pv.bigquery_kms_keys) > 0
   }
   tenant_bigquery_cmek = merge([
@@ -759,7 +1021,7 @@ locals {
     }
   ]...)
   tenant_workload_sas = merge([
-    for pk, pv in local.tenant_projects : {
+    for pk, pv in local.configured_tenant_projects : {
       for sk, sv in pv.service_accounts : "${pk}/${sk}" => {
         description    = sv.description
         display_name   = sv.display_name
@@ -1077,16 +1339,218 @@ resource "terraform_data" "tenant_validation" {
     }
     precondition {
       condition = alltrue(concat(
-        [
-          for k, v in local.tenant_workload_sas :
-          can(regex(local._gcp_id_regex, v.name))
-        ],
+        flatten([
+          for pk, pv in local.tenant_projects : [
+            for sk in keys(pv.service_accounts) :
+            can(regex(local._gcp_id_regex, sk))
+          ]
+        ]),
         [
           for sa_id in local._all_automation_sa_ids :
           can(regex(local._gcp_id_regex, sa_id))
         ]
       ))
       error_message = "Service account IDs must be 6-30 valid GCP ID chars."
+    }
+    precondition {
+      condition = alltrue([
+        for role in local._all_automation_sa_iam_roles :
+        contains(local._sa_scoped_privileged_roles, role)
+      ])
+      error_message = join(" ", [
+        "automation.service_accounts.*.iam allows only tokenCreator,",
+        "serviceAccountUser, and workloadIdentityUser roles.",
+      ])
+    }
+    precondition {
+      condition = (
+        local._all_automation_sa_iam_non_empty &&
+        alltrue([
+          for member in local._all_automation_sa_iam_members :
+          can(regex(local._automation_sa_member_regex, member))
+        ])
+      )
+      error_message = join(" ", [
+        "automation.service_accounts.*.iam members must be non-empty",
+        "group, user, serviceAccount, or iam.googleapis.com WIF principals.",
+      ])
+    }
+    precondition {
+      condition = (
+        var.billing_linkage_mode == "external_gate" ||
+        alltrue([
+          for pk, pv in local.tenant_projects : pv.billing_enabled
+        ])
+      )
+      error_message = join(" ", [
+        "projects.*.billing_enabled = false is supported only when",
+        "billing_linkage_mode is external_gate.",
+      ])
+    }
+    precondition {
+      condition = alltrue([
+        for agent in local._all_service_agent_skip_iam :
+        contains(local._service_agent_names, agent)
+      ])
+      error_message = join(" ", [
+        "service_agents_config.skip_iam entries must match canonical",
+        "service agent names in modules/project/service-agents.yaml.",
+      ])
+    }
+    precondition {
+      condition = (
+        length(local._all_delegated_iam_principals) == 0 ||
+        var.delegated_project_iam_admin.enabled
+      )
+      error_message = join(" ", [
+        "delegated_iam_admin_principals requires",
+        "delegated_project_iam_admin.enabled = true.",
+      ])
+    }
+    precondition {
+      condition = alltrue([
+        for member in local._all_delegated_iam_principals :
+        can(regex(local._delegated_iam_member_regex, member))
+      ])
+      error_message = join(" ", [
+        "delegated_iam_admin_principals entries must use group:, user:,",
+        "or serviceAccount: prefixes.",
+      ])
+    }
+    precondition {
+      condition = (
+        !var.delegated_project_iam_admin.enabled ||
+        length(local._delegated_resolved_roles) > 0
+      )
+      error_message = join(" ", [
+        "delegated_project_iam_admin requires at least one allowed role",
+        "or Stage 0 SoD custom_roles when enabled.",
+      ])
+    }
+    precondition {
+      condition = alltrue([
+        for role in local._delegated_raw_roles : (
+          startswith(role, "$custom_roles:")
+          ? (
+            contains(keys(local._custom_role_refs), role) && (
+              contains(
+                local._default_sod_role_keys,
+                trimprefix(role, "$custom_roles:")
+              ) ||
+              contains(local._allowed_custom_roles, role) ||
+              contains(
+                local._allowed_custom_roles,
+                lookup(local._custom_role_refs, role, "")
+              )
+            )
+          )
+          : (
+            can(regex(local._role_id_regexes.predefined, role)) || (
+              (
+                can(regex(local._role_id_regexes.organization, role)) ||
+                can(regex(local._role_id_regexes.project, role))
+                ) && (
+                contains(local._allowed_custom_roles, role) ||
+                contains(local._default_sod_roles, role)
+              )
+            )
+          )
+        )
+      ])
+      error_message = join(" ", [
+        "delegated_project_iam_admin.allowed_roles must list valid",
+        "predefined roles, Stage 0 SoD roles, or allowlisted custom roles.",
+      ])
+    }
+    precondition {
+      condition = alltrue([
+        for role in concat(
+          local._delegated_raw_roles,
+          local._delegated_resolved_roles
+          ) : (
+          !contains(local._forbidden_roles_lower, trimspace(lower(role))) &&
+          !strcontains(trimspace(lower(role)), "serviceagent")
+        )
+      ])
+      error_message = join(" ", [
+        "delegated_project_iam_admin.allowed_roles cannot contain",
+        "forbidden or service agent roles.",
+      ])
+    }
+    precondition {
+      condition = alltrue([
+        for tk, v in local.tenant_logging : (
+          v.project_id != null &&
+          can(regex(local._gcp_id_regex, v.project_id)) &&
+          v.bucket_kms_key != null &&
+          lower(v.location) != "global" &&
+          can(regex(local._logging_location_regex, v.location)) &&
+          can(regex(local._log_bucket_name_regex, v.bucket_name)) &&
+          v.retention_days >= 1 &&
+          v.retention_days <= 3650 &&
+          floor(v.retention_days) == v.retention_days
+        )
+      ])
+      error_message = join(" ", [
+        "Enabled tenant logging requires a valid project_id, non-global",
+        "location, CMEK key, bucket name, and integer retention (1-3650).",
+      ])
+    }
+    precondition {
+      condition = (
+        length(distinct([
+          for tk, v in local.tenant_logging : format(
+            "%s/%s/%s",
+            v.project_id == null ? "" : v.project_id,
+            v.location,
+            v.bucket_name
+          )
+        ])) == length(local.tenant_logging)
+      )
+      error_message = "Per-tenant logging bucket names must be unique."
+    }
+    precondition {
+      condition = alltrue([
+        for tk, v in local.tenant_logging_siem : (
+          v.siem_kms_key != null &&
+          can(regex(local._pubsub_topic_name_regex, v.siem_topic_name)) &&
+          can(regex(local._pubsub_region_regex, v.siem_location)) &&
+          v.siem_ack_deadline_seconds >= 10 &&
+          v.siem_ack_deadline_seconds <= 600 &&
+          floor(v.siem_ack_deadline_seconds) == v.siem_ack_deadline_seconds &&
+          can(regex(
+            local._pubsub_duration_regex,
+            v.siem_message_retention_duration
+            )) && (
+            v.siem_expiration_policy_ttl == "" ||
+            can(regex(
+              local._pubsub_duration_regex,
+              v.siem_expiration_policy_ttl
+            ))
+          ) &&
+          alltrue([
+            for sub in v.siem_subscribers :
+            can(regex(local._automation_sa_member_regex, sub))
+          ])
+        )
+      ])
+      error_message = join(" ", [
+        "Enabled tenant logging.siem_pubsub requires a valid topic name,",
+        "regional location, CMEK key, retention/ack bounds, and safe",
+        "subscriber principals.",
+      ])
+    }
+    precondition {
+      condition = (
+        length(distinct([
+          for tk, v in local.tenant_logging_siem : format(
+            "%s/%s",
+            v.project_id == null ? "" : v.project_id,
+            v.siem_topic_name
+          )
+        ])) == length(local.tenant_logging_siem)
+      )
+      error_message = "Per-tenant SIEM Pub/Sub topic names must be unique."
     }
   }
 }
@@ -1115,9 +1579,43 @@ module "project-factory" {
   depends_on = [terraform_data.tenant_validation]
 }
 
+# In external_gate mode, Stage 4 owns a project shell with
+# ignore_changes = [billing_account] so out-of-band billing attachment never
+# drifts on re-apply, and passes it to modules/project via project_reuse.
+resource "google_project" "tenant_project_shells" {
+  for_each = (
+    var.billing_linkage_mode == "external_gate"
+    ? local.tenant_projects
+    : {}
+  )
+  # auto_create_network = false triggers Compute API deletion of the default
+  # network, which fails before billing is attached; org policy
+  # compute.skipDefaultNetworkCreation prevents default VPC creation.
+  auto_create_network = true
+  deletion_policy     = each.value.deletion_policy
+  folder_id = trimprefix(
+    module.project-factory.folder_ids[each.value.folder_key],
+    "folders/"
+  )
+  labels = each.value.labels
+  name = trimsuffix(
+    replace(substr(each.value.descriptive_name, 0, 30), "_", "-"),
+    "-"
+  )
+  project_id = "${var.prefix}-${each.value.name}"
+  lifecycle {
+    ignore_changes = [
+      auto_create_network,
+      billing_account,
+    ]
+  }
+  depends_on = [terraform_data.tenant_validation]
+}
+
 module "tenant-projects" {
   source                  = "../../../modules/project"
-  for_each                = local.tenant_projects
+  for_each                = local.configured_tenant_projects
+  auto_create_network     = var.billing_linkage_mode == "external_gate"
   billing_account         = each.value.billing_account
   contacts                = each.value.contacts
   context                 = local.project_context
@@ -1125,7 +1623,7 @@ module "tenant-projects" {
   deletion_policy         = each.value.deletion_policy
   descriptive_name        = each.value.descriptive_name
   iam                     = each.value.iam
-  iam_bindings_additive   = each.value.iam_bindings_additive
+  iam_bindings_additive   = each.value.effective_iam_bindings_additive
   iam_by_principals       = each.value.iam_by_principals
   labels                  = each.value.labels
   lien_reason             = each.value.lien_reason
@@ -1133,9 +1631,20 @@ module "tenant-projects" {
   name                    = each.value.name
   parent                  = "$folder_ids:${each.value.folder_key}"
   prefix                  = var.prefix
-  service_agents_config = {
-    grant_service_agent_editor = false
-  }
+  project_reuse = (
+    var.billing_linkage_mode == "external_gate"
+    ? {
+      use_data_source = false
+      attributes = {
+        name = google_project.tenant_project_shells[each.key].name
+        number = tonumber(
+          google_project.tenant_project_shells[each.key].number
+        )
+      }
+    }
+    : null
+  )
+  service_agents_config      = each.value.service_agents_config
   service_encryption_key_ids = each.value.service_encryption_key_ids
   services                   = each.value.services
   shared_vpc_service_config  = local.tenant_project_shared_vpc[each.key]

@@ -21,17 +21,40 @@ output "tenant_folders" {
   value       = module.project-factory.folder_ids
 }
 
+output "tenant_log_buckets" {
+  description = "Map of tenant keys to per-tenant Log Analytics bucket IDs."
+  value = {
+    for k, v in module.tenant-log-buckets : k => v.id
+  }
+}
+
+output "tenant_log_sinks" {
+  description = "Map of tenant keys to folder log sink writer identities."
+  value = {
+    for k, v in module.tenant-logging-folder-sinks :
+    k => v.sink_writer_identities
+  }
+}
+
 output "tenant_project_numbers" {
   description = "Map of project keys to created tenant project numbers."
   value = {
-    for k, v in module.tenant-projects : k => v.number
+    for k, v in local.tenant_projects : k => (
+      contains(keys(module.tenant-projects), k)
+      ? tostring(module.tenant-projects[k].number)
+      : google_project.tenant_project_shells[k].number
+    )
   }
 }
 
 output "tenant_projects" {
   description = "Map of project keys to created tenant project IDs."
   value = {
-    for k, v in module.tenant-projects : k => v.project_id
+    for k, v in local.tenant_projects : k => (
+      contains(keys(module.tenant-projects), k)
+      ? module.tenant-projects[k].project_id
+      : google_project.tenant_project_shells[k].project_id
+    )
   }
 }
 
@@ -47,6 +70,16 @@ output "tenant_service_accounts" {
       }
     }
   )
+}
+
+output "tenant_siem_pubsub" {
+  description = "Map of tenant keys to SIEM Pub/Sub topic and sub IDs."
+  value = {
+    for k, v in module.tenant-siem-pubsub : k => {
+      subscriptions = v.subscription_id
+      topic_id      = v.id
+    }
+  }
 }
 
 output "tenant_state_buckets" {
