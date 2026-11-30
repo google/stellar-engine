@@ -628,6 +628,10 @@ gcloud storage cp gs://${FAST_PREFIX}-prod-iac-core-outputs-0/tfvars/1-resman.au
   deployment
   - **Note:** You may be unable to deploy certain blueprints until the Service Accounts are re-enabled. If you are deploying additional services/blueprints into the Stellar Engine environment, do not run this script until deployments are complete.
 
+- Optionally delete the temporary initial bootstrap project after Stage 3 lockdown (and any validation checks) succeeds (do not delete `<prefix>-prod-iac-core-0`):
+  - `./delete_gcp_project.sh --project-id=<bootstrap-project-id>`
+  - Generated Stage 0 through Stage 3 `*-providers.tf` files use `<prefix>-prod-iac-core-0` as the Terraform billing and quota project, so deleting the temporary bootstrap project does not affect Day-2 runs.
+
 **Congratulations, you have successfully deployed Stellar Engine\! For further
 securing of the environment, please see the** [**Stellar Engine Security Best
 Practices
