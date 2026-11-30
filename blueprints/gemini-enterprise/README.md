@@ -867,12 +867,12 @@ The blueprint sets up the following key components:
     - **Identity-Aware Proxy (IAP):** Enabled on the backend service in `load_balancer.tf`. IAP is configured to use pre-defined Access Context Manager levels to enforce contextual awareness policies for the prerequisite Google Workspace groups:
       - `gcp-gemini-enterprise-admins@<your-domain>`: Requires the `strict_device` policy. This level enforces:
         - US-based access.
-        - Access only during business hours (Mon-Fri, 9 AM - 5 PM ET).
+        - Access only during business hours (Mon-Fri, 7:00 AM through 9:59 PM ET with the default hours).
         - Access expiring at the end of 2026.
         - Device must be Corp-owned, encrypted, have a screen lock, and be running macOS or Windows.
       - `gcp-gemini-enterprise-users@<your-domain>`: Requires the `moderate_device` policy. This level enforces:
         - US-based access.
-        - Access only during business hours (Mon-Fri, 9 AM - 5 PM ET).
+        - Access only during business hours (Mon-Fri, 7:00 AM through 9:59 PM ET with the default hours).
         - Access expiring at the end of 2026.
     - **Chrome Enterprise Premium (Recommended):** Enables "Strict" and "Moderate" device policies that check for:
       - **Device Encryption** (BitLocker/FileVault)
@@ -882,7 +882,7 @@ The blueprint sets up the following key components:
       - **Endpoint Verification** (via Chrome extension)
     - **Basic (No Premium):** Enables "Moderate" and "Lenient" policies based on:
       - **IP Address** (US Region)
-      - **Time of Day** (7AM-9PM M-F)
+      - **Time of Day** (7:00 AM through 9:59 PM M-F with the default hours)
       - **Expiration Date**
     - **Chrome Enterprise Premium & Managed Browsers:** To meet the device policy requirements (especially for `strict_device`), users will typically need to use Chrome browsers managed by your Google Workspace organization through Chrome Enterprise Premium. This allows your organization to enforce security settings, extensions, and report on browser status, which feeds into the Access Context Manager device policy evaluation. Configuration is done within the [Google Workspace Admin Console](https://admin.google.com/) under [Chrome Browser management](https://admin.google.com/ac/chrome/browsers).
       - To collect the necessary device information for Access Context Manager, ensure the **[Endpoint Verification](https://chromewebstore.google.com/detail/callobklhcbilhphinckomhgkigmfocg?utm_source=item-share-cb)** Chrome extension (ID: `callobklhcbilhphinckomhgkigmfocg`) is force-installed on managed browsers. This is extension is added to your users via the "[Apps & extensions](https://admin.google.com/ac/chrome/apps/user)" section within the Chrome Browser management section of the Google Workspace Admin Console.
@@ -891,8 +891,8 @@ The blueprint sets up the following key components:
     - **IAM policies and Service Accounts:** Follow the principle of least privilege.
     - **Access Context Manager:** Policies defined in `access_policy.tf` for geo-location, time, and device attributes are bound to IAP in `load_balancer.tf`.
       - **Customizable Business Hours:** The time-based access control (used in `moderate_device` and `strict_device` policies) can be customized using variables in your `terraform.tfvars` file:
-        - `access_start_hour`: Start hour (0-23 ET, default: 9)
-        - `access_end_hour`: End hour (0-23 ET, default: 17)
+        - `access_start_hour`: First hour access is allowed (0-23 in `access_time_zone`, default: 7)
+        - `access_end_hour`: Last hour access is allowed, inclusive (0-23 in `access_time_zone`, default: 21, which closes access at 22:00)
         - `access_start_day`: Start day (0=Sun, 6=Sat, default: 1 for Monday)
         - `access_end_day`: End day (0=Sun, 6=Sat, default: 5 for Friday)
     - **Model Armor:** Template defined in `model_armor.tf` and optionally configured for supported compliance regimes (`FedRAMP Moderate`, `FedRAMP High`, and `None`; skipped for `IL4` and `IL5` where the regional endpoint is unavailable) to provide an extra layer of security by filtering user prompts and model responses to conform to responsible AI practices.
