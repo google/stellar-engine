@@ -392,9 +392,8 @@ order of the DDG prerequisites section.
   account as well, so the check points to the `billing_override` answer.
 - A run without `answers.yaml` has no import blocks, so it lists every
   resource as missing.
-- The bootstrap project is active and has every API that
-  `fast/stages-aw/0-bootstrap/enableServices.sh` enables, including the Cloud
-  Monitoring API that the DDG requires.
+- The bootstrap project is active and has all 12 APIs that
+  `fast/stages-aw/0-bootstrap/enableServices.sh` enables.
 - The Stage 0 administrative groups exist in Cloud Identity, and preflight
   resolves them from the `groups` variable the same way Stage 0 does.
 - The region supports the compliance regime according to the

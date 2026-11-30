@@ -1921,7 +1921,8 @@ def check_manual(ctx):
         (
             "manual.quota",
             "Project quota",
-            "Confirm that the project quota allows at least 13 new projects.",
+            "Confirm that the project quota allows at least 10 + 6 * <tenants>"
+            " new projects (22 for the default two-tenant deployment).",
             DOC_FEATURES,
         ),
     )
