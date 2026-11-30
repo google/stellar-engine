@@ -16,6 +16,13 @@
 
 # tfdoc:file:description Stage outputs for provisioned tenant resources.
 
+output "iam_deny_policy_ids" {
+  description = "Map of environment/tenant keys to IAM Deny policy IDs."
+  value = {
+    for k, v in google_iam_deny_policy.tenant_baseline_lockdown : k => v.id
+  }
+}
+
 output "tenant_folders" {
   description = "Map of environment/tenant keys to tenant folder IDs."
   value       = module.project-factory.folder_ids

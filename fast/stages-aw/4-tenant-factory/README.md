@@ -7,6 +7,7 @@ This stage provisions multi-project tenant environments from declarative YAML ma
 <!-- BEGIN TOC -->
 - [1 Architecture and guardrails](#1-architecture-and-guardrails)
 - [2 Tenant IAM guardrails](#2-tenant-iam-guardrails)
+  - [IAM Deny guardrails](#iam-deny-guardrails)
 - [3 Shared VPC isolation and service grants](#3-shared-vpc-isolation-and-service-grants)
 - [4 Curated stage outputs](#4-curated-stage-outputs)
 - [5 Billing linkage modes](#5-billing-linkage-modes)
@@ -52,6 +53,22 @@ The remaining rules split by scope and role type:
 * `iam` and `iam_by_principals` are authoritative per role: listing a role replaces every member of that role on the folder or project. Roles whose name contains `serviceAgent` in any case are rejected in every IAM input, because authoritative grants would remove the service agent bindings that `modules/project` manages and service agent roles are meant only for Google-managed service agents. Use `iam_bindings_additive` for roles that other systems also grant.
 * Custom role IDs (`organizations/<id>/roles/<name>` or `projects/<id>/roles/<name>`) plan only when listed in `allowed_custom_roles`. Stage 0 `$custom_roles:<key>` references resolve through `custom_roles` and also need an `allowed_custom_roles` entry, either the reference or its resolved ID, because Stage 0 exports administrative roles such as `organization_iam_admin` and `service_project_network_admin`.
 * `allowed_privileged_roles` is a deliberate escape hatch that exempts specific denylisted or service agent roles for every tenant, so review each entry as a security exception. The JSON Schema cannot read stage variables and keeps the full denylist, so grant exempted roles through operator-owned HCL `tenants` entries rather than tenant-authored YAML.
+
+### IAM Deny guardrails
+
+Set `iam_deny_guardrails.enabled = true` to attach a consolidated IAM v2 Deny policy (`tenant-baseline-lockdown`) to every Stage 4 tenant folder provisioned under `pf_folders`. Google Cloud only supports `roles/iam.denyAdmin` and `roles/iam.denyReviewer` at the organization scope and rejects bindings on folders or projects. Bind `roles/iam.denyAdmin` for the Stage 4 apply service account and `roles/iam.denyReviewer` for any read-only CI/CD plan service account at the organization scope (through Stage 0 or a manual organization-level IAM grant) before enabling these guardrails.
+
+> [!WARNING]
+> Operators running Terraform directly with human Application Default Credentials without impersonating the configured Stage 4 service account must include `principal://goog/subject/<email>` in `iam_deny_guardrails.exception_principals` before applying so they do not lock themselves out of tenant folders, KMS keys, GKE Hub fleets, tagged service accounts, or platform-owned actions.
+
+* Leave `iam_deny_guardrails.enabled` at its default value `false` to create zero `google_iam_deny_policy` resources and keep existing Stage 4 deployments unchanged.
+* Consolidates enabled rules from `kms_key_destruction` (default `true`), `kms_iam_lockdown` (default `true`), `tenant_gke_fleet_registration` (default `true`), `sa_impersonation_lockdown` (default `false`), and `tenant_platform_boundary` (default `false`) into one `tenant-baseline-lockdown` policy per `<environment>/<tenant>` folder. Plan-time validation rejects `iam_deny_guardrails.enabled = true` when all five rule toggles are `false`.
+* Requires either `stage_service_account` or at least one non-empty IAM v2 principal (`principal://` or `principalSet://`) in `exception_principals` whenever `enabled = true` so Stage 4 cannot lock itself out of managing its own tenant folders and projects.
+* `kms_key_destruction` blocks irreversible KMS key-destruction and key-disable verbs (exempting only `stage_service_account`, `exception_principals`, and environment-matched `env_exception_principals`), while `kms_iam_lockdown` restricts KMS IAM and metadata updates and additionally exempts the tenant folder `ServiceAgent` principal set so Google-managed CMEK automation keeps working.
+* Enabling `sa_impersonation_lockdown = true` requires `sa_impersonation_tag` with a namespaced tag key and value so `resource.matchTag` scopes `actAs`, token minting, key creation, and service account IAM blocks to tagged service accounts without breaking tenant workload identities; the tenant folder `ServiceAgent` principal set is exempted automatically.
+* Set `tenant_platform_boundary = true` to block 44 vendor-verified platform-owned actions under Stage 4 tenant folders even when principals inherit `roles/owner`, `roles/editor`, or out-of-band grants. This rule denies Service Usage enablement, disablement, and consumer policy updates, Resource Manager folder and project lifecycle mutations, folder IAM changes, deletion lien updates, and project billing linkage (`cloudresourcemanager.googleapis.com/projects.createBillingAssignment` and `projects.deleteBillingAssignment`, because `cloudbilling.googleapis.com` permissions are not supported by IAM Deny v2), Network Connectivity Center hub, spoke, and group mutations, Organization Policy v1 and v2 mutations, and Workload Identity Pool, Provider, and Provider Key management. Project-level `projects.setIamPolicy` remains allowed so delegated tenant IAM keeps working.
+* `tenant_platform_boundary` exempts `stage_service_account`, `exception_principals`, environment-matched `env_exception_principals`, `platform_boundary_exception_principals`, and the tenant folder `ServiceAgent` principal set. Per-tenant automation `rw` and `ro` service accounts are never auto-exempted from any rule. Use `platform_boundary_exception_principals` to exempt sibling platform runners (such as Stage 1, Stage 2, or Stage 3 automation service accounts) without widening `kms_key_destruction` or other rules.
+* Respects Google Cloud IAM v2 limits by attaching one consolidated policy per folder (within the 500 deny rules per policy and per resource limit and 2,500 principals per policy limit). Because the IAM v2 API (`iam.googleapis.com`) enforces a default quota of 5 Read requests per minute and 5 Write requests per minute per quota project, pass `-parallelism=1` to `terraform plan` and `terraform apply` when managing more than 4 tenant folders or request an IAM v2 quota increase on the automation project.
 
 ## 3 Shared VPC isolation and service grants
 
@@ -104,7 +121,7 @@ Set `lifecycle_state` on every tenant manifest to prevent accidental project del
 To archive a production tenant while keeping its projects and state in Google Cloud:
 
 1. Set `lifecycle_state: archived` and apply with `force_destroy = false`. Terraform switches project `deletion_policy` to `ABANDON` and removes the project liens and folder deletion protection, while the tenant `tf-state` bucket keeps `force_destroy = false`.
-2. Remove the tenant folder and the non-empty state bucket from Terraform state, using the `module.project-factory.module.folder-2["<env>/<tenant>"].google_folder.folder[0]` and `module.project-factory.module.automation-bucket["<env>/<tenant>/automation/tf-state"].google_storage_bucket.bucket[0]` addresses with `terraform state rm`. To keep the abandoned projects fully working, also remove each `module.tenant-projects["<env>/<tenant>/<project>"]`, `google_project.tenant_project_shells["<env>/<tenant>/<project>"]` (in `external_gate` mode), `module.tenant-service-accounts["<env>/<tenant>/<project>/<sa>"]`, and `google_kms_crypto_key_iam_member.tenant_bigquery_cmek["<env>/<tenant>/<project>/<idx>"]` instance, plus any `module.tenant-log-buckets["<env>/<tenant>"]`, `module.tenant-siem-pubsub["<env>/<tenant>"]`, and `module.tenant-logging-folder-sinks["<env>/<tenant>"]` instances when per-tenant logging is enabled, or the next apply revokes their IAM, CMEK grants, sinks, and Shared VPC attachments. `terraform state list | grep -F '"<env>/<tenant>'` lists every per-tenant instance to remove.
+2. Remove the tenant folder and the non-empty state bucket from Terraform state, using the `module.project-factory.module.folder-2["<env>/<tenant>"].google_folder.folder[0]` and `module.project-factory.module.automation-bucket["<env>/<tenant>/automation/tf-state"].google_storage_bucket.bucket[0]` addresses with `terraform state rm`. To keep the abandoned projects fully working, also remove each `module.tenant-projects["<env>/<tenant>/<project>"]`, `google_project.tenant_project_shells["<env>/<tenant>/<project>"]` (in `external_gate` mode), `module.tenant-service-accounts["<env>/<tenant>/<project>/<sa>"]`, and `google_kms_crypto_key_iam_member.tenant_bigquery_cmek["<env>/<tenant>/<project>/<idx>"]` instance, plus any `google_iam_deny_policy.tenant_baseline_lockdown["<env>/<tenant>"]`, `module.tenant-log-buckets["<env>/<tenant>"]`, `module.tenant-siem-pubsub["<env>/<tenant>"]`, and `module.tenant-logging-folder-sinks["<env>/<tenant>"]` instances when IAM Deny guardrails or per-tenant logging are enabled, or the next apply revokes their IAM, deny policies, CMEK grants, sinks, and Shared VPC attachments. `terraform state list | grep -F '"<env>/<tenant>'` lists every per-tenant instance to remove.
 3. Delete the tenant manifest and apply. Terraform removes only the tenant objects left in state, such as folder IAM bindings, automation service accounts, and state bucket IAM.
 
 To tear down a sandbox tenant completely:
@@ -185,6 +202,7 @@ The tenant guardrails restrict what manifests grant, not the identity that runs 
 | Referenced Cloud KMS keys | Service agent CMEK grants for projects, logging buckets, and SIEM topics | `roles/cloudkms.admin` on tenant key rings, or a custom role with `cloudkms.cryptoKeys.getIamPolicy` and `cloudkms.cryptoKeys.setIamPolicy` |
 | VPC Service Controls access policy | Additive perimeter membership | `roles/accesscontextmanager.policyEditor` |
 | Tag values | Folder and project tag bindings | `roles/resourcemanager.tagUser` |
+| Organization | Opt-in `iam_deny_guardrails` policies on tenant folders (organization scope only) | `roles/iam.denyAdmin` for apply and `roles/iam.denyReviewer` for read-only plan |
 | Stage 0 outputs bucket | `read_stage_outputs_from_gcs` reads | `roles/storage.objectViewer` |
 
 ## 12 Manifest validation
@@ -197,7 +215,7 @@ Validate tenant YAML files against [tenant.schema.json](./schemas/tenant.schema.
 
 | name | description | type | required | default |
 |---|---|:---:|:---:|:---:|
-| [prefix](variables.tf#L303) | Lowercase prefix up to 10 characters for tenant resources. | <code>string</code> | ✓ |  |
+| [prefix](variables.tf#L416) | Lowercase prefix up to 10 characters for tenant resources. | <code>string</code> | ✓ |  |
 | [allowed_custom_roles](variables.tf#L23) | Custom role IDs or $custom_roles refs tenant IAM may grant. | <code>list&#40;string&#41;</code> |  | <code>&#91;&#93;</code> |
 | [allowed_privileged_roles](variables.tf#L39) | Denylisted or service agent roles deliberately exempted. | <code>list&#40;string&#41;</code> |  | <code>&#91;&#93;</code> |
 | [automation](variables.tf#L54) | Optional Stage 0 outputs bucket, KMS keys, and project ID. | <code>object&#40;&#123;&#8230;&#125;&#41;</code> |  | <code>&#123;&#125;</code> |
@@ -210,26 +228,28 @@ Validate tenant YAML files against [tenant.schema.json](./schemas/tenant.schema.
 | [folder_ids](variables.tf#L203) | Optional Stage 1 folder IDs mapping with envs fallback. | <code>object&#40;&#123;&#8230;&#125;&#41;</code> |  | <code>&#123;&#125;</code> |
 | [force_destroy](variables.tf#L223) | Allow DELETE and state bucket destroy for archived tenants. | <code>bool</code> |  | <code>false</code> |
 | [host_project_ids](variables.tf#L230) | Optional Stage 2 host project IDs keyed by environment. | <code>map&#40;string&#41;</code> |  | <code>&#123;&#125;</code> |
-| [kms_keys](variables.tf#L245) | Map of CMEK aliases to Cloud KMS crypto key resource IDs. | <code>map&#40;string&#41;</code> |  | <code>&#123;&#125;</code> |
-| [logging](variables.tf#L258) | Optional Stage 0 central logging project and CMEK keys. | <code>object&#40;&#123;&#8230;&#125;&#41;</code> |  | <code>&#123;&#125;</code> |
-| [privileged_shared_vpc_service_grants](variables.tf#L319) | APIs allowed to use privileged Shared VPC service presets. | <code>list&#40;string&#41;</code> |  | <code>&#91;&#93;</code> |
-| [read_stage_outputs_from_gcs](variables.tf#L333) | Read curated Stage 1 JSON outputs from automation bucket. | <code>bool</code> |  | <code>false</code> |
-| [service_agents_config](variables.tf#L347) | Default service agent settings applied to tenant projects. | <code>object&#40;&#123;&#8230;&#125;&#41;</code> |  | <code>&#123;&#125;</code> |
-| [shared_vpc_host_projects](variables.tf#L369) | Map of environment keys to Shared VPC host project IDs. | <code>map&#40;string&#41;</code> |  | <code>&#123;&#125;</code> |
-| [shared_vpc_subnet_allowlist](variables.tf#L384) | Optional <env>/<tenant> map of allocated Shared VPC subnets. | <code>map&#40;list&#40;string&#41;&#41;</code> |  | <code>null</code> |
-| [storage_location](variables.tf#L401) | Default GCS location for per-tenant automation buckets. | <code>string</code> |  | <code>&#34;us-east4&#34;</code> |
-| [tenants](variables.tf#L408) | Optional HCL tenant definitions merged with YAML manifests. | <code>map&#40;object&#40;&#123;&#8230;&#125;&#41;&#41;</code> |  | <code>&#123;&#125;</code> |
+| [iam_deny_guardrails](variables.tf#L245) | Opt-in IAM v2 Deny baseline guardrails applied to Stage 4 tenant folders. Requires roles/iam.denyAdmin for apply and roles/iam.denyReviewer for read-only plan bound at the organization scope rather than on folders or projects. | <code>object&#40;&#123;&#8230;&#125;&#41;</code> |  | <code>&#123;&#125;</code> |
+| [kms_keys](variables.tf#L358) | Map of CMEK aliases to Cloud KMS crypto key resource IDs. | <code>map&#40;string&#41;</code> |  | <code>&#123;&#125;</code> |
+| [logging](variables.tf#L371) | Optional Stage 0 central logging project and CMEK keys. | <code>object&#40;&#123;&#8230;&#125;&#41;</code> |  | <code>&#123;&#125;</code> |
+| [privileged_shared_vpc_service_grants](variables.tf#L432) | APIs allowed to use privileged Shared VPC service presets. | <code>list&#40;string&#41;</code> |  | <code>&#91;&#93;</code> |
+| [read_stage_outputs_from_gcs](variables.tf#L446) | Read curated Stage 1 JSON outputs from automation bucket. | <code>bool</code> |  | <code>false</code> |
+| [service_agents_config](variables.tf#L460) | Default service agent settings applied to tenant projects. | <code>object&#40;&#123;&#8230;&#125;&#41;</code> |  | <code>&#123;&#125;</code> |
+| [shared_vpc_host_projects](variables.tf#L482) | Map of environment keys to Shared VPC host project IDs. | <code>map&#40;string&#41;</code> |  | <code>&#123;&#125;</code> |
+| [shared_vpc_subnet_allowlist](variables.tf#L497) | Optional <env>/<tenant> map of allocated Shared VPC subnets. | <code>map&#40;list&#40;string&#41;&#41;</code> |  | <code>null</code> |
+| [storage_location](variables.tf#L514) | Default GCS location for per-tenant automation buckets. | <code>string</code> |  | <code>&#34;us-east4&#34;</code> |
+| [tenants](variables.tf#L521) | Optional HCL tenant definitions merged with YAML manifests. | <code>map&#40;object&#40;&#123;&#8230;&#125;&#41;&#41;</code> |  | <code>&#123;&#125;</code> |
 
 ## Outputs
 
 | name | description | sensitive |
 |---|---|:---:|
-| [tenant_folders](outputs.tf#L19) | Map of environment/tenant keys to tenant folder IDs. |  |
-| [tenant_log_buckets](outputs.tf#L24) | Map of tenant keys to per-tenant Log Analytics bucket IDs. |  |
-| [tenant_log_sinks](outputs.tf#L31) | Map of tenant keys to folder log sink writer identities. |  |
-| [tenant_project_numbers](outputs.tf#L39) | Map of project keys to created tenant project numbers. |  |
-| [tenant_projects](outputs.tf#L50) | Map of project keys to created tenant project IDs. |  |
-| [tenant_service_accounts](outputs.tf#L61) | Map of tenant automation and workload service accounts. |  |
-| [tenant_siem_pubsub](outputs.tf#L75) | Map of tenant keys to SIEM Pub/Sub topic and sub IDs. |  |
-| [tenant_state_buckets](outputs.tf#L85) | Map of tenant automation state bucket keys to names. |  |
+| [iam_deny_policy_ids](outputs.tf#L19) | Map of environment/tenant keys to IAM Deny policy IDs. |  |
+| [tenant_folders](outputs.tf#L26) | Map of environment/tenant keys to tenant folder IDs. |  |
+| [tenant_log_buckets](outputs.tf#L31) | Map of tenant keys to per-tenant Log Analytics bucket IDs. |  |
+| [tenant_log_sinks](outputs.tf#L38) | Map of tenant keys to folder log sink writer identities. |  |
+| [tenant_project_numbers](outputs.tf#L46) | Map of project keys to created tenant project numbers. |  |
+| [tenant_projects](outputs.tf#L57) | Map of project keys to created tenant project IDs. |  |
+| [tenant_service_accounts](outputs.tf#L68) | Map of tenant automation and workload service accounts. |  |
+| [tenant_siem_pubsub](outputs.tf#L82) | Map of tenant keys to SIEM Pub/Sub topic and sub IDs. |  |
+| [tenant_state_buckets](outputs.tf#L92) | Map of tenant automation state bucket keys to names. |  |
 <!-- END TFDOC -->

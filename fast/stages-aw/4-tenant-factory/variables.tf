@@ -242,6 +242,119 @@ variable "host_project_ids" {
   }
 }
 
+variable "iam_deny_guardrails" {
+  description = "Opt-in IAM v2 Deny baseline guardrails applied to Stage 4 tenant folders. Requires roles/iam.denyAdmin for apply and roles/iam.denyReviewer for read-only plan bound at the organization scope rather than on folders or projects."
+  type = object({
+    enabled                                = optional(bool, false)
+    env_exception_principals               = optional(map(list(string)), {})
+    exception_principals                   = optional(list(string), [])
+    kms_iam_lockdown                       = optional(bool, true)
+    kms_key_destruction                    = optional(bool, true)
+    platform_boundary_exception_principals = optional(list(string), [])
+    sa_impersonation_lockdown              = optional(bool, false)
+    sa_impersonation_tag = optional(object({
+      key   = string
+      value = string
+    }))
+    stage_service_account         = optional(string)
+    tenant_gke_fleet_registration = optional(bool, true)
+    tenant_platform_boundary      = optional(bool, false)
+  })
+  default  = {}
+  nullable = false
+  validation {
+    condition = (
+      !var.iam_deny_guardrails.enabled ||
+      var.iam_deny_guardrails.kms_key_destruction ||
+      var.iam_deny_guardrails.kms_iam_lockdown ||
+      var.iam_deny_guardrails.tenant_gke_fleet_registration ||
+      var.iam_deny_guardrails.sa_impersonation_lockdown ||
+      var.iam_deny_guardrails.tenant_platform_boundary
+    )
+    error_message = join(" ", [
+      "When iam_deny_guardrails.enabled is true, at least one guardrail",
+      "rule toggle must be enabled.",
+    ])
+  }
+  validation {
+    condition = (
+      !var.iam_deny_guardrails.enabled ||
+      length([
+        for p in var.iam_deny_guardrails.exception_principals : p
+        if length(trimspace(p)) > 0
+      ]) > 0 ||
+      try(
+        length(trimspace(var.iam_deny_guardrails.stage_service_account)) > 0,
+        false
+      )
+    )
+    error_message = join(" ", [
+      "When iam_deny_guardrails.enabled is true, either",
+      "stage_service_account or at least one entry in exception_principals",
+      "must be configured to prevent locking Stage 4 out of tenant folders.",
+    ])
+  }
+  validation {
+    condition = (
+      !(
+        var.iam_deny_guardrails.enabled &&
+        var.iam_deny_guardrails.sa_impersonation_lockdown
+      ) ||
+      var.iam_deny_guardrails.sa_impersonation_tag != null
+    )
+    error_message = join(" ", [
+      "When iam_deny_guardrails.enabled and sa_impersonation_lockdown are",
+      "both true, sa_impersonation_tag must be set to prevent an",
+      "unconditional folder-wide actAs lockout.",
+    ])
+  }
+  validation {
+    condition = alltrue([
+      for p in concat(
+        var.iam_deny_guardrails.exception_principals,
+        flatten(values(var.iam_deny_guardrails.env_exception_principals)),
+        var.iam_deny_guardrails.platform_boundary_exception_principals
+      ) : can(regex("^principal(Set)?://[^\\s]+$", p))
+    ])
+    error_message = join(" ", [
+      "Every entry in iam_deny_guardrails exception principals must use a",
+      "non-empty IAM v2 identifier starting with principal:// or",
+      "principalSet://.",
+    ])
+  }
+  validation {
+    condition = (
+      var.iam_deny_guardrails.stage_service_account == null ||
+      can(regex(
+        "^[^@\\s]+@[^@\\s]+\\.iam\\.gserviceaccount\\.com$",
+        coalesce(var.iam_deny_guardrails.stage_service_account, "")
+      ))
+    )
+    error_message = join(" ", [
+      "When set, iam_deny_guardrails.stage_service_account must be a valid",
+      "Google Cloud service account email.",
+    ])
+  }
+  validation {
+    condition = (
+      var.iam_deny_guardrails.sa_impersonation_tag == null || (
+        can(regex(
+          "^[a-z0-9-]+/[a-zA-Z0-9_.-]+$",
+          var.iam_deny_guardrails.sa_impersonation_tag.key
+        )) &&
+        can(regex(
+          "^[a-zA-Z0-9_.-]+$",
+          var.iam_deny_guardrails.sa_impersonation_tag.value
+        ))
+      )
+    )
+    error_message = join(" ", [
+      "When set, iam_deny_guardrails.sa_impersonation_tag must specify a",
+      "valid namespaced tag key (<parent>/<short_name>) and value name.",
+    ])
+  }
+}
+
 variable "kms_keys" {
   description = "Map of CMEK aliases to Cloud KMS crypto key resource IDs."
   type        = map(string)
