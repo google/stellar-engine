@@ -100,16 +100,30 @@ module "env-spoke-vpc" {
 
 output "bootstrap_xml" {
   value = templatefile(var.template, {
-    password_hash            = "hash"
-    ssh_pubkey               = "ssh-rsa key"
-    healthcheck_cidrs        = ["35.191.0.0/16"]
-    iap_cidrs                = ["35.235.240.0/20"]
-    return_routes            = local.ngfw_return_routes
-    lz_gateway_ip            = "%s"
-    min_password_length      = 12
-    timezone                 = "US/Pacific"
-    login_banner             = ""
-    enable_https_healthcheck = false
+    password_hash                 = "hash"
+    ssh_pubkey                    = "ssh-rsa key"
+    healthcheck_cidrs             = ["35.191.0.0/16"]
+    iap_cidrs                     = ["35.235.240.0/20"]
+    return_routes                 = local.ngfw_return_routes
+    lz_gateway_ip                 = "%s"
+    min_password_length           = 12
+    timezone                      = "US/Pacific"
+    login_banner                  = ""
+    enable_https_healthcheck      = false
+    admin_lockout_enabled         = false
+    admin_lockout_failed_attempts = 0
+    admin_lockout_time_minutes    = 0
+    log_default_security_rules    = false
+    syslog_enabled                = false
+    syslog_forward_default_rules  = false
+    syslog_ca_cert                = ""
+    syslog_ca_cert_algorithm      = "RSA"
+    syslog_profile_name           = "syslog-collector"
+    syslog_transport              = "SSL"
+    syslog_port                   = 6514
+    syslog_format                 = "IETF"
+    syslog_server                 = ""
+    syslog_facility               = "LOG_USER"
   })
 }
 """

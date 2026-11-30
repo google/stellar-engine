@@ -481,6 +481,75 @@ variable "ngfw_admin_password_secret" {
   }
 }
 
+variable "ngfw_byol_license" {
+  description = "Regional Secret Manager reference for NGFW BYOL auth code."
+  # Sources the Palo Alto VM-Series BYOL authorization code from a regional
+  # Secret Manager secret instead of inline variables or checked-in files.
+  # Rendered license/authcodes and config/init-cfg.txt contents remain in
+  # Terraform state and the regional bootstrap bucket, so restrict access to
+  # both storage buckets strictly.
+  type = object({
+    project_id = optional(string)
+    location   = optional(string)
+    secret_id  = string
+    version    = optional(string, "latest")
+  })
+  default = null
+  validation {
+    condition = (
+      var.ngfw_byol_license == null
+      ? true
+      : try(
+        can(regex(
+          "^[a-zA-Z0-9_-]{1,255}$",
+          var.ngfw_byol_license.secret_id
+        )) &&
+        !can(regex("^[A-Z][0-9]{7}$", var.ngfw_byol_license.secret_id)),
+        false
+      )
+    )
+    error_message = (
+      "ngfw_byol_license.secret_id must be a Secret Manager ID, not raw code."
+    )
+  }
+  validation {
+    condition = (
+      try(var.ngfw_byol_license.project_id, null) == null
+      ? true
+      : can(regex(
+        "^[a-z][a-z0-9-]{4,28}[a-z0-9]$",
+        var.ngfw_byol_license.project_id
+      ))
+    )
+    error_message = (
+      "ngfw_byol_license.project_id must be null or a valid GCP project ID."
+    )
+  }
+  validation {
+    condition = (
+      try(var.ngfw_byol_license.location, null) == null
+      ? true
+      : can(regex(
+        "^[a-z]+-[a-z]+[0-9]+$",
+        var.ngfw_byol_license.location
+      ))
+    )
+    error_message = (
+      "ngfw_byol_license.location must be null or a valid GCP region."
+    )
+  }
+  validation {
+    condition = (
+      var.ngfw_byol_license == null
+      ? true
+      : can(regex("^(latest|[1-9][0-9]*)$", var.ngfw_byol_license.version))
+    )
+    error_message = (
+      "ngfw_byol_license.version must be latest or a positive integer string."
+    )
+  }
+}
+
 variable "ngfw_health_check" {
   description = "Health check configuration for NGFW managed instance groups and internal load balancers. Defaults to TCP port 22 for backward compatibility; set protocol to HTTPS with port 443 and request_path /unauth/php/health.php for dataplane health probing after adding TCP/443 health check firewall rules on landing and dmz."
   type = object({
@@ -554,12 +623,28 @@ variable "ngfw_ilb_config" {
   }
 }
 
+variable "ngfw_machine_type" {
+  description = "Compute Engine machine type for Palo Alto NGFW instances."
+  type        = string
+  default     = "n2d-standard-4"
+  nullable    = false
+  validation {
+    condition = can(regex("^[a-z][a-z0-9-]+$", var.ngfw_machine_type))
+    error_message = (
+      "ngfw_machine_type must be a valid Compute Engine machine type name."
+    )
+  }
+}
+
 variable "ngfw_stig_config" {
   description = "Optional DISA STIG hardening settings for the Palo Alto NGFW bootstrap XML template. Leave null to keep legacy defaults. FIPS-CC mode requires post-boot CLI or MRT activation rather than bootstrap files."
   type = object({
-    login_banner        = optional(string)
-    min_password_length = optional(number, 16)
-    timezone            = optional(string, "UTC")
+    login_banner                  = optional(string)
+    min_password_length           = optional(number, 16)
+    timezone                      = optional(string, "UTC")
+    admin_lockout_failed_attempts = optional(number, 3)
+    admin_lockout_time_minutes    = optional(number, 15)
+    log_default_security_rules    = optional(bool, true)
   })
   default = null
   validation {
@@ -575,6 +660,214 @@ variable "ngfw_stig_config" {
       trimspace(var.ngfw_stig_config.timezone) != ""
     )
     error_message = "ngfw_stig_config.timezone must be a non-empty timezone string."
+  }
+  validation {
+    condition = (
+      var.ngfw_stig_config == null
+      ? true
+      : (
+        var.ngfw_stig_config.admin_lockout_failed_attempts >= 0 &&
+        var.ngfw_stig_config.admin_lockout_failed_attempts <= 10 &&
+        floor(var.ngfw_stig_config.admin_lockout_failed_attempts) ==
+        var.ngfw_stig_config.admin_lockout_failed_attempts
+      )
+    )
+    error_message = (
+      "admin_lockout_failed_attempts must be an integer between 0 and 10."
+    )
+  }
+  validation {
+    condition = (
+      var.ngfw_stig_config == null
+      ? true
+      : (
+        var.ngfw_stig_config.admin_lockout_time_minutes >= 0 &&
+        var.ngfw_stig_config.admin_lockout_time_minutes <= 60 &&
+        floor(var.ngfw_stig_config.admin_lockout_time_minutes) ==
+        var.ngfw_stig_config.admin_lockout_time_minutes
+      )
+    )
+    error_message = (
+      "admin_lockout_time_minutes must be an integer between 0 and 60."
+    )
+  }
+}
+
+variable "ngfw_syslog_config" {
+  description = "Optional off-box TLS syslog forwarding settings for NGFW."
+  # Configures a shared PAN-OS syslog server profile, system and config log
+  # forwarding, a vsys1 traffic and threat log-forwarding profile, and an
+  # optional CA certificate loaded from regional Secret Manager.
+  type = object({
+    server                = string
+    port                  = optional(number, 6514)
+    transport             = optional(string, "SSL")
+    format                = optional(string, "IETF")
+    facility              = optional(string, "LOG_USER")
+    profile_name          = optional(string, "syslog-collector")
+    ca_cert_algorithm     = optional(string, "RSA")
+    forward_default_rules = optional(bool, true)
+    ca_cert_secret = optional(object({
+      project_id = optional(string)
+      location   = optional(string)
+      secret_id  = string
+      version    = optional(string, "latest")
+    }))
+  })
+  default = null
+  validation {
+    condition = (
+      var.ngfw_syslog_config == null
+      ? true
+      : try(
+        length(var.ngfw_syslog_config.server) > 0 &&
+        length(var.ngfw_syslog_config.server) <= 253 &&
+        !can(regex("[\\s<>&\"']", var.ngfw_syslog_config.server)) &&
+        (
+          can(cidrhost("${var.ngfw_syslog_config.server}/32", 0)) ||
+          can(cidrhost("${var.ngfw_syslog_config.server}/128", 0)) ||
+          (
+            !can(regex("^[0-9.]+$", var.ngfw_syslog_config.server)) &&
+            can(regex(
+              join("", [
+                "^[A-Za-z0-9]([A-Za-z0-9-]{0,61}[A-Za-z0-9])?",
+                "(\\.[A-Za-z0-9]([A-Za-z0-9-]{0,61}[A-Za-z0-9])?)*$",
+              ]),
+              var.ngfw_syslog_config.server
+            ))
+          )
+        ),
+        false
+      )
+    )
+    error_message = (
+      "ngfw_syslog_config.server must be a valid IP address or FQDN."
+    )
+  }
+  validation {
+    condition = (
+      var.ngfw_syslog_config == null
+      ? true
+      : (
+        var.ngfw_syslog_config.port >= 1 &&
+        var.ngfw_syslog_config.port <= 65535 &&
+        floor(var.ngfw_syslog_config.port) == var.ngfw_syslog_config.port
+      )
+    )
+    error_message = (
+      "ngfw_syslog_config.port must be an integer between 1 and 65535."
+    )
+  }
+  validation {
+    condition = (
+      var.ngfw_syslog_config == null
+      ? true
+      : contains(["SSL", "TCP"], var.ngfw_syslog_config.transport)
+    )
+    error_message = "ngfw_syslog_config.transport must be SSL or TCP."
+  }
+  validation {
+    condition = (
+      var.ngfw_syslog_config == null
+      ? true
+      : contains(["IETF", "BSD"], var.ngfw_syslog_config.format)
+    )
+    error_message = "ngfw_syslog_config.format must be IETF or BSD."
+  }
+  validation {
+    condition = (
+      var.ngfw_syslog_config == null
+      ? true
+      : can(regex("^LOG_[A-Z0-9]+$", var.ngfw_syslog_config.facility))
+    )
+    error_message = (
+      "ngfw_syslog_config.facility must match ^LOG_[A-Z0-9]+$."
+    )
+  }
+  validation {
+    condition = (
+      var.ngfw_syslog_config == null
+      ? true
+      : (
+        can(regex(
+          "^[A-Za-z0-9._-]+$",
+          var.ngfw_syslog_config.profile_name
+        )) &&
+        length(var.ngfw_syslog_config.profile_name) <= 31
+      )
+    )
+    error_message = (
+      "ngfw_syslog_config.profile_name must be <= 31 valid PAN-OS chars."
+    )
+  }
+  validation {
+    condition = (
+      var.ngfw_syslog_config == null
+      ? true
+      : contains(["RSA", "ECDSA"], var.ngfw_syslog_config.ca_cert_algorithm)
+    )
+    error_message = (
+      "ngfw_syslog_config.ca_cert_algorithm must be RSA or ECDSA."
+    )
+  }
+  validation {
+    condition = (
+      try(var.ngfw_syslog_config.ca_cert_secret, null) == null
+      ? true
+      : try(
+        can(regex(
+          "^[a-zA-Z0-9_-]{1,255}$",
+          var.ngfw_syslog_config.ca_cert_secret.secret_id
+        )) &&
+        !strcontains(
+          var.ngfw_syslog_config.ca_cert_secret.secret_id,
+          "-----BEGIN"
+        ),
+        false
+      )
+    )
+    error_message = (
+      "ca_cert_secret.secret_id must be a Secret Manager ID, not inline PEM."
+    )
+  }
+  validation {
+    condition = (
+      try(var.ngfw_syslog_config.ca_cert_secret.project_id, null) == null
+      ? true
+      : can(regex(
+        "^[a-z][a-z0-9-]{4,28}[a-z0-9]$",
+        var.ngfw_syslog_config.ca_cert_secret.project_id
+      ))
+    )
+    error_message = (
+      "ca_cert_secret.project_id must be null or a valid GCP project ID."
+    )
+  }
+  validation {
+    condition = (
+      try(var.ngfw_syslog_config.ca_cert_secret.location, null) == null
+      ? true
+      : can(regex(
+        "^[a-z]+-[a-z]+[0-9]+$",
+        var.ngfw_syslog_config.ca_cert_secret.location
+      ))
+    )
+    error_message = (
+      "ca_cert_secret.location must be null or a valid GCP region."
+    )
+  }
+  validation {
+    condition = (
+      try(var.ngfw_syslog_config.ca_cert_secret, null) == null
+      ? true
+      : can(regex(
+        "^(latest|[1-9][0-9]*)$",
+        var.ngfw_syslog_config.ca_cert_secret.version
+      ))
+    )
+    error_message = (
+      "ca_cert_secret.version must be latest or a positive integer string."
+    )
   }
 }
 
