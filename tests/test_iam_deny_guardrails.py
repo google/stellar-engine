@@ -12,7 +12,7 @@
 # See the License for the specific language governing permissions and
 # limitations under the License.
 
-"""Checks opt-in IAM v2 Deny baseline guardrails across Stages 1, 2b, and 3."""
+"""Checks opt-in IAM v2 Deny baseline guardrails across Stages 1 to 4."""
 
 import pathlib
 import re
@@ -22,6 +22,7 @@ _REPO_ROOT = pathlib.Path(__file__).resolve().parents[1]
 _STAGE1_DIR = _REPO_ROOT / "fast/stages-aw/1-resman"
 _STAGE2B_DIR = _REPO_ROOT / "fast/stages-aw/2-networking-b-il5-ngfw"
 _STAGE3_DIR = _REPO_ROOT / "fast/stages-aw/3-security"
+_STAGE4_DIR = _REPO_ROOT / "fast/stages-aw/4-tenant-factory"
 
 # Verified against https://cloud.google.com/iam/docs/deny-permissions-support.
 _VERIFIED_DENY_PERMISSIONS = frozenset(
@@ -209,7 +210,7 @@ def _extract_list_permissions(tf_text, local_name):
 
 class TestIamDenyGuardrails(unittest.TestCase):
     def test_all_stages_default_enabled_to_false(self):
-        for stage_dir in (_STAGE1_DIR, _STAGE2B_DIR, _STAGE3_DIR):
+        for stage_dir in (_STAGE1_DIR, _STAGE2B_DIR, _STAGE3_DIR, _STAGE4_DIR):
             with self.subTest(stage=stage_dir.name):
                 block = _extract_variable_block(
                     stage_dir, "iam_deny_guardrails"
@@ -227,6 +228,7 @@ class TestIamDenyGuardrails(unittest.TestCase):
         )
         stage2b_tf = (_STAGE2B_DIR / "iam-deny.tf").read_text(encoding="utf-8")
         stage3_tf = (_STAGE3_DIR / "iam-deny.tf").read_text(encoding="utf-8")
+        stage4_tf = (_STAGE4_DIR / "iam-deny.tf").read_text(encoding="utf-8")
 
         lists = [
             (
@@ -268,6 +270,36 @@ class TestIamDenyGuardrails(unittest.TestCase):
             (
                 "3-security",
                 _extract_list_permissions(stage3_tf, "_acm_denied_permissions"),
+            ),
+            (
+                "4-tenant-factory-gkehub",
+                _extract_list_permissions(
+                    stage4_tf, "_tenant_gke_fleet_denied_permissions"
+                ),
+            ),
+            (
+                "4-tenant-factory-kms-destroy",
+                _extract_list_permissions(
+                    stage4_tf, "_tenant_kms_destruction_denied_permissions"
+                ),
+            ),
+            (
+                "4-tenant-factory-kms-iam",
+                _extract_list_permissions(
+                    stage4_tf, "_tenant_kms_iam_denied_permissions"
+                ),
+            ),
+            (
+                "4-tenant-factory-sa-impersonation",
+                _extract_list_permissions(
+                    stage4_tf, "_tenant_sa_impersonation_denied_permissions"
+                ),
+            ),
+            (
+                "4-tenant-factory-platform-boundary",
+                _extract_list_permissions(
+                    stage4_tf, "_tenant_platform_boundary_denied_permissions"
+                ),
             ),
         ]
 
@@ -527,8 +559,100 @@ class TestIamDenyGuardrails(unittest.TestCase):
         )
         self.assertNotIn("attribute.repository", iam_deny_tf)
 
+    def test_stage4_enforces_tenant_lockdown_platform_boundary_and_parity(
+        self,
+    ):
+        stage1_tf = (_STAGE1_DIR / "branch-tenants.tf").read_text(
+            encoding="utf-8"
+        )
+        stage4_tf = (_STAGE4_DIR / "iam-deny.tf").read_text(encoding="utf-8")
+        stage4_outputs = (_STAGE4_DIR / "outputs.tf").read_text(
+            encoding="utf-8"
+        )
+        vars_block = _extract_variable_block(_STAGE4_DIR, "iam_deny_guardrails")
+        readme = (_STAGE4_DIR / "README.md").read_text(encoding="utf-8")
+
+        self.assertIn(
+            'resource "google_iam_deny_policy" "tenant_baseline_lockdown"',
+            stage4_tf,
+        )
+        self.assertIn('name         = "tenant-baseline-lockdown"', stage4_tf)
+        self.assertIn(
+            '"cloudresourcemanager.googleapis.com/folders/${folder_num}"',
+            stage4_tf,
+        )
+        self.assertIn('output "iam_deny_policy_ids"', stage4_outputs)
+        # roles/iam.denyAdmin and roles/iam.denyReviewer are org-scoped only.
+        self.assertNotIn('"roles/iam.denyAdmin"', stage4_tf)
+        self.assertNotIn('"roles/iam.denyReviewer"', stage4_tf)
+
+        # Exact Stage 1 permission parity for all shared tenant guardrail lists.
+        for local_name in (
+            "_tenant_kms_destruction_denied_permissions",
+            "_tenant_kms_iam_denied_permissions",
+            "_tenant_gke_fleet_denied_permissions",
+            "_tenant_sa_impersonation_denied_permissions",
+        ):
+            with self.subTest(local_name=local_name):
+                self.assertEqual(
+                    _extract_list_permissions(stage4_tf, local_name),
+                    _extract_list_permissions(stage1_tf, local_name),
+                )
+
+        pb_perms = _extract_list_permissions(
+            stage4_tf, "_tenant_platform_boundary_denied_permissions"
+        )
+        self.assertEqual(len(pb_perms), 44)
+        self.assertEqual(
+            [
+                p
+                for p in pb_perms
+                if p.startswith("cloudbilling.googleapis.com/")
+            ],
+            [],
+        )
+        self.assertNotIn(
+            "cloudresourcemanager.googleapis.com/projects.setIamPolicy",
+            pb_perms,
+        )
+
+        # Safe defaults, lockout prevention, and all-rules-false rejection.
+        self.assertRegex(
+            vars_block,
+            r"kms_key_destruction\s*=\s*optional\(bool,\s*true\)",
+        )
+        self.assertRegex(
+            vars_block,
+            r"kms_iam_lockdown\s*=\s*optional\(bool,\s*true\)",
+        )
+        self.assertRegex(
+            vars_block,
+            r"tenant_gke_fleet_registration\s*=\s*optional\(bool,\s*true\)",
+        )
+        self.assertRegex(
+            vars_block,
+            r"sa_impersonation_lockdown\s*=\s*optional\(bool,\s*false\)",
+        )
+        self.assertRegex(
+            vars_block,
+            r"tenant_platform_boundary\s*=\s*optional\(bool,\s*false\)",
+        )
+        self.assertIn(
+            "var.iam_deny_guardrails.sa_impersonation_tag != null",
+            vars_block,
+        )
+        self.assertIn(
+            "trimspace(var.iam_deny_guardrails.stage_service_account)",
+            vars_block,
+        )
+        self.assertIn("distinct(concat(", stage4_tf)
+        self.assertIn("/type/ServiceAgent", stage4_tf)
+        self.assertNotIn("attribute.repository", stage4_tf)
+        self.assertIn("tenant_platform_boundary", readme)
+        self.assertIn("platform_boundary_exception_principals", readme)
+
     def test_readmes_document_guardrails_and_deny_admin_prerequisite(self):
-        for stage_dir in (_STAGE1_DIR, _STAGE2B_DIR, _STAGE3_DIR):
+        for stage_dir in (_STAGE1_DIR, _STAGE2B_DIR, _STAGE3_DIR, _STAGE4_DIR):
             with self.subTest(stage=stage_dir.name):
                 readme = (stage_dir / "README.md").read_text(encoding="utf-8")
                 vars_block = _extract_variable_block(
@@ -544,9 +668,13 @@ class TestIamDenyGuardrails(unittest.TestCase):
                 self.assertIn("roles/iam.denyReviewer", vars_block)
                 self.assertIn("organization scope", vars_block)
 
-        stage1_readme = (_STAGE1_DIR / "README.md").read_text(encoding="utf-8")
-        self.assertIn("-parallelism=1", stage1_readme)
-        self.assertIn("5 Read", stage1_readme)
+        for stage_dir in (_STAGE1_DIR, _STAGE4_DIR):
+            with self.subTest(quota_doc=stage_dir.name):
+                stage_readme = (stage_dir / "README.md").read_text(
+                    encoding="utf-8"
+                )
+                self.assertIn("-parallelism=1", stage_readme)
+                self.assertIn("5 Read", stage_readme)
 
 
 if __name__ == "__main__":
