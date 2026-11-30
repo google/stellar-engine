@@ -1,0 +1,29 @@
+# Copyright 2026 Google LLC
+#
+# Licensed under the Apache License, Version 2.0 (the "License");
+# you may not use this file except in compliance with the License.
+# You may obtain a copy of the License at
+#
+#     https://www.apache.org/licenses/LICENSE-2.0
+#
+# Unless required by applicable law or agreed to in writing, software
+# distributed under the License is distributed on an "AS IS" BASIS,
+# WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+# See the License for the specific language governing permissions and
+# limitations under the License.
+
+# Denies workload log sinks that intercept child logs or route logs outside
+# Cloud Logging buckets, BigQuery, or Pub/Sub. Attach to workload or tenant
+# folders rather than the organization root because platform sinks may target
+# Cloud Storage buckets or use interceptChildren for central routing.
+
+custom.loggingRestrictTenantSinkDestinations:
+  display_name: Restrict Cloud Logging sink destinations
+  description: Denies log sinks that intercept child logs or route logs outside Cloud Logging buckets, BigQuery, or Pub/Sub.
+  action_type: DENY
+  resource_types:
+    - logging.googleapis.com/LogSink
+  method_types:
+    - CREATE
+    - UPDATE
+  condition: "resource.interceptChildren == true || !(resource.destination.startsWith('logging.googleapis.com/') || resource.destination.startsWith('bigquery.googleapis.com/') || resource.destination.startsWith('pubsub.googleapis.com/'))"
