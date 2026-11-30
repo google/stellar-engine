@@ -21,6 +21,7 @@ Stage 0 enables organization-level Google Cloud capabilities that require broad 
   - [Group names](#group-names)
   - [IAM bindings](#iam-bindings)
   - [Tenant separation-of-duties custom roles](#tenant-separation-of-duties-custom-roles)
+  - [Multi-enclave custom role passthrough](#multi-enclave-custom-role-passthrough)
   - [Log sinks](#log-sinks)
     - [Tiered SIEM export](#tiered-siem-export)
   - [Naming convention](#naming-convention)
@@ -40,6 +41,9 @@ Stage 0 bootstraps Assured Workloads, automation projects, service accounts, and
 ### Assured Workloads
 
 Stage 0 provisions the top-level [Assured Workloads](https://cloud.google.com/security/products/assured-workloads) folder so every downstream folder, project, and workload stays within the selected compliance regime.
+
+- Set optional `assured_workloads.provisioned_resources_parent` in `folders/<id>` format to place the Assured Workloads consumer folder (or the non-AW fallback folder under `COMPLIANCE_REGIME_UNSPECIFIED`) beneath an existing delegated parent folder instead of the organization root.
+- Stage 0 normalizes `assured_workloads.location` to lowercase before calling the Assured Workloads API and exporting `0-bootstrap.auto.tfvars.json`.
 
 ### User groups
 
@@ -90,7 +94,7 @@ Stage 0 supports three billing account models:
 
 See [Stage deployment](#2-stage-deployment) for prerequisites and setup steps.
 
-Because Cloud Billing export to BigQuery is not configurable via API, enable export to the Stage 0 `billing_export` BigQuery dataset manually in the Cloud Console by following the [BigQuery billing export guide](https://cloud.google.com/billing/docs/how-to/export-data-bigquery-setup#enable-bq-export).
+Because Cloud Billing export to BigQuery is not configurable via API, enable export to the Stage 0 `billing_export` BigQuery dataset manually in the Cloud Console by following the [BigQuery billing export guide](https://cloud.google.com/billing/docs/how-to/export-data-bigquery-setup#enable-bq-export). In org-level billing mode, Stage 0 encrypts `billing_export` with CMEK (defaulting to the Stage 0 logging KMS key in `regions.primary`, or an optional regional `billing_kms_key`) and grants `roles/cloudkms.cryptoKeyEncrypterDecrypter` to the billing export project's BigQuery encryption service agent.
 
 #### Billing budgets
 
@@ -109,7 +113,7 @@ Set the optional `monitoring_project` variable to create a central Cloud Monitor
 - The project deprivileges its default service account, applies a deletion lien, coalesces `monitoring_project.deletion_policy` to `project_deletion_policies.monitoring` (`DELETE` by default so Terraform can destroy or disable the project cleanly after removing its lien), and enables only `monitoring.googleapis.com` and `logging.googleapis.com`.
 - Project IAM grants `roles/owner` to the bootstrap service account (plus `bootstrap_user` during the initial bootstrap pass) and `roles/viewer` to the read-only bootstrap service account.
 - When `scope_core_projects` stays `true`, Stage 0 enables `monitoring.googleapis.com` on the core Stage 0 projects and attaches the automation, log export, and optional billing export projects to the metrics scope alongside any additional project IDs listed in `monitored_projects`. Scoping external projects through `monitoring_project.monitored_projects` requires granting `roles/monitoring.metricsScopesAdmin` to `automation-tf-bootstrap-sa` on those projects.
-- Stage 0 exports the scoping project ID through the `monitoring_project_id` and `project_ids.monitoring` Terraform outputs without modifying `0-bootstrap.auto.tfvars.json`.
+- Stage 0 exports the scoping project details (`project_id` and `project_number`, or `null` when disabled) under `monitoring` in `0-bootstrap.auto.tfvars.json` and the `monitoring` output, alongside `monitoring_project_id` and `project_ids.monitoring`.
 
 ```hcl
 monitoring_project = {
@@ -217,6 +221,10 @@ Stage 0 fails the plan when a role from `custom_roles` or `factories_config.cust
 
 Note that `tenantProjectAdmin` treats a tenant project as a single trust-tier boundary; isolate workloads with distinct blast-radius or sensitivity requirements into separate tenant projects, and grant `roles/iam.serviceAccountUser` directly on specific workload service accounts when deployments attach a service account because `tenantProjectAdmin` omits project-wide `iam.serviceAccounts.actAs`. `tenantProjectAdmin` also omits `compute.instances.setTags`, which Compute Engine checks both when changing tags and when creating an instance with network tags, because network tags select Shared VPC firewall rules (such as the Stage 2b sample rules that match the `nva` and `bastion` tags); network administrators apply any required network tags, and host firewall rules should prefer service account or secure tag targets. Bind `tagEditor` on **both** the target tenant project or folder and the allowed `TagValue` resource(s) (never at the organization level or on restricted policy-exception tag values) so tag binding operations satisfy both resource-side `*.createTagBinding` checks and tag-side `resourcemanager.tagValueBindings.create` checks without allowing cross-tenant tag changes.
 
+### Multi-enclave custom role passthrough
+
+When `deploy_org_resources.custom_roles` is `false` (for example in a per-enclave bootstrap sharing organization custom roles created once by a root bootstrap), pass the pre-existing `key => organizations/<id>/roles/<role_id>` map through `existing_custom_roles`. Stage 0 binds matching passthrough roles on folder or organization IAM where applicable and exports the map in `custom_roles` and `0-bootstrap.auto.tfvars.json` so Stage 1 through Stage 4 keep least-privilege custom roles and `$custom_roles:<key>` references instead of falling back to predefined roles. Leaving `existing_custom_roles` empty preserves the default `null` export in `0-bootstrap.auto.tfvars.json`.
+
 ### Log sinks
 
 Customize organization-level log exports through the `log_sinks` variable to add sinks with custom filters, sink-level `exclusions`, or Pub/Sub pull `subscriptions`, and route logs to Cloud Logging buckets, BigQuery datasets, Cloud Storage buckets, or Pub/Sub topics.
@@ -253,6 +261,7 @@ Set the optional `siem_export` variable to provision multi-tier, multi-region Pu
 - When `manage_kms_iam` stays `true`, Stage 0 grants `roles/cloudkms.cryptoKeyEncrypterDecrypter` to the log-export Pub/Sub service agent on each CryptoKey in `siem_export.kms_keys`, which requires Stage 0's automation service account to hold KMS IAM permissions on external keys; set `manage_kms_iam = false` when those key bindings are managed externally.
 - Each tier creates one pull subscription per region with `roles/pubsub.subscriber` bound only at the subscription level to the principals listed in `subscribers`.
 - Cloud Logging sink writer identities receive `roles/pubsub.publisher` on their destination topics automatically from the provider response.
+- Stage 0 exports created SIEM Pub/Sub topic IDs keyed by `"${tier}-${region}"` under `logging.siem_topics` in `0-bootstrap.auto.tfvars.json` alongside the `siem_export` output.
 
 ```hcl
 siem_export = {
@@ -294,7 +303,7 @@ Customize resource naming tokens according to scope:
 
 Import Stage 0 projects and the Assured Workloads workload when an administrator provisions them ahead of time, such as when only a human principal holds billing linkage permissions.
 
-- The workload resource ignores changes to `billing_account` and `resource_settings` because the Assured Workloads API does not return those fields on read.
+- The workload resource ignores changes to `billing_account`, `provisioned_resources_parent`, and `resource_settings` because the Assured Workloads API does not return those fields on read.
 - Pre-create the workload with the billing account, regime, and location matching `google_assured_workloads_workload.primary`.
 - Configure a `CONSUMER_FOLDER` resource setting named `StellarEngine-<prefix>` and enable violation notifications on the workload.
 - Import the workload into `google_assured_workloads_workload.primary[0]` using `organizations/<organization_id>/locations/<location>/workloads/<workload_id>`.
@@ -412,62 +421,65 @@ Use `deploy_org_resources` when sharing a Google Cloud organization across multi
 | name | description | type | required | default |
 |---|---|:---:|:---:|:---:|
 | [alert_email](variables.tf#L17) | Email to receive log alerts. | <code>string</code> | ✓ |  |
-| [billing_account](variables.tf#L35) | Billing account id. If billing account is not part of the same org set `is_org_level` to `false`. To disable handling of billing IAM roles set `no_iam` to `true`. | <code>object&#40;&#123;&#8230;&#125;&#41;</code> | ✓ |  |
-| [bootstrap_project](variables.tf#L63) | Bootstrap project ID. | <code>string</code> | ✓ |  |
-| [organization](variables.tf#L457) | Organization details. | <code>object&#40;&#123;&#8230;&#125;&#41;</code> | ✓ |  |
-| [prefix](variables.tf#L472) | Prefix used for resources that need unique names. Use 7 characters or less. | <code>string</code> | ✓ |  |
+| [billing_account](variables.tf#L46) | Billing account id. If billing account is not part of the same org set `is_org_level` to `false`. To disable handling of billing IAM roles set `no_iam` to `true`. | <code>object&#40;&#123;&#8230;&#125;&#41;</code> | ✓ |  |
+| [bootstrap_project](variables.tf#L94) | Bootstrap project ID. | <code>string</code> | ✓ |  |
+| [organization](variables.tf#L511) | Organization details. | <code>object&#40;&#123;&#8230;&#125;&#41;</code> | ✓ |  |
+| [prefix](variables.tf#L526) | Prefix used for resources that need unique names. Use 7 characters or less. | <code>string</code> | ✓ |  |
 | [assured_workloads](variables.tf#L22) | Configuration for Assured Workloads. | <code>object&#40;&#123;&#8230;&#125;&#41;</code> |  | <code>&#123;&#8230;&#125;</code> |
-| [billing_budget_amount](variables.tf#L45) | Optional Budget configuration for the AW folder. Includes amount and optional threshold rules (defaults to 0.5, 0.75, 0.9). If null, no budget will be created. | <code>object&#40;&#123;&#8230;&#125;&#41;</code> |  | <code>null</code> |
-| [billing_override](variables.tf#L54) | Optional billing override configuration. If set, disables service account impersonation for project billing linkage and runs under the user account using the specified quota projects. | <code>object&#40;&#123;&#8230;&#125;&#41;</code> |  | <code>null</code> |
-| [bootstrap_user](variables.tf#L68) | Email of the nominal user running this stage for the first time. | <code>string</code> |  | <code>null</code> |
-| [cicd_repositories](variables.tf#L74) | CI/CD repository configuration. Identity providers reference keys in the `federated_identity_providers` variable. Set to null to disable, or set individual repositories to null if not needed. | <code>object&#40;&#123;&#8230;&#125;&#41;</code> |  | <code>null</code> |
-| [custom_roles](variables.tf#L141) | Map of role names => list of permissions to additionally create at the organization level. | <code>map&#40;list&#40;string&#41;&#41;</code> |  | <code>&#123;&#125;</code> |
-| [deploy_org_resources](variables.tf#L148) | Selective control for deploying organization-level resources. | <code>object&#40;&#123;&#8230;&#125;&#41;</code> |  | <code>&#123;&#125;</code> |
-| [enable_tenant_sod_roles](variables.tf#L163) | Create optional organization-level separation-of-duties custom roles for tenant operations from data/custom-roles-sod when deploy_org_resources.custom_roles is true. | <code>bool</code> |  | <code>false</code> |
-| [env](variables.tf#L170) | Short environment identifier combined with prefix for globally unique resource names. | <code>string</code> |  | <code>&#34;prod&#34;</code> |
-| [essential_contacts](variables.tf#L181) | Email or map of emails to notification category lists used for essential contacts, unset if null or empty. | <code>any</code> |  | <code>&#123;&#125;</code> |
-| [factories_config](variables.tf#L195) | Configuration for the resource factories or external data. | <code>object&#40;&#123;&#8230;&#125;&#41;</code> |  | <code>&#123;&#125;</code> |
-| [fast_features](variables.tf#L207) | Selective control for top-level FAST features. | <code>object&#40;&#123;&#8230;&#125;&#41;</code> |  | <code>&#123;&#125;</code> |
-| [federated_identity_providers](variables.tf#L222) | Workload Identity Federation providers. | <code>map&#40;object&#40;&#123;&#8230;&#125;&#41;&#41;</code> |  | <code>&#123;&#125;</code> |
-| [force_destroy](variables.tf#L256) | Toggles force_destroy for GCS buckets. | <code>bool</code> |  | <code>false</code> |
-| [groups](variables.tf#L262) | Group names or IAM-format principals to grant organization-level permissions. If just the name is provided, the 'group:' principal and organization domain are interpolated. | <code>object&#40;&#123;&#8230;&#125;&#41;</code> |  | <code>&#123;&#125;</code> |
-| [iam](variables.tf#L278) | Organization-level custom IAM settings in role => [principal] format. | <code>map&#40;list&#40;string&#41;&#41;</code> |  | <code>&#123;&#125;</code> |
-| [iam_bindings_additive](variables.tf#L285) | Organization-level custom additive IAM bindings. Keys are arbitrary. | <code>map&#40;object&#40;&#123;&#8230;&#125;&#41;&#41;</code> |  | <code>&#123;&#125;</code> |
-| [iam_by_principals](variables.tf#L300) | Authoritative IAM binding in {PRINCIPAL => [ROLES]} format. Principals need to be statically defined to avoid cycle errors. Merged internally with the `iam` variable. | <code>map&#40;list&#40;string&#41;&#41;</code> |  | <code>&#123;&#125;</code> |
-| [kms_protection_level](variables.tf#L307) | KMS protection level. | <code>string</code> |  | <code>null</code> |
-| [locations](variables.tf#L318) | Optional locations for GCS, BigQuery, and logging buckets created here. | <code>object&#40;&#123;&#8230;&#125;&#41;</code> |  | <code>&#123;&#125;</code> |
-| [log_sinks](variables.tf#L334) | Org-level log sinks, in name => {type, filter, exclusions, subscriptions} format. Valid types: 'logging' (routes to Cloud Logging bucket with 365-day default retention), 'pubsub' (routes to Pub/Sub topic with 7-day default retention; requires an active consumer to avoid log loss), 'storage' (routes to GCS bucket), 'bigquery' (routes to BigQuery dataset). | <code>map&#40;object&#40;&#123;&#8230;&#125;&#41;&#41;</code> |  | <code>&#123;&#8230;&#125;</code> |
-| [logging_bucket_retention](variables.tf#L401) | Retention period (in days) for the Cloud Logging buckets created for organization log exports. | <code>number</code> |  | <code>365</code> |
-| [logging_kms_key](variables.tf#L407) | value of the KMS key used for logging. | <code>string</code> |  | <code>null</code> |
-| [monitoring_project](variables.tf#L413) | Optional central Cloud Monitoring scoping project configuration. Set to null to disable. | <code>object&#40;&#123;&#8230;&#125;&#41;</code> |  | <code>null</code> |
-| [org_policies_config](variables.tf#L439) | Organization policies customization. | <code>object&#40;&#123;&#8230;&#125;&#41;</code> |  | <code>&#123;&#125;</code> |
-| [outputs_location](variables.tf#L466) | Enable writing provider, tfvars and CI/CD workflow files to local filesystem. Leave null to disable. | <code>string</code> |  | <code>null</code> |
-| [project_deletion_policies](variables.tf#L481) | Deletion policy of each Stage 0 project. Use ABANDON for projects that you create outside Terraform and import, so terraform destroy leaves them in place. | <code>object&#40;&#123;&#8230;&#125;&#41;</code> |  | <code>&#123;&#125;</code> |
-| [project_parent_ids](variables.tf#L500) | Optional parents for projects created here in folders/nnnnnnn format. Null values will use the organization as parent. | <code>object&#40;&#123;&#8230;&#125;&#41;</code> |  | <code>&#123;&#125;</code> |
-| [regime_mapping](variables.tf#L512) | Mapping of compliance regime names to short codes. | <code>map&#40;string&#41;</code> |  | <code>&#123;&#8230;&#125;</code> |
-| [regions](variables.tf#L545) | Region definitions. Must be specified in terraform.tfvars. Example: us-east4 for FedRAMP High compliance. | <code>object&#40;&#123;&#8230;&#125;&#41;</code> |  | <code>&#123;&#8230;&#125;</code> |
-| [siem_export](variables.tf#L556) | Optional multi-tier, multi-region Pub/Sub SIEM log export configuration. Set to null to disable. | <code>object&#40;&#123;&#8230;&#125;&#41;</code> |  | <code>null</code> |
-| [workforce_identity_pool](variables.tf#L667) | Workforce Identity Federation pool configuration. | <code>object&#40;&#123;&#8230;&#125;&#41;</code> |  | <code>null</code> |
+| [billing_budget_amount](variables.tf#L56) | Optional Budget configuration for the AW folder. Includes amount and optional threshold rules (defaults to 0.5, 0.75, 0.9). If null, no budget will be created. | <code>object&#40;&#123;&#8230;&#125;&#41;</code> |  | <code>null</code> |
+| [billing_kms_key](variables.tf#L65) | Optional Cloud KMS CryptoKey ID for the billing export BigQuery dataset. Defaults to the Stage 0 logging KMS key in regions.primary. | <code>string</code> |  | <code>null</code> |
+| [billing_override](variables.tf#L85) | Optional billing override configuration. If set, disables service account impersonation for project billing linkage and runs under the user account using the specified quota projects. | <code>object&#40;&#123;&#8230;&#125;&#41;</code> |  | <code>null</code> |
+| [bootstrap_user](variables.tf#L99) | Email of the nominal user running this stage for the first time. | <code>string</code> |  | <code>null</code> |
+| [cicd_repositories](variables.tf#L105) | CI/CD repository configuration. Identity providers reference keys in the `federated_identity_providers` variable. Set to null to disable, or set individual repositories to null if not needed. | <code>object&#40;&#123;&#8230;&#125;&#41;</code> |  | <code>null</code> |
+| [custom_roles](variables.tf#L172) | Map of role names => list of permissions to additionally create at the organization level. | <code>map&#40;list&#40;string&#41;&#41;</code> |  | <code>&#123;&#125;</code> |
+| [deploy_org_resources](variables.tf#L179) | Selective control for deploying organization-level resources. | <code>object&#40;&#123;&#8230;&#125;&#41;</code> |  | <code>&#123;&#125;</code> |
+| [enable_tenant_sod_roles](variables.tf#L194) | Create optional organization-level separation-of-duties custom roles for tenant operations from data/custom-roles-sod when deploy_org_resources.custom_roles is true. | <code>bool</code> |  | <code>false</code> |
+| [env](variables.tf#L201) | Short environment identifier combined with prefix for globally unique resource names. | <code>string</code> |  | <code>&#34;prod&#34;</code> |
+| [essential_contacts](variables.tf#L212) | Email or map of emails to notification category lists used for essential contacts, unset if null or empty. | <code>any</code> |  | <code>&#123;&#125;</code> |
+| [existing_custom_roles](variables.tf#L226) | Pre-existing organization custom role IDs in key => organizations/<id>/roles/<role_id> format passed through when deploy_org_resources.custom_roles is false. | <code>map&#40;string&#41;</code> |  | <code>&#123;&#125;</code> |
+| [factories_config](variables.tf#L249) | Configuration for the resource factories or external data. | <code>object&#40;&#123;&#8230;&#125;&#41;</code> |  | <code>&#123;&#125;</code> |
+| [fast_features](variables.tf#L261) | Selective control for top-level FAST features. | <code>object&#40;&#123;&#8230;&#125;&#41;</code> |  | <code>&#123;&#125;</code> |
+| [federated_identity_providers](variables.tf#L276) | Workload Identity Federation providers. | <code>map&#40;object&#40;&#123;&#8230;&#125;&#41;&#41;</code> |  | <code>&#123;&#125;</code> |
+| [force_destroy](variables.tf#L310) | Toggles force_destroy for GCS buckets. | <code>bool</code> |  | <code>false</code> |
+| [groups](variables.tf#L316) | Group names or IAM-format principals to grant organization-level permissions. If just the name is provided, the 'group:' principal and organization domain are interpolated. | <code>object&#40;&#123;&#8230;&#125;&#41;</code> |  | <code>&#123;&#125;</code> |
+| [iam](variables.tf#L332) | Organization-level custom IAM settings in role => [principal] format. | <code>map&#40;list&#40;string&#41;&#41;</code> |  | <code>&#123;&#125;</code> |
+| [iam_bindings_additive](variables.tf#L339) | Organization-level custom additive IAM bindings. Keys are arbitrary. | <code>map&#40;object&#40;&#123;&#8230;&#125;&#41;&#41;</code> |  | <code>&#123;&#125;</code> |
+| [iam_by_principals](variables.tf#L354) | Authoritative IAM binding in {PRINCIPAL => [ROLES]} format. Principals need to be statically defined to avoid cycle errors. Merged internally with the `iam` variable. | <code>map&#40;list&#40;string&#41;&#41;</code> |  | <code>&#123;&#125;</code> |
+| [kms_protection_level](variables.tf#L361) | KMS protection level. | <code>string</code> |  | <code>null</code> |
+| [locations](variables.tf#L372) | Optional locations for GCS, BigQuery, and logging buckets created here. | <code>object&#40;&#123;&#8230;&#125;&#41;</code> |  | <code>&#123;&#125;</code> |
+| [log_sinks](variables.tf#L388) | Org-level log sinks, in name => {type, filter, exclusions, subscriptions} format. Valid types: 'logging' (routes to Cloud Logging bucket with 365-day default retention), 'pubsub' (routes to Pub/Sub topic with 7-day default retention; requires an active consumer to avoid log loss), 'storage' (routes to GCS bucket), 'bigquery' (routes to BigQuery dataset). | <code>map&#40;object&#40;&#123;&#8230;&#125;&#41;&#41;</code> |  | <code>&#123;&#8230;&#125;</code> |
+| [logging_bucket_retention](variables.tf#L455) | Retention period (in days) for the Cloud Logging buckets created for organization log exports. | <code>number</code> |  | <code>365</code> |
+| [logging_kms_key](variables.tf#L461) | value of the KMS key used for logging. | <code>string</code> |  | <code>null</code> |
+| [monitoring_project](variables.tf#L467) | Optional central Cloud Monitoring scoping project configuration. Set to null to disable. | <code>object&#40;&#123;&#8230;&#125;&#41;</code> |  | <code>null</code> |
+| [org_policies_config](variables.tf#L493) | Organization policies customization. | <code>object&#40;&#123;&#8230;&#125;&#41;</code> |  | <code>&#123;&#125;</code> |
+| [outputs_location](variables.tf#L520) | Enable writing provider, tfvars and CI/CD workflow files to local filesystem. Leave null to disable. | <code>string</code> |  | <code>null</code> |
+| [project_deletion_policies](variables.tf#L535) | Deletion policy of each Stage 0 project. Use ABANDON for projects that you create outside Terraform and import, so terraform destroy leaves them in place. | <code>object&#40;&#123;&#8230;&#125;&#41;</code> |  | <code>&#123;&#125;</code> |
+| [project_parent_ids](variables.tf#L554) | Optional parents for projects created here in folders/nnnnnnn format. Null values will use the organization as parent. | <code>object&#40;&#123;&#8230;&#125;&#41;</code> |  | <code>&#123;&#125;</code> |
+| [regime_mapping](variables.tf#L566) | Mapping of compliance regime names to short codes. | <code>map&#40;string&#41;</code> |  | <code>&#123;&#8230;&#125;</code> |
+| [regions](variables.tf#L599) | Region definitions. Must be specified in terraform.tfvars. Example: us-east4 for FedRAMP High compliance. | <code>object&#40;&#123;&#8230;&#125;&#41;</code> |  | <code>&#123;&#8230;&#125;</code> |
+| [siem_export](variables.tf#L610) | Optional multi-tier, multi-region Pub/Sub SIEM log export configuration. Set to null to disable. | <code>object&#40;&#123;&#8230;&#125;&#41;</code> |  | <code>null</code> |
+| [workforce_identity_pool](variables.tf#L721) | Workforce Identity Federation pool configuration. | <code>object&#40;&#123;&#8230;&#125;&#41;</code> |  | <code>null</code> |
 
 ## Outputs
 
 | name | description | sensitive |
 |---|---|:---:|
-| [alert_email](outputs.tf#L133) | Email to receive log alerts. |  |
-| [assured_workload](outputs.tf#L138) | Assured Workload folder for the deployment. |  |
-| [automation](outputs.tf#L143) | Automation resources. |  |
-| [billing_dataset](outputs.tf#L148) | BigQuery dataset prepared for billing export. |  |
-| [cicd_repositories](outputs.tf#L153) | CI/CD repository configurations. |  |
-| [common_services_folder](outputs.tf#L165) | Common services folder where non-tenant related resources should be kept. |  |
-| [custom_roles](outputs.tf#L170) | Organization-level custom roles. |  |
-| [kms_protection_level](outputs.tf#L175) | KMS protection level. |  |
-| [monitoring_project_id](outputs.tf#L180) | Central Cloud Monitoring scoping project ID, or null when disabled. |  |
-| [outputs_bucket](outputs.tf#L185) | GCS bucket where generated output files are stored. |  |
-| [project_ids](outputs.tf#L190) | Projects created by this stage. |  |
-| [providers](outputs.tf#L201) | Terraform provider files for this stage and dependent stages. | ✓ |
-| [service_accounts](outputs.tf#L208) | Automation service accounts created by this stage. |  |
-| [siem_export](outputs.tf#L216) | Tiered regional SIEM Pub/Sub topic and subscription IDs. |  |
-| [tfvars](outputs.tf#L236) | Terraform variable files for the following stages. | ✓ |
-| [workforce_identity_pool](outputs.tf#L242) | Workforce Identity Federation pool. |  |
-| [workload_identity_pool](outputs.tf#L251) | Workload Identity Federation pool and providers. |  |
+| [alert_email](outputs.tf#L154) | Email to receive log alerts. |  |
+| [assured_workload](outputs.tf#L159) | Assured Workload folder for the deployment. |  |
+| [automation](outputs.tf#L164) | Automation resources. |  |
+| [billing_dataset](outputs.tf#L169) | BigQuery dataset prepared for billing export. |  |
+| [cicd_repositories](outputs.tf#L174) | CI/CD repository configurations. |  |
+| [common_services_folder](outputs.tf#L186) | Common services folder where non-tenant related resources should be kept. |  |
+| [custom_roles](outputs.tf#L191) | Organization-level custom roles. |  |
+| [kms_protection_level](outputs.tf#L196) | KMS protection level. |  |
+| [monitoring](outputs.tf#L201) | Central Cloud Monitoring scoping project details, or null when disabled. |  |
+| [monitoring_project_id](outputs.tf#L206) | Central Cloud Monitoring scoping project ID, or null when disabled. |  |
+| [outputs_bucket](outputs.tf#L211) | GCS bucket where generated output files are stored. |  |
+| [project_ids](outputs.tf#L216) | Projects created by this stage. |  |
+| [providers](outputs.tf#L227) | Terraform provider files for this stage and dependent stages. | ✓ |
+| [service_accounts](outputs.tf#L234) | Automation service accounts created by this stage. |  |
+| [siem_export](outputs.tf#L242) | Tiered regional SIEM Pub/Sub topic and subscription IDs. |  |
+| [tfvars](outputs.tf#L262) | Terraform variable files for the following stages. | ✓ |
+| [workforce_identity_pool](outputs.tf#L268) | Workforce Identity Federation pool. |  |
+| [workload_identity_pool](outputs.tf#L277) | Workload Identity Federation pool and providers. |  |
 <!-- END TFDOC -->
