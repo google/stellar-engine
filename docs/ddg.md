@@ -322,7 +322,7 @@ alert_email = "<alert_email>"
 - Migrate the state from local to remote using
   - `terraform init --migrate-state`
   - Type `yes` when prompted
-- Run `./import.sh` 
+- Run `./import.sh <organization_id>` (passing the organization ID avoids failures when your account can view multiple GCP organizations; when `deploy_org_resources.org_policies = false`, `import.sh` detects folder mode and imports folder-level policies into `module.root-folder-config[0]` while skipping org-only constraints)
 - Apply Terraform one more time before moving on to the next stage via
   `terraform apply`
   - Type `yes` when prompted
