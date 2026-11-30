@@ -279,17 +279,19 @@ variable "groups" {
 variable "iam_deny_guardrails" {
   description = "Opt-in IAM v2 Deny baseline guardrails applied to tenant folders. Requires roles/iam.denyAdmin for apply and roles/iam.denyReviewer for read-only plan bound at the organization scope rather than on folders or projects."
   type = object({
-    enabled                   = optional(bool, false)
-    env_exception_principals  = optional(map(list(string)), {})
-    exception_principals      = optional(list(string), [])
-    kms_iam_lockdown          = optional(bool, true)
-    kms_key_destruction       = optional(bool, true)
-    sa_impersonation_lockdown = optional(bool, false)
+    enabled                                = optional(bool, false)
+    env_exception_principals               = optional(map(list(string)), {})
+    exception_principals                   = optional(list(string), [])
+    kms_iam_lockdown                       = optional(bool, true)
+    kms_key_destruction                    = optional(bool, true)
+    platform_boundary_exception_principals = optional(list(string), [])
+    sa_impersonation_lockdown              = optional(bool, false)
     sa_impersonation_tag = optional(object({
       key   = string
       value = string
     }))
     tenant_gke_fleet_registration = optional(bool, true)
+    tenant_platform_boundary      = optional(bool, false)
   })
   default  = {}
   nullable = false
@@ -307,7 +309,8 @@ variable "iam_deny_guardrails" {
     condition = alltrue([
       for p in concat(
         var.iam_deny_guardrails.exception_principals,
-        flatten(values(var.iam_deny_guardrails.env_exception_principals))
+        flatten(values(var.iam_deny_guardrails.env_exception_principals)),
+        var.iam_deny_guardrails.platform_boundary_exception_principals
       ) : startswith(p, "principal://") || startswith(p, "principalSet://")
     ])
     error_message = "Every entry in iam_deny_guardrails exception principals must use an IAM v2 principal identifier starting with principal:// or principalSet://."
