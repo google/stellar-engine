@@ -15,6 +15,8 @@
 import json
 import secrets
 import string
+import sys
+import time
 
 import click
 from google.api_core.client_options import ClientOptions
@@ -449,7 +451,59 @@ def create_bq_data_store(
         exit()
 
 
-def create_data_store_schema(credentials, project_id, data_store_id, schema):
+def _schema_has_properties(schema_response):
+    """Return True when a Discovery Engine schema defines properties."""
+    if not isinstance(schema_response, dict):
+        return False
+    struct_schema = schema_response.get("structSchema")
+    if isinstance(struct_schema, dict) and struct_schema.get("properties"):
+        return True
+    json_schema = schema_response.get("jsonSchema")
+    if isinstance(json_schema, str) and json_schema.strip():
+        try:
+            json_schema = json.loads(json_schema)
+        except json.JSONDecodeError:
+            return True
+    if isinstance(json_schema, dict) and json_schema.get("properties"):
+        return True
+    return False
+
+
+def _get_schema_operation(service, op_name):
+    """Fetch a Discovery Engine long-running operation by resource name."""
+    if "/collections/" in op_name:
+        return (
+            service.projects()
+            .locations()
+            .collections()
+            .dataStores()
+            .operations()
+            .get(name=op_name)
+            .execute()
+        )
+    if "/dataStores/" in op_name:
+        return (
+            service.projects()
+            .locations()
+            .dataStores()
+            .operations()
+            .get(name=op_name)
+            .execute()
+        )
+    return (
+        service.projects().locations().operations().get(name=op_name).execute()
+    )
+
+
+def create_data_store_schema(
+    credentials,
+    project_id,
+    data_store_id,
+    schema,
+    skip_if_exists=False,
+    poll_interval=2.0,
+    max_polls=60,
+):
     """Patches the default schema with the BigQuery table schema."""
     client_options = ClientOptions(
         api_endpoint="https://us-discoveryengine.googleapis.com"
@@ -460,6 +514,48 @@ def create_data_store_schema(credentials, project_id, data_store_id, schema):
         credentials=credentials,
         client_options=client_options,
     )
+    schema_name = (
+        f"projects/{project_id}/locations/us/dataStores/{data_store_id}"
+        "/schemas/default_schema"
+    )
+
+    if skip_if_exists:
+        try:
+            existing = (
+                service.projects()
+                .locations()
+                .dataStores()
+                .schemas()
+                .get(name=schema_name)
+                .execute()
+            )
+        except HttpError as e:
+            if getattr(getattr(e, "resp", None), "status", None) != 404:
+                click.echo(
+                    click.style(
+                        "An error occurred while reading the default schema: "
+                        f"{parse_http_error(e)}",
+                        fg=(255, 165, 0),
+                    )
+                )
+                sys.exit(1)
+            existing = {}
+        except Exception as e:
+            click.echo(
+                click.style(
+                    "An error occurred while reading the default schema: "
+                    f"{parse_http_error(e)}",
+                    fg=(255, 165, 0),
+                )
+            )
+            sys.exit(1)
+
+        if _schema_has_properties(existing):
+            click.echo(
+                f"Default schema for data store {data_store_id} already "
+                "defines properties; skipping schema patch."
+            )
+            return False
 
     request = (
         service.projects()
@@ -467,17 +563,49 @@ def create_data_store_schema(credentials, project_id, data_store_id, schema):
         .dataStores()
         .schemas()
         .patch(
-            name=f"projects/{project_id}/locations/us/dataStores/{data_store_id}/schemas/default_schema",
+            name=schema_name,
             body={"jsonSchema": json.dumps(schema)},
         )
     )
 
     try:
-        request.execute()
+        operation = request.execute()
+        if (
+            isinstance(operation, dict)
+            and not operation.get("done", False)
+            and operation.get("name")
+        ):
+            op_name = operation["name"]
+            for _ in range(max_polls):
+                if operation.get("done"):
+                    break
+                time.sleep(poll_interval)
+                operation = _get_schema_operation(service, op_name)
+            if not operation.get("done"):
+                click.echo(
+                    click.style(
+                        "Timed out waiting for default schema update "
+                        f"operation {op_name} to complete.",
+                        fg=(255, 165, 0),
+                    )
+                )
+                sys.exit(1)
+        if isinstance(operation, dict) and operation.get("error"):
+            err_msg = operation["error"].get("message", str(operation["error"]))
+            click.echo(
+                click.style(
+                    f"Default schema update operation failed: {err_msg}",
+                    fg=(255, 165, 0),
+                )
+            )
+            sys.exit(1)
         click.echo(
             f"Default schema for data store {data_store_id} successfully "
             "patched"
         )
+        return True
+    except SystemExit:
+        raise
     except Exception as e:
         click.echo(
             click.style(
@@ -486,7 +614,7 @@ def create_data_store_schema(credentials, project_id, data_store_id, schema):
                 fg=(255, 165, 0),
             )
         )
-        exit()
+        sys.exit(1)
 
 
 def import_bq_documents(
