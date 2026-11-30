@@ -25,6 +25,33 @@ locals {
     ? 12
     : var.ngfw_stig_config.min_password_length
   )
+  _ngfw_mig_update = var.ngfw_mig_update_policy
+  # A null max_surge_fixed keeps the legacy surge of one instance per zone.
+  _ngfw_mig_update_policies = {
+    for k, zones in local.nva_zones : k => {
+      minimal_action         = local._ngfw_mig_update.minimal_action
+      type                   = local._ngfw_mig_update.type
+      min_ready_sec          = local._ngfw_mig_update.min_ready_sec
+      most_disruptive_action = local._ngfw_mig_update.most_disruptive_action
+      replacement_method     = local._ngfw_mig_update.replacement_method
+      max_surge = {
+        fixed = coalesce(
+          local._ngfw_mig_update.max_surge_fixed, length(zones)
+        )
+      }
+      max_unavailable = {
+        fixed = local._ngfw_mig_update.max_unavailable_fixed
+      }
+    }
+  }
+  _ngfw_mig_zones_valid = {
+    for k, zones in local.nva_zones : k => alltrue([
+      for v in [
+        local._ngfw_mig_update.max_surge_fixed,
+        local._ngfw_mig_update.max_unavailable_fixed,
+      ] : v == null ? true : (v == 0 || v >= length(zones))
+    ])
+  }
   _ngfw_timezone = (
     var.ngfw_stig_config == null
     ? "US/Pacific"
@@ -617,6 +644,13 @@ resource "google_compute_region_instance_template" "ngfw_template" {
   # }
   lifecycle {
     create_before_destroy = true
+    precondition {
+      condition = local._ngfw_mig_zones_valid[each.key]
+      error_message = join(" ", [
+        "Fixed surge and unavailable counts must be 0 or >= the NGFW",
+        "zone count.",
+      ])
+    }
   }
 }
 
@@ -637,17 +671,7 @@ module "ngfw-mig" {
     initial_delay_sec = 900
   }
   health_check_config = local._ngfw_mig_health_check_config
-  update_policy = {
-    minimal_action = "REPLACE"
-    type           = "PROACTIVE"
-    min_ready_sec  = 300
-    max_surge = {
-      fixed = length(local.nva_zones[each.key])
-    }
-    max_unavailable = {
-      fixed = 0
-    }
-  }
+  update_policy       = local._ngfw_mig_update_policies[each.key]
 
 }
 

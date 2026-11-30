@@ -643,6 +643,139 @@ variable "ngfw_machine_type" {
   }
 }
 
+variable "ngfw_mig_update_policy" {
+  description = "Update policy for the NGFW managed instance groups."
+  # Defaults keep the legacy PROACTIVE REPLACE rollout. Fixed surge and
+  # unavailable counts apply to each regional MIG, and a null
+  # max_surge_fixed resolves to the number of NGFW zones in the region.
+  # When type is PROACTIVE and most_disruptive_action ranks below REPLACE,
+  # terraform plan passes and writes the update_policy, then Compute Engine
+  # rejects the MIG update asynchronously if a change requires REPLACE.
+  type = object({
+    type                   = optional(string, "PROACTIVE")
+    minimal_action         = optional(string, "REPLACE")
+    most_disruptive_action = optional(string)
+    replacement_method     = optional(string)
+    min_ready_sec          = optional(number, 300)
+    max_surge_fixed        = optional(number)
+    max_unavailable_fixed  = optional(number, 0)
+  })
+  default  = {}
+  nullable = false
+  validation {
+    condition = contains(
+      ["PROACTIVE", "OPPORTUNISTIC"], var.ngfw_mig_update_policy.type
+    )
+    error_message = "type must be PROACTIVE or OPPORTUNISTIC."
+  }
+  validation {
+    condition = contains(
+      ["NONE", "REFRESH", "RESTART", "REPLACE"],
+      var.ngfw_mig_update_policy.minimal_action
+    )
+    error_message = (
+      "minimal_action must be NONE, REFRESH, RESTART, or REPLACE."
+    )
+  }
+  validation {
+    condition = contains(
+      ["NONE", "REFRESH", "RESTART", "REPLACE"],
+      coalesce(var.ngfw_mig_update_policy.most_disruptive_action, "NONE")
+    )
+    error_message = (
+      "most_disruptive_action must be NONE, REFRESH, RESTART, or REPLACE."
+    )
+  }
+  validation {
+    # Compute Engine orders actions NONE < REFRESH < RESTART < REPLACE.
+    # Setting most_disruptive_action below REPLACE passes terraform plan and
+    # fails asynchronously at apply time if a template change needs REPLACE.
+    condition = (
+      var.ngfw_mig_update_policy.most_disruptive_action == null
+      ? true
+      : try(
+        index(
+          ["NONE", "REFRESH", "RESTART", "REPLACE"],
+          var.ngfw_mig_update_policy.most_disruptive_action
+          ) >= index(
+          ["NONE", "REFRESH", "RESTART", "REPLACE"],
+          var.ngfw_mig_update_policy.minimal_action
+        ),
+        false
+      )
+    )
+    error_message = (
+      "most_disruptive_action cannot rank below minimal_action."
+    )
+  }
+  validation {
+    condition = contains(
+      ["SUBSTITUTE", "RECREATE"],
+      coalesce(var.ngfw_mig_update_policy.replacement_method, "SUBSTITUTE")
+    )
+    error_message = "replacement_method must be SUBSTITUTE or RECREATE."
+  }
+  validation {
+    condition = try(
+      var.ngfw_mig_update_policy.min_ready_sec >= 0 &&
+      var.ngfw_mig_update_policy.min_ready_sec <= 3600 &&
+      floor(var.ngfw_mig_update_policy.min_ready_sec) ==
+      var.ngfw_mig_update_policy.min_ready_sec,
+      false
+    )
+    error_message = "min_ready_sec must be an integer between 0 and 3600."
+  }
+  validation {
+    condition = alltrue([
+      for v in [
+        var.ngfw_mig_update_policy.max_surge_fixed,
+        var.ngfw_mig_update_policy.max_unavailable_fixed,
+      ] : v == null ? true : (v >= 0 && floor(v) == v)
+    ])
+    error_message = (
+      "max_surge_fixed and max_unavailable_fixed must be integers >= 0."
+    )
+  }
+  validation {
+    # Regional MIGs split fixed counts across zones and reject values between
+    # 0 and the zone count. ngfw.tf slices two zones per region, so validate
+    # statically against 2 for immediate greenfield plan-time rejection.
+    condition = alltrue([
+      for v in [
+        var.ngfw_mig_update_policy.max_surge_fixed,
+        var.ngfw_mig_update_policy.max_unavailable_fixed,
+      ] : v == null ? true : (v == 0 || v >= 2)
+    ])
+    error_message = (
+      "Fixed surge and unavailable counts must be 0 or >= 2."
+    )
+  }
+  validation {
+    # The updater silently raises maxUnavailable to 1 when both resolve to
+    # 0, so reject the combination instead of relying on that override.
+    condition = !(
+      var.ngfw_mig_update_policy.max_surge_fixed == 0 &&
+      coalesce(var.ngfw_mig_update_policy.max_unavailable_fixed, 0) == 0
+    )
+    error_message = (
+      "max_surge_fixed and max_unavailable_fixed cannot both be 0."
+    )
+  }
+  validation {
+    # RECREATE frees each instance name before creating its replacement.
+    condition = (
+      var.ngfw_mig_update_policy.replacement_method != "RECREATE" ||
+      (
+        var.ngfw_mig_update_policy.max_surge_fixed == 0 &&
+        coalesce(var.ngfw_mig_update_policy.max_unavailable_fixed, 0) > 0
+      )
+    )
+    error_message = (
+      "RECREATE requires max_surge_fixed = 0 and max_unavailable_fixed > 0."
+    )
+  }
+}
+
 variable "ngfw_stig_config" {
   description = "Optional DISA STIG hardening settings for the Palo Alto NGFW bootstrap XML template. Leave null to keep legacy defaults. FIPS-CC mode requires post-boot CLI or MRT activation rather than bootstrap files."
   type = object({
