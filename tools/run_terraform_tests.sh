@@ -171,7 +171,8 @@ run_test_for_index() {
 }
 
 # Phase 2: Parallel terraform test across initialized directories using a
-# Bash 3.2-compatible rolling worker pool (atomic mkdir task claims).
+# Bash 3.2-compatible rolling worker pool (kernel-atomic O_CREAT|O_EXCL claims
+# via Bash noclobber, avoiding external mkdir TOCTOU bugs on uutils coreutils).
 READY_COUNT="${#READY_INDICES[@]}"
 if [ "${READY_COUNT}" -gt 0 ]; then
   WORKER_COUNT="${JOBS}"
@@ -213,7 +214,7 @@ if [ "${READY_COUNT}" -gt 0 ]; then
       (
         trap - EXIT INT TERM
         for idx in "${SCHED_INDICES[@]}"; do
-          if mkdir "${WORK_DIR}/claims/${idx}" 2>/dev/null; then
+          if (set -C; : > "${WORK_DIR}/claims/${idx}") 2>/dev/null; then
             run_test_for_index "${idx}"
           fi
         done
