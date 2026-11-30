@@ -151,6 +151,16 @@ runs and CI/CD triggers succeed (see
   - Grant the matching roles to `<prefix>-prod-resman-0` and
     `<prefix>-prod-resman-0r` if Stage 1 manages organization policies or
     Assured Workloads resources.
+  - For Stage 2 (`module.firewall-policy-default`), grant either the custom
+    role `organizations/<organization_id>/roles/tenantNetworkAdmin` (from
+    `fast/stages-aw/0-bootstrap/data/custom-roles/tenant_network_admin.yaml`,
+    granting only `compute.globalOperations.get`) or the predefined role
+    `roles/compute.orgFirewallPolicyUser` to `<prefix>-prod-resman-net-0` so
+    Terraform can poll organization-scoped hierarchical firewall policy LROs.
+  - For Stage 3 when `vpc_sc.resource_discovery.enabled = true`, grant
+    `roles/cloudasset.viewer` to `<prefix>-security-0` (or disable
+    `vpc_sc.resource_discovery.enabled` when `vpc_sc.perimeter_default` is
+    unset).
 - On the Assured Workloads root folder (`folders/<folder_id>`) when
   `deploy_org_resources.custom_roles` is also `false`:
   - `roles/iam.securityReviewer` to `<prefix>-prod-bootstrap-0r` (and

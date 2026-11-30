@@ -127,8 +127,16 @@ module "automation-project" {
     }
   }
   iam_bindings_additive = {
+    serviceusage_bootstrap_r = {
+      member = module.automation-tf-bootstrap-r-sa.iam_email
+      role   = "roles/serviceusage.serviceUsageConsumer"
+    }
     serviceusage_resman = {
       member = module.automation-tf-resman-sa.iam_email
+      role   = "roles/serviceusage.serviceUsageConsumer"
+    }
+    serviceusage_resman_r = {
+      member = module.automation-tf-resman-r-sa.iam_email
       role   = "roles/serviceusage.serviceUsageConsumer"
     }
   }
