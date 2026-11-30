@@ -153,6 +153,22 @@ class TestCloudWorkstationsIam(unittest.TestCase):
             + r"\)\n",
         )
 
+    def test_workstations_agent_receives_kms_viewer_after_propagation(self):
+        grant = _top_block(
+            self.iam_tf,
+            'resource "google_kms_crypto_key_iam_member" '
+            '"workstations_agent_kms_viewer"',
+        )
+        self.assertRegex(grant, r"\n\s*crypto_key_id\s*=\s*local\.key\n")
+        self.assertRegex(grant, r'\n\s*role\s*=\s*"roles/cloudkms\.viewer"\n')
+        self.assertRegex(
+            grant, r"\n\s*member\s*=\s*local\.workstation_default_sa\n"
+        )
+        self.assertRegex(
+            grant,
+            r"depends_on\s*=\s*\[time_sleep\.kms_iam_propagation\]",
+        )
+
     def test_cluster_waits_for_the_scoped_grants(self):
         workstations = _top_block(self.main_tf, 'module "workstations"')
         depends_on = re.search(r"depends_on\s*=\s*\[([^\]]*)\]", workstations)
@@ -162,6 +178,9 @@ class TestCloudWorkstationsIam(unittest.TestCase):
             [
                 "google_kms_crypto_key_iam_member."
                 "workstations_sa_kms_permissions",
+                "google_kms_crypto_key_iam_member."
+                "workstations_agent_kms_viewer",
+                "google_kms_crypto_key_iam_member.compute_sa_kms_permissions",
                 "google_artifact_registry_repository_iam_member."
                 "artifact_registry_reader",
                 "google_compute_subnetwork_iam_member.network_user",
