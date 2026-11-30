@@ -101,6 +101,28 @@ variable "region" {
   default     = "us-central1"
 }
 
+variable "service_agents_config" {
+  description = "Service agent IAM options for the Vertex AI project."
+  type = object({
+    create_primary_agents   = optional(bool, true)
+    grant_default_roles     = optional(bool, true)
+    skip_iam                = optional(list(string), [])
+    skip_lazy_vertex_agents = optional(bool, true)
+  })
+  default  = {}
+  nullable = false
+  validation {
+    condition = alltrue([
+      for agent in var.service_agents_config.skip_iam :
+      contains(local._service_agent_names, agent)
+    ])
+    error_message = join(" ", [
+      "service_agents_config.skip_iam entries must match canonical",
+      "service agent names in modules/project/service-agents.yaml.",
+    ])
+  }
+}
+
 variable "service_encryption_keys" {
   description = "Cloud KMS to use to encrypt different services. Key location should match service region."
   type = object({

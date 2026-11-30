@@ -44,6 +44,8 @@ The other roles stay on the project, because the service has no narrower resourc
 
 The service accounts have no access to a bucket, dataset, subnet or service account that the blueprint does not create or receive as a variable. Grant that access outside the blueprint when a workload needs it, for example `roles/bigquery.dataEditor` on an existing dataset when `dataset_name` is not set.
 
+Non-primary Vertex AI service agents (such as `aiplatform-cc`, `aiplatform-re`, and `vertex-rag`) are provisioned lazily by Google Cloud on first feature use rather than when `aiplatform.googleapis.com` is enabled. Because granting project IAM roles to agents that do not exist yet fails on initial apply, `service_agents_config.skip_lazy_vertex_agents` defaults to `true` and excludes all non-primary `aiplatform.googleapis.com` agents listed in `modules/project/service-agents.yaml` through `service_agents_config.skip_iam` while preserving primary `aiplatform` and `notebooks` service agent IAM and CMEK bindings. Set `service_agents_config.skip_lazy_vertex_agents` to `false` on mature projects where those agents already exist, or list additional canonical agent names in `service_agents_config.skip_iam`.
+
 ## Instructions
 ### Deploy the experimentation environment
 - Create a `terraform.tfvars` file and specify the variables to match your desired configuration. You can use the provided `terraform.tfvars.sample` as reference.
@@ -71,7 +73,8 @@ To try out the new notebook, you can use the provided code sample (the .ipynb fi
 | [labels](variables.tf#L37) | Labels to be assigned at project level. | <code>map&#40;string&#41;</code> |  | <code>&#123;&#125;</code> |
 | [prefix](variables.tf#L78) | Prefix used for various resource creation. | <code>string</code> |  | <code>null</code> |
 | [region](variables.tf#L98) | Region used for regional resources. | <code>string</code> |  | <code>&#34;us-central1&#34;</code> |
-| [service_encryption_keys](variables.tf#L104) | Cloud KMS to use to encrypt different services. Key location should match service region. | <code>object&#40;&#123;&#8230;&#125;&#41;</code> |  | <code>&#123;&#125;</code> |
+| [service_agents_config](variables.tf#L104) | Service agent IAM options for the Vertex AI project. | <code>object&#40;&#123;&#8230;&#125;&#41;</code> |  | <code>&#123;&#125;</code> |
+| [service_encryption_keys](variables.tf#L126) | Cloud KMS to use to encrypt different services. Key location should match service region. | <code>object&#40;&#123;&#8230;&#125;&#41;</code> |  | <code>&#123;&#125;</code> |
 
 ## Outputs
 
