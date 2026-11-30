@@ -1,6 +1,6 @@
 # Assured Workloads Day-2 operations guide
 
-Use this runbook to triage Assured Workloads compliance violations, reconcile Google Cloud compliance updates with Terraform without drift, grant read-only Authorizing Official visibility, and govern Exception to Policy requests after initial landing zone deployment.
+Use this runbook to triage Assured Workloads violations, reconcile Google Cloud compliance updates with Terraform without drift, and grant read-only Authorizing Official visibility. It also covers Exception to Policy governance and DoD IL5 administrative access and service-scope boundaries after initial deployment.
 
 ## 1. Violation inventory and triage
 
@@ -141,8 +141,52 @@ When a mission workload cannot satisfy a landing zone guardrail immediately, gov
 5. Record the approved Exception to Policy identifier, Authorizing Official approval date, and expiration date in the Terraform change description, the Plan of Action and Milestones, and any required Assured Workloads violation acknowledgement comment.
 6. Review active exceptions on a recurring continuous monitoring cadence, renewing only with fresh Authorizing Official sign-off and removing expired exceptions through Terraform once the workload adopts the compliant pattern.
 
-## 6. Related documentation
+## 6. IL5 administrative access and service scope
+
+DoD IL5 Assured Workloads enclaves enforce stricter service and feature boundaries than FedRAMP Moderate or FedRAMP High environments. Always verify current service and sub-feature authorization against the [Assured Workloads supported products list](https://cloud.google.com/assured-workloads/docs/supported-products) and [Assured Workloads Data Boundary for IL5](https://cloud.google.com/assured-workloads/docs/control-packages/il5) before enabling new APIs or operator workflows.
+
+### Administrative access boundaries
+
+- Identity-Aware Proxy for TCP forwarding is not compliant with Assured Workloads Data Boundary for IL5 (even where IAP for HTTP and HTTPS is in scope). Do not open `--tunnel-through-iap` SSH sessions or allow `35.235.240.0/20` ingress in DoD IL5 landing zones.
+- Google Cloud Shell is not an approved service for DoD IL2, IL4, or IL5 and must be disabled in the Google Admin console (see [Security best practices](./security-best-practices.md)).
+- Use CI/CD pipelines authenticating through Workload Identity Federation as the primary deployment path for DoD IL5 environments.
+- Perform interactive administration and break-glass incident response from approved private workstations over Boundary Cloud Access Point (BCAP), HA VPN, or Interconnect. Route traffic through the Stage 2b VDSS NGFW and a hardened bastion host ([Bastion pattern blueprint](../blueprints/il5/bastion-pattern/README.md) with default `access_mode = "bcap"`).
+- Reserve `access_mode = "iap"` for FedRAMP Moderate and FedRAMP High deployments where IAP TCP forwarding is permitted by the authorization boundary.
+
+### Out-of-scope network inspection and analytics services
+
+- Cloud IDS and Network Intelligence Center Firewall Insights are outside DoD IL5 service scope and are not deployed by Stage 2b (`fast/stages-aw/2-networking-b-il5-ngfw`).
+- Security Command Center Premium and Enterprise tiers are not IL5-authorized (see the [Security Command Center deployment guide](./scc-deployment-guide.md)).
+- In DoD IL5 enclaves, rely on Stage 2b in-path VM-Series NGFW Threat Prevention logs forwarded over mutual TLS syslog ([Syslog collector blueprint](../blueprints/il5/syslog-collector/README.md)). Pair NGFW alerts with VPC Flow Logs, Firewall Rules Logging, Cloud Audit Logs, and centralized SIEM correlation (see [IR-NET-001](./runbooks/network-intrusion-detected.md)).
+- Route any temporary workload request for a non-authorized service or feature through the Exception to Policy workflow in section 5 rather than relaxing top-level Assured Workloads folder policies.
+
+### Vertex AI default metadata store CMEK pre-creation
+
+Enabling `aiplatform.googleapis.com` and using Vertex AI Pipelines, Vertex AI Experiments, or Vertex ML Metadata can cause Vertex AI to lazily auto-create an unencrypted `metadataStores/default` store in `us-central1` when no default metadata store exists. Inside an Assured Workloads IL5 enclave enforcing `gcp.restrictNonCmekServices` and `gcp.resourceLocations`, that auto-created store triggers active CMEK and location compliance violations. Vertex AI does not allow applying a Cloud KMS key retroactively to an existing unencrypted `metadataStores/default` store.
+
+Pre-create `metadataStores/default` with CMEK in an approved single US region before running Vertex AI Pipelines or Experiments:
+
+1. Grant `roles/cloudkms.cryptoKeyEncrypterDecrypter` on a single-region Cloud KMS key in the target approved region (Vertex AI rejects multi-region keys) to the project Vertex AI service agent (`service-<PROJECT_NUMBER>@gcp-sa-aiplatform.iam.gserviceaccount.com`).
+2. Pre-create the `default` metadata store with `encryption_spec.kms_key_name` using either Terraform (`google_vertex_ai_metadata_store` with `provider = google-beta`, `name = "default"`, and `region` set to your approved region) or the regional Vertex AI v1 REST API:
+
+```bash
+PROJECT_ID="acme-workload-prod"
+REGION="us-east4"
+KMS_KEY="projects/acme-sec-prod/locations/${REGION}/keyRings/acme-kr/cryptoKeys/vertex-cmek"
+
+printf 'Authorization: Bearer %s\n' "$(gcloud auth print-access-token)" | \
+  curl -sS -X POST -H @- \
+  -H "Content-Type: application/json" \
+  -H "X-Goog-User-Project: ${PROJECT_ID}" \
+  -d "{\"description\":\"CMEK-encrypted default Vertex ML Metadata store\",\"encryptionSpec\":{\"kmsKeyName\":\"${KMS_KEY}\"}}" \
+  "https://${REGION}-aiplatform.googleapis.com/v1/projects/${PROJECT_ID}/locations/${REGION}/metadataStores?metadata_store_id=default"
+```
+
+3. If an unencrypted `metadataStores/default` store already exists in `us-central1` (or another region) and holds no metadata to retain, delete it and recreate it with CMEK in an approved region. Confirm that the Assured Workloads violation transitions to `RESOLVED` after rescan.
+
+## 7. Related documentation
 
 - Follow the [Path to authorization](./path-to-authorization.md) for Risk Management Framework phases and authorization package artifacts.
 - Use the [Guardrails review rubric and test plan](./guardrails-rubric-and-test-plan.md) to test preventative controls before enforcement.
 - Record exception decisions and architecture deltas with the [Architecture Decision Record template](./adr/template.md).
+- Follow [IR-NET-001](./runbooks/network-intrusion-detected.md) and [IR-COMP-001](./runbooks/compute-resource-compromise.md) for network and compute incident response procedures.

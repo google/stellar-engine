@@ -64,11 +64,21 @@ variables {
   instance_name              = "bastion-vm"
   disk_name                  = "bastion-disk"
   allowed_firewall_ports     = ["22"]
-  allowed_source_ranges      = ["35.235.240.0/20"]
+  allowed_source_ranges      = ["10.200.0.0/24"]
 }
 
 run "plan_hardened_bastion" {
   command = plan
+
+  assert {
+    condition     = var.access_mode == "bcap"
+    error_message = "Expected access_mode to default to 'bcap' for DoD IL5 compliance."
+  }
+
+  assert {
+    condition     = google_compute_firewall.default.source_ranges == toset(["10.200.0.0/24"])
+    error_message = "Expected default BCAP mode to allow private source ranges."
+  }
 
   assert {
     condition     = google_service_account.compute.account_id == "bastion-sa"
@@ -249,6 +259,54 @@ run "apply_bcap_static_ip_and_additional_bastions" {
   }
 }
 
+run "plan_iap_mode_for_fedramp" {
+  command = plan
+
+  variables {
+    access_mode           = "iap"
+    allowed_source_ranges = ["35.235.240.0/20"]
+  }
+
+  assert {
+    condition     = var.access_mode == "iap"
+    error_message = "Expected explicit access_mode 'iap' to be accepted for FedRAMP deployments."
+  }
+
+  assert {
+    condition     = google_compute_firewall.default.source_ranges == toset(["35.235.240.0/20"])
+    error_message = "Expected firewall rule to accept the IAP range when access_mode is 'iap'."
+  }
+}
+
+run "reject_default_access_mode_with_iap_source_range" {
+  command = plan
+
+  variables {
+    allowed_source_ranges = ["35.235.240.0/20"]
+  }
+
+  expect_failures = [
+    var.allowed_source_ranges,
+  ]
+}
+
+run "reject_additional_bastion_inheriting_default_bcap_with_iap_range" {
+  command = plan
+
+  variables {
+    additional_bastions = {
+      inheritedbcap = {
+        compute_service_account_id = "inheritedbcap-bastion-sa"
+        allowed_source_ranges      = ["35.235.240.0/20"]
+      }
+    }
+  }
+
+  expect_failures = [
+    var.additional_bastions,
+  ]
+}
+
 run "plan_disable_observability_iam" {
   command = plan
 
@@ -371,6 +429,8 @@ run "reject_additional_bastion_bcap_iap_overlap" {
   command = plan
 
   variables {
+    access_mode           = "iap"
+    allowed_source_ranges = ["35.235.240.0/20"]
     additional_bastions = {
       badbcap = {
         access_mode                = "bcap"
