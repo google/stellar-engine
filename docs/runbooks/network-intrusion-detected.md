@@ -33,6 +33,8 @@ This runbook guides security operators and incident responders through identifyi
 
 This runbook applies to all Stellar Engine environments, covering alerts from centralized inspection VPCs, Cloud IDS packet-mirroring endpoints, and Google Cloud networking logs across hub-and-spoke topologies.
 
+Cloud IDS is not authorized for DoD IL5 Assured Workloads enclaves and is not deployed by Stage 2b (`fast/stages-aw/2-networking-b-il5-ngfw`). Use Cloud IDS alerts only in FedRAMP and non-IL5 deployments; in Stage 2b IL5 environments, rely on Palo Alto VM-Series Next-Generation Firewall Threat Prevention logs forwarded to your SIEM or syslog collector (see [Assured Workloads Day-2 operations](../assured-workloads-operations.md#out-of-scope-network-inspection-and-analytics-services)).
+
 Cloud IDS operates out of band through packet mirroring and only detects threats after traffic reaches its destination, whereas an in-path Next-Generation Firewall can block malicious traffic inline. Tailor containment speed based on which sensor generated the alert.
 
 ## 4. Identification and scoping
@@ -41,21 +43,23 @@ Cloud IDS operates out of band through packet mirroring and only detects threats
 
 Monitor these telemetry sources for indicators of network intrusion:
 
-- Cloud IDS alerts in Cloud Logging and Security Command Center reporting malware delivery, command-and-control beacons, or exploit attempts.
-- Threat logs from centralized in-path Next-Generation Firewalls such as Palo Alto VM-Series or Fortinet FortiGate appliances.
+- Cloud IDS alerts in Cloud Logging and Security Command Center reporting malware delivery, command-and-control beacons, or exploit attempts (FedRAMP and non-IL5 deployments only; Cloud IDS is outside DoD IL5 service scope).
+- Threat logs from centralized in-path Next-Generation Firewalls such as Palo Alto VM-Series (used for inline inspection in Stage 2b IL5 deployments) or Fortinet FortiGate appliances.
 - Event Threat Detection findings in Security Command Center derived from VPC Flow Logs, including `Cryptomining Domain DNS Request` and `Outbound connection to bad IP`.
 
 ### 4.2 Initial log assessment
 
-1. Locate the intrusion alert entry in Logs Explorer scoped to the network host project where the Cloud IDS endpoint is deployed, such as `<prefix>-net-hub-host`, `<prefix>-net-vdss-host`, or `<prefix>-<env>-net-host`, or to the unfiltered `empty-audit-logs` bucket in `<prefix>-prod-audit-logs-0` (or a custom IDS sink if configured):
-   ```text
-   log_id("ids.googleapis.com/threat")
-   ```
+1. Locate the intrusion alert entry in the log store matching your Stage 2 deployment:
+   - In FedRAMP and non-IL5 deployments using Cloud IDS, query Logs Explorer scoped to the network host project where the Cloud IDS endpoint is deployed, such as `<prefix>-net-hub-host` or `<prefix>-<env>-net-host`, or to the unfiltered `empty-audit-logs` bucket in `<prefix>-prod-audit-logs-0` (or a custom IDS sink if configured):
+     ```text
+     log_id("ids.googleapis.com/threat")
+     ```
+   - In Stage 2b IL5 deployments (`fast/stages-aw/2-networking-b-il5-ngfw`), Cloud IDS is not authorized or deployed. Inspect Palo Alto VM-Series Next-Generation Firewall Threat Prevention logs from the centralized VDSS inspection layer (`<prefix>-net-vdss-host`) in your SIEM, syslog collector, or Panorama rather than querying `ids.googleapis.com/threat`.
 2. Record the network and signature fields from the `jsonPayload` object:
    - Record the `jsonPayload.source_ip_address` field for the originating IP address.
    - Record the `jsonPayload.destination_ip_address` field for the targeted IP address.
    - Record the `jsonPayload.name` and `jsonPayload.threat_id` fields for the matched CVE or malware signature.
-   - Record the `jsonPayload.alert_severity` field assigned by Cloud IDS or the firewall sensor.
+   - Record the `jsonPayload.alert_severity` field assigned by Cloud IDS or the corresponding severity field from the Next-Generation Firewall threat log.
    - Record the `jsonPayload.ip_protocol` and `jsonPayload.destination_port` fields for the targeted transport protocol and destination port.
 
 ## 5. Triage and analysis
@@ -67,7 +71,7 @@ Verify whether the intrusion attempt succeeded, identify affected workloads, and
 1. Research the matched `jsonPayload.name` and `jsonPayload.threat_id` signature fields to determine whether the traffic represents initial exploitation, lateral movement, or outbound exfiltration.
 2. Check whether inline inspection blocked the traffic before it reached the target host:
    - Inspect the Next-Generation Firewall action field for `allow` versus `deny` outcomes, because a `deny` action confirms that the firewall blocked the packet inline.
-   - Treat every Cloud IDS alert as delivered traffic and inspect the destination workload immediately because Cloud IDS mirrors packets out of band.
+   - Treat every Cloud IDS alert (in FedRAMP and non-IL5 deployments) as delivered traffic and inspect the destination workload immediately because Cloud IDS mirrors packets out of band.
 3. Correlate the source IP address against Shared VPC Flow Logs in the network host project to measure traffic volume and verify whether a sustained connection completed:
    ```text
    logName="projects/[NETWORK_HOST_PROJECT_ID]/logs/compute.googleapis.com%2Fvpc_flows"
@@ -112,7 +116,7 @@ Eliminate exploited workloads, remediate the targeted vulnerability, and confirm
 ### 7.2 Traffic recovery
 
 1. Confirm that legitimate application traffic flows normally and that emergency firewall rules did not block authorized clients.
-2. Monitor Cloud IDS and Next-Generation Firewall logs for the matched `jsonPayload.name` signature and attacker IP ranges for 72 hours to detect evasion attempts.
+2. Monitor Cloud IDS logs (in FedRAMP and non-IL5 deployments) or Next-Generation Firewall Threat Prevention logs (in Stage 2b IL5 deployments) for the matched `jsonPayload.name` signature and attacker IP ranges for 72 hours to detect evasion attempts.
 
 ## 8. Lessons learned
 
@@ -120,5 +124,5 @@ Eliminate exploited workloads, remediate the targeted vulnerability, and confirm
 
 1. Conduct a post-incident review within 5 business days with network, security, and workload teams.
 2. Evaluate why the targeted port accepted traffic and determine whether the service belongs behind an internal load balancer rather than an external endpoint.
-3. Tune Cloud IDS threat exceptions or firewall rules to suppress benign alerts from authorized vulnerability scanner IP addresses after confirming a false positive.
+3. Tune Cloud IDS threat exceptions (in FedRAMP and non-IL5 deployments) or Next-Generation Firewall rules to suppress benign alerts from authorized vulnerability scanner IP addresses after confirming a false positive.
 4. Update this runbook with any additional Logs Explorer queries or firewall commands used during the response.
