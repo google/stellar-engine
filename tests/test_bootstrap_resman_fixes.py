@@ -64,7 +64,9 @@ def _render_workflow_template(content: str) -> str:
     )
     replacements = {
         "${stage_name}": "1-resman",
+        '${replace(stage_name, "_", "-")}': "1-resman",
         "${branch}": "main",
+        '${trim(branch, "^$")}': "main",
         "${project_id}": "prefix-prod-iac-core-0",
         "${service_accounts.apply}": "resman@example.iam.gserviceaccount.com",
         "${service_accounts.plan}": "resman-r@example.iam.gserviceaccount.com",
@@ -289,6 +291,36 @@ class TestBootstrapResmanFixes(unittest.TestCase):
                     parsed = yaml.safe_load(rendered)
                     self.assertIsInstance(parsed, (dict, list))
                     self.assertTrue(parsed)
+
+    def test_automation_project_delegated_roles_are_not_authoritative(self):
+        automation_tf = (_BOOTSTRAP_DIR / "automation.tf").read_text(
+            encoding="utf-8"
+        )
+        iam_match = re.search(
+            r"\n  iam = merge\(([\s\S]*?)\n  \)\n", automation_tf
+        )
+        self.assertIsNotNone(iam_match)
+        authoritative_roles = set(
+            re.findall(r'"(roles/[^"]+)"\s*=', iam_match.group(1))
+        )
+
+        delegated_match = re.search(
+            r"delegated_grants_resman\s*=\s*\{([\s\S]*?)\n    \}",
+            automation_tf,
+        )
+        self.assertIsNotNone(delegated_match)
+        delegated_roles = set(
+            re.findall(r'"(roles/[^"]+)"', delegated_match.group(1))
+        )
+        delegated_roles.discard("roles/resourcemanager.projectIamAdmin")
+        self.assertTrue(delegated_roles)
+
+        self.assertEqual(
+            authoritative_roles & delegated_roles,
+            set(),
+            "Delegated resman roles must not also be managed authoritatively "
+            "on module.automation-project.",
+        )
 
 
 if __name__ == "__main__":

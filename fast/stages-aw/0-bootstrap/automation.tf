@@ -45,26 +45,14 @@ module "automation-project" {
   # machine (service accounts) IAM bindings
   iam = merge(
     {
-      "roles/browser" = [
-        module.automation-tf-resman-r-sa.iam_email
-      ]
       "roles/owner" = compact([
         module.automation-tf-bootstrap-sa.iam_email,
         var.bootstrap_user != null ? "user:${var.bootstrap_user}" : null
       ])
       # roles/iam.serviceAccountAdmin is granted conditionally in iam_bindings
       # to prevent modifying the privileged bootstrap-0 service account
-      "roles/iam.serviceAccountViewer" = [
-        module.automation-tf-resman-r-sa.iam_email
-      ]
       "roles/iam.workloadIdentityPoolAdmin" = [
         module.automation-tf-resman-sa.iam_email
-      ]
-      "roles/iam.workloadIdentityPoolViewer" = [
-        module.automation-tf-resman-r-sa.iam_email
-      ]
-      "roles/securesourcemanager.instanceAccessor" = [
-        module.automation-tf-resman-r-sa.iam_email
       ]
       "roles/securesourcemanager.instanceRepositoryCreator" = [
         module.automation-tf-resman-sa.iam_email
@@ -142,10 +130,6 @@ module "automation-project" {
     serviceusage_resman = {
       member = module.automation-tf-resman-sa.iam_email
       role   = "roles/serviceusage.serviceUsageConsumer"
-    }
-    serviceusage_resman_r = {
-      member = module.automation-tf-resman-r-sa.iam_email
-      role   = "roles/serviceusage.serviceUsageViewer"
     }
   }
   org_policies = var.bootstrap_user != null ? {} : {
