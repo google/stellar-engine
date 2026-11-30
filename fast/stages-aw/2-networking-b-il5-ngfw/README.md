@@ -25,8 +25,8 @@ Stage 2 deploys centralized hub-and-spoke Shared VPC infrastructure inspected by
   - [DNS design](#dns-design)
 - [2 Stage file layout](#2-stage-file-layout)
   - [VPCs](#vpcs)
-  - [VPNs](#vpns)
-  - [Routing and BGP](#routing-and-bgp)
+  - [Hybrid connectivity](#hybrid-connectivity)
+  - [Routing](#routing)
   - [Firewalls](#firewalls)
   - [DNS architecture](#dns-architecture)
     - [Cloud environment](#cloud-environment)
@@ -40,6 +40,7 @@ Stage 2 deploys centralized hub-and-spoke Shared VPC infrastructure inspected by
     - [Private Google Access](#private-google-access)
 - [4 Customizations](#4-customizations)
   - [Default regions](#default-regions)
+  - [Cloud KMS protection level](#cloud-kms-protection-level)
   - [Network Connectivity Center transit](#network-connectivity-center-transit)
   - [Per-VPC Private Service Connect](#per-vpc-private-service-connect)
   - [Hybrid Cloud DNS forwarding](#hybrid-cloud-dns-forwarding)
@@ -69,7 +70,7 @@ Configure the `regions` variable to deploy regional NVA instance templates, mana
 The central VDSS inspection boundary separates traffic across two transit VPC networks connected by regional multi-zone [Managed Instance Groups](https://cloud.google.com/compute/docs/instance-groups) of Palo Alto VM-Series appliances fronted by regional internal passthrough Network Load Balancers:
 
 - The landing VPC serves as the trusted hub peered with environment spoke VPCs and terminates Cloud VPN tunnels from on-premises networks.
-- The DMZ VPC serves as the untrusted boundary towards the public internet and hosts [Cloud NAT](https://cloud.google.com/nat/docs/overview) when enabled.
+- The DMZ VPC serves as the untrusted boundary towards the public internet and hosts [Cloud NAT](https://cloud.google.com/nat/docs/overview).
 - Cross-environment traffic and north-south traffic between landing and DMZ networks traverse the NVA appliances, which come up unlicensed for initial routing and NAT bootstrap until you apply production licenses and security policies.
 - Outbound traffic from landing networks to DMZ networks undergoes source NAT on the NVAs unless excluded by policy.
 
@@ -86,9 +87,9 @@ Environment spokes peer directly with the landing hub VPC while multi-NIC applia
 
 Plan your cloud IP address space up front so routes aggregate into larger CIDR blocks and stay well within [Cloud Router](https://cloud.google.com/network-connectivity/docs/router/quotas) and [VPC](https://cloud.google.com/vpc/docs/quota) quotas.
 
-By default, this stage partitions a `/11` CIDR block (`10.64.0.0/11`) into eight `/16` blocks across configured regions for landing DMZ, landing hub, development, and production zones. Within each `/16` block, the first `/24` allocates a default subnet and the final three `/24` ranges stay available for [Private Services Access](https://cloud.google.com/vpc/docs/private-services-access) via `psa_ranges` or [Internal Application Load Balancer](https://cloud.google.com/load-balancing/docs/l7-internal) proxy-only subnets.
+By default, `terraform.tfvars.sample` places the three VDSS transit subnets inside `10.64.0.0/11` in `regions.primary` and assigns dedicated `/16` tenant workload ranges, `/24` proxy-only subnets (`proxy_subnets`), and optional [Private Services Access](https://cloud.google.com/vpc/docs/private-services-access) ranges (`psa_ranges`) per environment in `terraform.tfvars`.
 
-The `<prefix>-net-vdss-host` project hosts three VDSS networks alongside one peered spoke VPC per `<env>` host project from `1-resman`:
+The `<prefix>-net-vdss-host` project hosts three VDSS networks alongside one peered spoke VPC in a dedicated `<prefix>-<env>-net-host` Shared VPC host project created for each `<env>` environment defined in `1-resman`:
 
 | name | description |
 | --- | --- |
@@ -100,70 +101,69 @@ Default VDSS subnets allocate from the primary region:
 
 | name | region | VPC network | CIDR |
 | --- | --- | --- | --- |
-| `mgmt-default` | `<primary-region>` | `prod-mgmt-0` | `10.64.128.0/24` |
-| `dmz-default` | `<primary-region>` | `prod-dmz-0` | `10.64.128.0/24` |
-| `landing-default` | `<primary-region>` | `prod-landing-0` | `10.64.0.0/24` |
+| `mgmt-default` | `<primary-region>` | `vdss-mgmt-0` | `10.64.129.0/24` |
+| `dmz-default` | `<primary-region>` | `vdss-dmz-0` | `10.64.128.0/24` |
+| `landing-default` | `<primary-region>` | `vdss-landing-0` | `10.64.0.0/24` |
 
-Each environment spoke VPC also receives a workload subnet and a regional proxy-only subnet.
+Each environment spoke VPC also receives workload subnets (`subnets`) and a regional proxy-only subnet (`proxy_subnets`).
 
-Routing combines automatic subnet routes, VPC peering route exchange, tagged static routes, and [Cloud Router](https://cloud.google.com/network-connectivity/docs/router#docs) BGP advertisements:
+Routing combines automatic subnet routes, VPC peering route exchange, and static routes on the VPCs and NVA appliances:
 
 - Subnets within the same VPC exchange routes automatically.
-- Environment spoke VPCs and the landing hub VPC exchange subnet routes over VPC peering.
-- Tagged static routes in spoke VPCs steer cross-environment, on-premises, and internet traffic from regional VMs to the regional NVA internal load balancer VIP as next hop.
+- Environment spoke VPCs and the landing hub VPC exchange subnet routes over VPC peering by default (or via a STAR-topology Network Connectivity Center hub when `transit_mode = "ncc"`).
+- Static routes in `vdss-landing-0` and `vdss-mgmt-0` steer default egress traffic toward the regional NVA internal load balancer VIP and the management default internet gateway respectively.
 - Static routes on the NVA trusted interface return traffic to every spoke primary subnet, secondary subnet range, and proxy-only subnet. Because the NVAs hold a default route on the DMZ interface only, a reply to any spoke range missing a static route exits through the DMZ. Private Services Access ranges have no static route because VPC peering is not transitive.
-- Cloud Routers attached to landing VPC VPN gateways disable default subnet advertisements and advertise aggregated CIDR blocks through custom advertisements to conserve route quotas.
+- When extending `vdss-landing-0` with Cloud VPN or Cloud Interconnect, configure Cloud Routers to disable default subnet advertisements and advertise aggregated CIDR blocks through custom advertisements to conserve route quotas.
 
 ### Internet egress
 
-Outbound internet traffic traverses a NAT policy from the landing zone to the DMZ zone on the Palo Alto NGFW. Set `enable_cloud_nat = true` to enable [Cloud NAT](https://cloud.google.com/nat/docs/overview) in the DMZ VPC, which defaults to disabled. You can also adapt the design for per-VPC Cloud NAT, explicit forwarding proxies with URL filtering, or hairpinned egress through on-premises firewalls.
+Outbound internet traffic traverses a NAT policy from the landing zone to the DMZ zone on the Palo Alto NGFW. This stage deploys [Cloud NAT](https://cloud.google.com/nat/docs/overview) unconditionally in `vdss-dmz-0` (`module.dmz-nat-primary`) and `vdss-mgmt-0` (`module.dmz-nat-mgmt`) via `net-vdss.tf`. You can also adapt the design for per-VPC Cloud NAT, explicit forwarding proxies with URL filtering, or hairpinned egress through on-premises firewalls.
 
 ### VPC and hierarchical firewalls
 
-Stage 2 combines folder-level hierarchical firewall policies on the `Networking` folder for baseline ingress rules such as load balancer health checks and Identity-Aware Proxy TCP forwarding with per-VPC firewall rules defined in YAML factory files.
+Stage 2 combines a folder-level hierarchical firewall policy on the `Networking` folder with per-VPC firewall rules configured through `firewall_rules` and `cidrs`.
 
 ### DNS design
 
-Cloud DNS policies and peering zones support bidirectional hybrid and cloud name resolution:
+Cloud DNS private zones, peering zones, and response policies centralize name resolution across the VDSS hub and environment spokes:
 
-- Private zones and an [inbound server policy](https://cloud.google.com/dns/docs/server-policies-overview#dns-server-policy-in) resolve cloud domains for on-premises resolvers, while forwarding zones send `onprem.example.com` queries to on-premises DNS servers.
-- The landing hub hosts on-premises forwarding zones, Google API zones, and the top-level private zone (`gcp.example.com`).
-- Environment spoke projects host environment subdomains such as `prod.gcp.example.com` using [cross-project binding](https://cloud.google.com/dns/docs/zones/zones-overview#cross-project_binding) and delegate root `.` resolution to the landing hub via DNS peering.
+- The `<prefix>-net-vdss-host` project hosts the root private zone (`<organization.domain>`) attached to `vdss-landing-0` and a `googleapis` response policy attached to `vdss-dmz-0`, `vdss-landing-0`, and `vdss-mgmt-0`.
+- Environment spoke host projects host environment subdomains (`<env>.<organization.domain>`) visible to `vdss-landing-0` and delegate root `.` resolution to `vdss-landing-0` via DNS peering.
 - [Cloud DNS response policies](https://cloud.google.com/dns/docs/zones/manage-response-policies#create-response-policy-rule) resolve [Private Google Access domains](https://cloud.google.com/vpc/docs/configure-private-google-access#domain-options) privately.
 
-Route `35.199.192.0/19` from on-premises networks into the Cloud VPN tunnels and forward `private.googleapis.com`, `restricted.googleapis.com`, and your cloud domain such as `gcp.example.com` to the landing inbound DNS addresses.
+If adding hybrid Cloud VPN connectivity, route `35.199.192.0/19` from on-premises networks into the tunnels and forward `private.googleapis.com`, `restricted.googleapis.com`, and `<organization.domain>` queries to inbound DNS addresses on `vdss-landing-0`.
 
 ## 2 Stage file layout
 
 ### VPCs
 
-Separate `vpc-*.tf` files define the landing and DMZ VDSS networks and environment spoke networks:
+The `net-vdss.tf` and `branch-net-envs.tf` files define the VDSS transit networks and environment spoke networks:
 
-- The [`project`](../../../modules/project) module provisions each [Shared VPC host project](https://cloud.google.com/vpc/docs/shared-vpc) and enables required APIs.
-- The [`net-vpc`](../../../modules/net-vpc) module manages subnets from `data/subnets/`, Private Google Access routes, landing DNS inbound policies, and [Private Services Access](https://cloud.google.com/vpc/docs/configure-private-services-access#allocating-range) ranges via `psa_ranges`, falling back to a default `/22` `default-peering` range when `psa_ranges` is unset for an environment.
-- The [`net-cloudnat`](../../../modules/net-cloudnat) module provisions Cloud NAT for outbound internet egress in the DMZ VPC.
+- The [`project`](../../../modules/project) module provisions `<prefix>-net-vdss-host` and each `<prefix>-<env>-net-host` [Shared VPC host project](https://cloud.google.com/vpc/docs/shared-vpc) and enables required APIs.
+- The [`net-vpc`](../../../modules/net-vpc) module manages subnets from `subnets` and `proxy_subnets`, Private Google Access routes, landing DNS inbound policies, and [Private Services Access](https://cloud.google.com/vpc/docs/configure-private-services-access#allocating-range) ranges via `psa_ranges`, while `psc.tf` falls back to a default `/22` `default-peering` range when `psa_ranges` is empty for an environment (or its `dev` fallback).
+- The [`net-cloudnat`](../../../modules/net-cloudnat) module provisions Cloud NAT in `vdss-dmz-0` and `vdss-mgmt-0`.
 
-### VPNs
+### Hybrid connectivity
 
-The `vpn-onprem.tf` file configures HA VPN connectivity through the [`net-vpn-ha`](../../../modules/net-vpn-ha) module between on-premises networks and the landing VPC using `vpn_onprem_primary_config` and `vpn_onprem_secondary_config`.
+This stage does not deploy VPN or Interconnect tunnels by default. When hybrid connectivity is required, add [`net-vpn-ha`](../../../modules/net-vpn-ha) resources targeting `vdss-landing-0` or deploy `blueprints/il5/ha-vpn-multicloud`.
 
-### Routing and BGP
+### Routing
 
-Each [`net-vpc`](../../../modules/net-vpc) call in `vpc-*.tf` manages static routes alongside dynamic routes learned via VPC peering and BGP sessions configured through `vpn_onprem_configs`.
+Each [`net-vpc`](../../../modules/net-vpc) call in `net-vdss.tf` and `branch-net-envs.tf` configures Private Google Access routes (unless `psc_google_apis.enabled = true`), while `ngfw-routes.tf` computes NGFW return routes across every spoke primary subnet, secondary range, and proxy-only subnet for `templates/bootstrap.xml.tpl`, `ngfw.tf` configures `default-route-nva` in `vdss-landing-0`, `net-vdss.tf` configures `default-route-mgmt` in `vdss-mgmt-0`, and `factory-ncc.tf` with `ngfw.tf` configures spoke default routes when `transit_mode = "ncc"`.
 
 ### Firewalls
 
-Per-VPC firewall rules use [`net-vpc-firewall`](../../../modules/net-vpc-firewall) YAML factories under `data/firewall-rules/dmz/` and `data/firewall-rules/landing/`, following the [rules factory documentation](../../../modules/net-vpc-firewall#rules-factory).
+Per-VPC firewall rules use [`net-vpc-firewall`](../../../modules/net-vpc-firewall) configured via `firewall_rules` and `cidrs` in `net-vdss.tf` and `branch-net-envs.tf`.
 
-Folder-level hierarchical firewall policies in `main.tf` attach to the `Networking` folder via [`folder`](../../../modules/folder) and [`net-firewall-policy`](../../../modules/net-firewall-policy/README.md#factory) using rules in `data/hierarchical-ingress-rules.yaml`.
+Folder-level hierarchical firewall policies in `main.tf` attach to the `Networking` folder via [`folder`](../../../modules/folder) and [`net-firewall-policy`](../../../modules/net-firewall-policy/README.md#factory) using optional factory files under `factories_config.data_dir` (`cidrs.yaml` and `hierarchical-ingress-rules.yaml`).
 
 ### DNS architecture
 
-Files matching `dns-*.tf` configure [`dns`](../../../modules/dns) zones for on-premises forwarding, the root cloud domain (`gcp.example.com`), and environment subdomains (`dev.gcp.example.com` and `prod.gcp.example.com`).
+The `net-vdss.tf`, `branch-net-envs.tf`, `dns.tf`, and `psc-google-apis.tf` files configure [`dns`](../../../modules/dns) and [`dns-response-policy`](../../../modules/dns-response-policy) resources for the root domain (`org-domain`), optional hybrid forwarding zones (`dns_forwarding_zones`), Google APIs response policies (`googleapis` and optional per-VPC PSC response policies), and per-environment subdomains (`<env>-org-domain` and `<env>-root-dns-peering`).
 
 #### Cloud environment
 
-The root DNS zone in the landing host project serves as the central resolver for spoke VPCs through root DNS peering (`prod-landing-root-dns-peering`). Grant visibility to both the landing and DMZ VPCs when adding spoke private zones (`prod-dns-private-zone`) so the entire cloud network can resolve them.
+The root DNS zone in `<prefix>-net-vdss-host` acts as the central resolver for spoke VPCs through root DNS peering (`<env>-root-dns-peering`). Grant visibility to both `vdss-landing-0` and `vdss-dmz-0` when adding spoke private zones (`<env>-org-domain`) if DMZ workloads also need to resolve spoke names.
 
 ## 3 Stage deployment
 
@@ -188,7 +188,7 @@ gcloud storage cp gs://xxx-prod-iac-core-outputs-0/tfvars/1-resman.auto.tfvars.j
 
 ### Service account impersonation
 
-The generated provider file impersonates the Stage 2 automation service account. Ensure your active user identity belongs to `gcp-devops` or `organization-admins`.
+The generated provider file impersonates the Stage 2 automation service account. Ensure your active user identity belongs to `gcp-devops` or `gcp-organization-admins`.
 
 ### Default gcloud project
 
@@ -227,9 +227,9 @@ outputs_location = "~/fast-config"
 Delayed billing linkage is unsupported for production and intended only for development environments where Terraform cannot attach billing accounts directly:
 
 - Set `billing_account.id` to `null` temporarily in `0-globals.auto.tfvars.json`.
-- Target each project resource (`dev-spoke-project`, `landing-project`, `prod-spoke-project`) individually and untaint it if needed:
-  `terraform apply -target 'module.landing-project.google_project.project[0]'`
-  `terraform untaint 'module.landing-project.google_project.project[0]'`
+- Target each project resource (`module.vdss-host-project`, `module.env-spoke-projects["Prod"]`, `module.env-spoke-projects["Int"]`, `module.env-spoke-projects["Test"]`) individually and untaint it if needed:
+  `terraform apply -target 'module.vdss-host-project.google_project.project[0]'`
+  `terraform untaint 'module.vdss-host-project.google_project.project[0]'`
 - Link the billing account to the created projects manually.
 - Restore `billing_account.id` in `0-globals.auto.tfvars.json` and run `terraform apply`.
 
@@ -249,7 +249,7 @@ terraform apply
 
 - Cloud DNS response policies in the landing project resolve supported Google API domains to Private Google Access VIPs.
 - Static routes for `private.googleapis.com` and `restricted.googleapis.com` VIP ranges exist on every VPC except the DMZ VPC.
-- Advertise the Private Google Access VIP ranges through custom router or tunnel advertisements on `vpn_onprem_primary_config` and `vpn_onprem_secondary_config` to enable private Google API access from on-premises networks.
+- Advertise the Private Google Access VIP ranges through custom Cloud Router or VPN tunnel advertisements if adding hybrid connectivity so on-premises networks can reach Google APIs privately.
 
 ## 4 Customizations
 
@@ -259,6 +259,13 @@ The `regions` variable maps `regions.primary` to a Google Cloud region. Replace 
 
 - Update the region values in `regions` to match your target Assured Workloads regions.
 - Keep `landing-default`, `dmz-default`, and `mgmt-default` in `regions.primary` because the NGFW instance templates and bootstrap configuration look up those subnets by primary region.
+
+### Cloud KMS protection level
+
+The `kms_protection_level` variable (inherited from `0-bootstrap.auto.tfvars.json` and defaulting to `"HSM"` when `null`) sets `version_template.protection_level` (`"HSM"` or `"SOFTWARE"`) on `module.kms.google_kms_crypto_key.default["default"]`:
+
+- Use `"HSM"` for IL4 and IL5 accreditations; `"SOFTWARE"` is supported for lower-assurance or sandbox environments.
+- Existing deployments provisioned before this stage honored `kms_protection_level` created `vdss-keyring/cryptoKeys/default` with `"HSM"` even if `0-bootstrap.auto.tfvars.json` exported `kms_protection_level = "SOFTWARE"`. Because `protection_level` is `ForceNew` and Cloud KMS never permanently deletes CryptoKey names, pin `kms_protection_level = "HSM"` in a lexically later `*.auto.tfvars` file (for example `z-kms-override.auto.tfvars`, since `*.auto.tfvars.json` overrides `terraform.tfvars`) or pass `-var="kms_protection_level=HSM"` before upgrading such deployments.
 
 ### Network Connectivity Center transit
 
@@ -341,12 +348,12 @@ Gather three prerequisites to reach the Palo Alto web management console:
 
 1. Retrieve the initial administrator password from Terraform outputs with `terraform output -json | jq ".ngfw_password.value.result"`, or from Secret Manager with `gcloud secrets versions access latest --secret=ngfw-admin-password --location=<region> --project=<vdss-host-project-id>` when `ngfw_admin_password_secret.enabled` is `true`.
 2. Start the `management-bastion` VM on the management network if it is stopped.
-3. Target the second network interface (`nic1`) attached to `prod-mgmt-0`, which is the only NGFW interface enabled for administration.
+3. Target the second network interface (`nic1`) attached to `vdss-mgmt-0`, which is the only NGFW interface enabled for administration.
 
-Open an Identity-Aware Proxy SSH tunnel through `management-bastion` in its deployed `<ZONE>`, which you can look up with `terraform show | grep zone`:
+Open an Identity-Aware Proxy SSH tunnel through `management-bastion` in its deployed `<ZONE>` (`${var.regions.primary}-c`), targeting the `<vdss-host-project-id>` (`<prefix>-net-vdss-host`) project:
 
 ```bash
-gcloud compute ssh management-bastion --zone <ZONE> --tunnel-through-iap -- -L 8443:<ip-of-ngfw>:443
+gcloud compute ssh management-bastion --project=<vdss-host-project-id> --zone <ZONE> --tunnel-through-iap -- -L 8443:<ip-of-ngfw>:443
 ```
 
 Sign in at `https://localhost:8443/` with username `admin` and the password from Terraform outputs or Secret Manager.
@@ -371,7 +378,7 @@ Terraform builds `return_routes` from every spoke subnet, secondary range, and p
 
 ## 6 Redeployment
 
-Run `pre-redeploy.sh` before redeploying this stage with the same `prefix` to import retained resources cleanly.
+When redeploying this stage with the same `prefix` after teardown or state loss, recover soft-deleted host projects and KMS key versions and import retained resources (`module.vdss-host-project.google_project.project[0]`, `module.env-spoke-projects["<Env>"].google_project.project[0]`, `module.kms.google_kms_key_ring.default[0]`, and `module.kms.google_kms_crypto_key.default["default"]`) into Terraform state before running `terraform apply`. See [the experimental restore script](../../../scripts/restore.sh) for the reference `gcloud` and `terraform import` sequence.
 <!-- BEGIN TFDOC -->
 ## Variables
 
@@ -382,10 +389,10 @@ Run `pre-redeploy.sh` before redeploying this stage with the same `prefix` to im
 | [billing_account](variables.tf#L41) | Billing account id. If billing account is not part of the same org set `is_org_level` to false. | <code>object&#40;&#123;&#8230;&#125;&#41;</code> | ✓ |  |
 | [envs_folders](variables.tf#L169) | List of environments to be created for projects to go into. | <code>map&#40;object&#40;&#123;&#8230;&#125;&#41;&#41;</code> | ✓ |  |
 | [folder_ids](variables.tf#L256) | Folders to be used for the networking resources in folders/nnnnnnnnnnn format. If null, folder will be created. | <code>object&#40;&#123;&#8230;&#125;&#41;</code> | ✓ |  |
-| [organization](variables.tf#L574) | Organization details. | <code>object&#40;&#123;&#8230;&#125;&#41;</code> | ✓ |  |
-| [prefix](variables.tf#L590) | Prefix used for resources that need unique names. Use 9 characters or less. | <code>string</code> | ✓ |  |
-| [regions](variables.tf#L674) | Region definitions. Inherited from 0-bootstrap outputs. Must be specified in bootstrap terraform.tfvars. | <code>object&#40;&#123;&#8230;&#125;&#41;</code> | ✓ |  |
-| [tenant_accounts](variables.tf#L753) | Base Tenant accounts that are created for each folder, provided as a combination of environment and tenant. | <code>map&#40;object&#40;&#123;&#8230;&#125;&#41;&#41;</code> | ✓ |  |
+| [organization](variables.tf#L581) | Organization details. | <code>object&#40;&#123;&#8230;&#125;&#41;</code> | ✓ |  |
+| [prefix](variables.tf#L597) | Prefix used for resources that need unique names. Use 9 characters or less. | <code>string</code> | ✓ |  |
+| [regions](variables.tf#L681) | Region definitions. Inherited from 0-bootstrap outputs. Must be specified in bootstrap terraform.tfvars. | <code>object&#40;&#123;&#8230;&#125;&#41;</code> | ✓ |  |
+| [tenant_accounts](variables.tf#L760) | Base Tenant accounts that are created for each folder, provided as a combination of environment and tenant. | <code>map&#40;object&#40;&#123;&#8230;&#125;&#41;&#41;</code> | ✓ |  |
 | [assured_workloads](variables.tf#L22) | Configuration for Assured Workloads. | <code>object&#40;&#123;&#8230;&#125;&#41;</code> |  | <code>&#123;&#125;</code> |
 | [billing_override](variables.tf#L54) | Optional billing override configuration. If set, disables service account impersonation for project billing linkage and runs under the user account using the specified quota projects. | <code>object&#40;&#123;&#8230;&#125;&#41;</code> |  | <code>null</code> |
 | [cidrs](variables.tf#L63) | Named CIDR ranges to use in firewall rules. | <code>map&#40;list&#40;string&#41;&#41;</code> |  | <code>&#123;&#125;</code> |
@@ -401,23 +408,23 @@ Run `pre-redeploy.sh` before redeploying this stage with the same `prefix` to im
 | [force_destroy](variables.tf#L265) | Toggles force_destroy for GCS buckets. | <code>bool</code> |  | <code>false</code> |
 | [groups](variables.tf#L271) | IAM groups mapping. | <code>any</code> |  | <code>null</code> |
 | [iam_deny_guardrails](variables.tf#L277) | Opt-in IAM v2 Deny baseline guardrails locking down the NGFW bootstrap bucket. Requires roles/iam.denyAdmin for apply and roles/iam.denyReviewer for read-only plan bound at the organization scope rather than on folders or projects, plus roles/resourcemanager.tagAdmin and roles/resourcemanager.tagUser for the bucket lockdown tag. | <code>object&#40;&#123;&#8230;&#125;&#41;</code> |  | <code>&#123;&#125;</code> |
-| [kms_protection_level](variables.tf#L302) | KMS protection level. | <code>string</code> |  | <code>null</code> |
-| [logging](variables.tf#L310) | Logging configuration. | <code>any</code> |  | <code>null</code> |
-| [ncc_hubs](variables.tf#L316) | Network Connectivity Center hubs, groups, and spokes in hub_name => config format, merged with YAML definitions from factories_config.ncc_hubs. | <code>map&#40;object&#40;&#123;&#8230;&#125;&#41;&#41;</code> |  | <code>&#123;&#125;</code> |
-| [ngfw_admin_password_secret](variables.tf#L443) | Opt-in NGFW password secret; raise wo_version on rotation. | <code>object&#40;&#123;&#8230;&#125;&#41;</code> |  | <code>&#123;&#125;</code> |
-| [ngfw_health_check](variables.tf#L477) | Health check configuration for NGFW managed instance groups and internal load balancers. Defaults to TCP port 22 for backward compatibility; set protocol to HTTPS with port 443 and request_path /unauth/php/health.php for dataplane health probing after adding TCP/443 health check firewall rules on landing and dmz. | <code>object&#40;&#123;&#8230;&#125;&#41;</code> |  | <code>&#123;&#125;</code> |
-| [ngfw_ilb_config](variables.tf#L513) | Optional internal passthrough load balancer hardening and static VIP configuration for the NGFW trusted landing and untrusted DMZ frontends. | <code>object&#40;&#123;&#8230;&#125;&#41;</code> |  | <code>&#123;&#125;</code> |
-| [ngfw_stig_config](variables.tf#L550) | Optional DISA STIG hardening settings for the Palo Alto NGFW bootstrap XML template. Leave null to keep legacy defaults. FIPS-CC mode requires post-boot CLI or MRT activation rather than bootstrap files. | <code>object&#40;&#123;&#8230;&#125;&#41;</code> |  | <code>null</code> |
-| [outputs_location](variables.tf#L584) | Path where providers and tfvars files for the following stages are written. Leave empty to disable. | <code>string</code> |  | <code>null</code> |
-| [proxy_subnets](variables.tf#L601) | VPC proxy-only subnet CIDRs keyed by environment. | <code>map&#40;string&#41;</code> |  | <code>&#123;&#125;</code> |
-| [psa_ranges](variables.tf#L608) | IP ranges used for Private Service Access (e.g. CloudSQL). Ranges is in name => range format. | <code>object&#40;&#123;&#8230;&#125;&#41;</code> |  | <code>&#123;&#125;</code> |
-| [psc_google_apis](variables.tf#L628) | Optional per-VPC Private Service Connect endpoints for Google APIs created in the landing hub VPC and environment spoke VPCs. Defaults Service Directory registration to regions.primary when service_directory_registration or its region is unset. | <code>object&#40;&#123;&#8230;&#125;&#41;</code> |  | <code>&#123;&#125;</code> |
-| [regime_mapping](variables.tf#L668) | Compliance regime shorthand mapping. | <code>any</code> |  | <code>null</code> |
-| [service_accounts](variables.tf#L682) | Automation service accounts in name => email format. | <code>object&#40;&#123;&#8230;&#125;&#41;</code> |  | <code>null</code> |
-| [spoke_project_iam](variables.tf#L698) | Additional authoritative IAM bindings for environment spoke host projects, keyed by environment name (for example dev or prod) and role. | <code>map&#40;map&#40;list&#40;string&#41;&#41;&#41;</code> |  | <code>&#123;&#125;</code> |
-| [subnets](variables.tf#L705) | VPC subnet configurations keyed by network name. | <code>map&#40;list&#40;object&#40;&#123;&#8230;&#125;&#41;&#41;&#41;</code> |  | <code>&#123;&#125;</code> |
-| [transit_mode](variables.tf#L764) | Spoke-to-landing transit mode: peering for classic VPC peering or ncc for Network Connectivity Center. | <code>string</code> |  | <code>&#34;peering&#34;</code> |
-| [vmseries_image](variables.tf#L778) | The image name from which to boot an instance, including a license type (bundle/flex) and version. | <code>string</code> |  | <code>&#34;vmseries-112&#34;</code> |
+| [kms_protection_level](variables.tf#L302) | Cloud KMS protection level for the VDSS keyring key (defaults to HSM when null). | <code>string</code> |  | <code>null</code> |
+| [logging](variables.tf#L317) | Logging configuration. | <code>any</code> |  | <code>null</code> |
+| [ncc_hubs](variables.tf#L323) | Network Connectivity Center hubs, groups, and spokes in hub_name => config format, merged with YAML definitions from factories_config.ncc_hubs. | <code>map&#40;object&#40;&#123;&#8230;&#125;&#41;&#41;</code> |  | <code>&#123;&#125;</code> |
+| [ngfw_admin_password_secret](variables.tf#L450) | Opt-in NGFW password secret; raise wo_version on rotation. | <code>object&#40;&#123;&#8230;&#125;&#41;</code> |  | <code>&#123;&#125;</code> |
+| [ngfw_health_check](variables.tf#L484) | Health check configuration for NGFW managed instance groups and internal load balancers. Defaults to TCP port 22 for backward compatibility; set protocol to HTTPS with port 443 and request_path /unauth/php/health.php for dataplane health probing after adding TCP/443 health check firewall rules on landing and dmz. | <code>object&#40;&#123;&#8230;&#125;&#41;</code> |  | <code>&#123;&#125;</code> |
+| [ngfw_ilb_config](variables.tf#L520) | Optional internal passthrough load balancer hardening and static VIP configuration for the NGFW trusted landing and untrusted DMZ frontends. | <code>object&#40;&#123;&#8230;&#125;&#41;</code> |  | <code>&#123;&#125;</code> |
+| [ngfw_stig_config](variables.tf#L557) | Optional DISA STIG hardening settings for the Palo Alto NGFW bootstrap XML template. Leave null to keep legacy defaults. FIPS-CC mode requires post-boot CLI or MRT activation rather than bootstrap files. | <code>object&#40;&#123;&#8230;&#125;&#41;</code> |  | <code>null</code> |
+| [outputs_location](variables.tf#L591) | Path where providers and tfvars files for the following stages are written. Leave empty to disable. | <code>string</code> |  | <code>null</code> |
+| [proxy_subnets](variables.tf#L608) | VPC proxy-only subnet CIDRs keyed by environment. | <code>map&#40;string&#41;</code> |  | <code>&#123;&#125;</code> |
+| [psa_ranges](variables.tf#L615) | IP ranges used for Private Service Access (e.g. CloudSQL) keyed by lowercase environment name (for example prod, int, test, or dev fallback). | <code>map&#40;list&#40;object&#40;&#123;&#8230;&#125;&#41;&#41;&#41;</code> |  | <code>&#123;&#125;</code> |
+| [psc_google_apis](variables.tf#L635) | Optional per-VPC Private Service Connect endpoints for Google APIs created in the landing hub VPC and environment spoke VPCs. Defaults Service Directory registration to regions.primary when service_directory_registration or its region is unset. | <code>object&#40;&#123;&#8230;&#125;&#41;</code> |  | <code>&#123;&#125;</code> |
+| [regime_mapping](variables.tf#L675) | Compliance regime shorthand mapping. | <code>any</code> |  | <code>null</code> |
+| [service_accounts](variables.tf#L689) | Automation service accounts in name => email format. | <code>object&#40;&#123;&#8230;&#125;&#41;</code> |  | <code>null</code> |
+| [spoke_project_iam](variables.tf#L705) | Additional authoritative IAM bindings for environment spoke host projects, keyed by environment name (for example dev or prod) and role. | <code>map&#40;map&#40;list&#40;string&#41;&#41;&#41;</code> |  | <code>&#123;&#125;</code> |
+| [subnets](variables.tf#L712) | VPC subnet configurations keyed by network name. | <code>map&#40;list&#40;object&#40;&#123;&#8230;&#125;&#41;&#41;&#41;</code> |  | <code>&#123;&#125;</code> |
+| [transit_mode](variables.tf#L771) | Spoke-to-landing transit mode: peering for classic VPC peering or ncc for Network Connectivity Center. | <code>string</code> |  | <code>&#34;peering&#34;</code> |
+| [vmseries_image](variables.tf#L785) | The image name from which to boot an instance, including a license type (bundle/flex) and version. | <code>string</code> |  | <code>&#34;vmseries-112&#34;</code> |
 
 ## Outputs
 
