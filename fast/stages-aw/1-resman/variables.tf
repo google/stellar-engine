@@ -295,7 +295,10 @@ variable "iam_deny_guardrails" {
   nullable = false
   validation {
     condition = (
-      !(var.iam_deny_guardrails.enabled && var.iam_deny_guardrails.sa_impersonation_lockdown) ||
+      !(
+        var.iam_deny_guardrails.enabled &&
+        var.iam_deny_guardrails.sa_impersonation_lockdown
+      ) ||
       var.iam_deny_guardrails.sa_impersonation_tag != null
     )
     error_message = "When iam_deny_guardrails.enabled and iam_deny_guardrails.sa_impersonation_lockdown are both true, iam_deny_guardrails.sa_impersonation_tag must be set to prevent an unconditional folder-wide actAs lockout."

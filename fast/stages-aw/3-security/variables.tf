@@ -170,7 +170,9 @@ variable "iam_deny_guardrails" {
       !var.iam_deny_guardrails.enabled ||
       length(var.iam_deny_guardrails.exception_principals) > 0 ||
       try(
-        length(trimspace(var.iam_deny_guardrails.security_service_account)) > 0,
+        length(
+          trimspace(var.iam_deny_guardrails.security_service_account)
+        ) > 0,
         false
       ) ||
       try(length(trimspace(var.service_accounts.security)) > 0, false)

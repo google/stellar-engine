@@ -160,7 +160,11 @@ locals {
     for k, v in local.tenant_envs : k => distinct(concat(
       var.iam_deny_guardrails.exception_principals,
       lookup(var.iam_deny_guardrails.env_exception_principals, v.env, []),
-      lookup(var.iam_deny_guardrails.env_exception_principals, lower(v.env), [])
+      lookup(
+        var.iam_deny_guardrails.env_exception_principals,
+        lower(v.env),
+        []
+      )
     ))
   }
   _tenant_deny_base_exceptions = {
@@ -181,8 +185,16 @@ locals {
       local._tenant_deny_base_exceptions[k],
       [
         for sa in compact([
-          lower(v.env) != "prod" ? try(module.branch-gke-dev-sa[0].email, null) : null,
-          lower(v.env) == "prod" ? try(module.branch-gke-prod-sa[0].email, null) : null,
+          (
+            lower(v.env) != "prod"
+            ? try(module.branch-gke-dev-sa[0].email, null)
+            : null
+          ),
+          (
+            lower(v.env) == "prod"
+            ? try(module.branch-gke-prod-sa[0].email, null)
+            : null
+          ),
         ]) : "principal://iam.googleapis.com/projects/-/serviceAccounts/${sa}"
       ]
     ))
@@ -193,22 +205,55 @@ locals {
       [
         for sa in compact([
           module.tenant-self-iac-sa[k].email,
-          lower(v.env) != "prod" ? try(module.branch-dp-dev-sa[0].email, null) : null,
-          lower(v.env) == "prod" ? try(module.branch-dp-prod-sa[0].email, null) : null,
-          lower(v.env) != "prod" ? try(module.branch-gcve-dev-sa[0].email, null) : null,
-          lower(v.env) == "prod" ? try(module.branch-gcve-prod-sa[0].email, null) : null,
-          lower(v.env) != "prod" ? try(module.branch-gke-dev-sa[0].email, null) : null,
-          lower(v.env) == "prod" ? try(module.branch-gke-prod-sa[0].email, null) : null,
-          lower(v.env) != "prod" ? try(module.branch-pf-dev-sa[0].email, null) : null,
-          lower(v.env) == "prod" ? try(module.branch-pf-prod-sa[0].email, null) : null,
+          (
+            lower(v.env) != "prod"
+            ? try(module.branch-dp-dev-sa[0].email, null)
+            : null
+          ),
+          (
+            lower(v.env) == "prod"
+            ? try(module.branch-dp-prod-sa[0].email, null)
+            : null
+          ),
+          (
+            lower(v.env) != "prod"
+            ? try(module.branch-gcve-dev-sa[0].email, null)
+            : null
+          ),
+          (
+            lower(v.env) == "prod"
+            ? try(module.branch-gcve-prod-sa[0].email, null)
+            : null
+          ),
+          (
+            lower(v.env) != "prod"
+            ? try(module.branch-gke-dev-sa[0].email, null)
+            : null
+          ),
+          (
+            lower(v.env) == "prod"
+            ? try(module.branch-gke-prod-sa[0].email, null)
+            : null
+          ),
+          (
+            lower(v.env) != "prod"
+            ? try(module.branch-pf-dev-sa[0].email, null)
+            : null
+          ),
+          (
+            lower(v.env) == "prod"
+            ? try(module.branch-pf-prod-sa[0].email, null)
+            : null
+          ),
         ]) : "principal://iam.googleapis.com/projects/-/serviceAccounts/${sa}"
       ]
     ))
   }
   _tenant_deny_service_agent_set = {
-    for k, _ in local.tenant_envs : k => (
-      "principalSet://cloudresourcemanager.googleapis.com/${module.tenant-top-folders[k].id}/type/ServiceAgent"
-    )
+    for k, _ in local.tenant_envs : k => join("/", [
+      "principalSet://cloudresourcemanager.googleapis.com",
+      "${module.tenant-top-folders[k].id}/type/ServiceAgent",
+    ])
   }
   _tenant_deny_automation_exceptions = {
     for k, _ in local.tenant_envs : k => concat(
@@ -219,32 +264,42 @@ locals {
   _tenant_enabled_deny_rules = {
     for k, _ in local.tenant_envs : k => concat(
       !var.iam_deny_guardrails.kms_key_destruction ? [] : [{
-        description          = "Blocks KMS key version destruction, disabling, and deletion."
-        denied_principals    = tolist(["principalSet://goog/public:all"])
-        denied_permissions   = tolist(local._tenant_kms_destruction_denied_permissions)
+        description       = "Blocks KMS key version destruction, disabling, and deletion."
+        denied_principals = tolist(["principalSet://goog/public:all"])
+        denied_permissions = tolist(
+          local._tenant_kms_destruction_denied_permissions
+        )
         denial_condition     = local._tenant_null_denial_condition
         exception_principals = tolist(local._tenant_deny_base_exceptions[k])
       }],
       !var.iam_deny_guardrails.kms_iam_lockdown ? [] : [{
-        description          = "Restricts KMS key and keyring IAM and metadata updates to authorized automation."
-        denied_principals    = tolist(["principalSet://goog/public:all"])
-        denied_permissions   = tolist(local._tenant_kms_iam_denied_permissions)
-        denial_condition     = local._tenant_null_denial_condition
-        exception_principals = tolist(local._tenant_deny_automation_exceptions[k])
+        description        = "Restricts KMS key and keyring IAM and metadata updates to authorized automation."
+        denied_principals  = tolist(["principalSet://goog/public:all"])
+        denied_permissions = tolist(local._tenant_kms_iam_denied_permissions)
+        denial_condition   = local._tenant_null_denial_condition
+        exception_principals = tolist(
+          local._tenant_deny_automation_exceptions[k]
+        )
       }],
       !var.iam_deny_guardrails.tenant_gke_fleet_registration ? [] : [{
-        description          = "Blocks GKE Hub fleet and membership mutations in tenant folders."
-        denied_principals    = tolist(["principalSet://goog/public:all"])
-        denied_permissions   = tolist(local._tenant_gke_fleet_denied_permissions)
+        description       = "Blocks GKE Hub fleet and membership mutations in tenant folders."
+        denied_principals = tolist(["principalSet://goog/public:all"])
+        denied_permissions = tolist(
+          local._tenant_gke_fleet_denied_permissions
+        )
         denial_condition     = local._tenant_null_denial_condition
         exception_principals = tolist(local._tenant_deny_gke_exceptions[k])
       }],
       !var.iam_deny_guardrails.sa_impersonation_lockdown ? [] : [{
-        description          = "Blocks service account actAs, token minting, key creation, and IAM changes."
-        denied_principals    = tolist(["principalSet://goog/public:all"])
-        denied_permissions   = tolist(local._tenant_sa_impersonation_denied_permissions)
-        denial_condition     = local._tenant_sa_impersonation_condition
-        exception_principals = tolist(local._tenant_deny_automation_exceptions[k])
+        description       = "Blocks service account actAs, token minting, key creation, and IAM changes."
+        denied_principals = tolist(["principalSet://goog/public:all"])
+        denied_permissions = tolist(
+          local._tenant_sa_impersonation_denied_permissions
+        )
+        denial_condition = local._tenant_sa_impersonation_condition
+        exception_principals = tolist(
+          local._tenant_deny_automation_exceptions[k]
+        )
       }]
     )
   }

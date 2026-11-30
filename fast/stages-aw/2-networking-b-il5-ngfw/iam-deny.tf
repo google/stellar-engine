@@ -81,7 +81,10 @@ locals {
   # and explicit operator exception principals. Do not exempt all project SAs.
   _ngfw_bootstrap_static_exceptions = distinct(concat(
     [
-      "principal://iam.googleapis.com/projects/-/serviceAccounts/${module.ngfw-service-account.email}",
+      format(
+        "principal://iam.googleapis.com/projects/-/serviceAccounts/%s",
+        module.ngfw-service-account.email
+      ),
     ],
     [
       for sa in compact([
@@ -91,9 +94,10 @@ locals {
     ],
     var.iam_deny_guardrails.exception_principals
   ))
-  _ngfw_bootstrap_service_agent_set = (
-    "principalSet://cloudresourcemanager.googleapis.com/projects/${module.vdss-host-project.number}/type/ServiceAgent"
-  )
+  _ngfw_bootstrap_service_agent_set = join("/", [
+    "principalSet://cloudresourcemanager.googleapis.com/projects",
+    "${module.vdss-host-project.number}/type/ServiceAgent",
+  ])
   _ngfw_bootstrap_exception_principals = concat(
     local._ngfw_bootstrap_static_exceptions,
     [local._ngfw_bootstrap_service_agent_set]
@@ -123,8 +127,9 @@ locals {
     }
   }
   _ngfw_bootstrap_bucket_parents = {
-    for k, _ in var.regions : k => (
-      "//storage.googleapis.com/projects/_/buckets/${module.ngfw-bootstrap-bucket[k].name}"
+    for k, _ in var.regions : k => format(
+      "//storage.googleapis.com/projects/_/buckets/%s",
+      module.ngfw-bootstrap-bucket[k].name
     )
   }
   _ngfw_bootstrap_readonly_iam = (
