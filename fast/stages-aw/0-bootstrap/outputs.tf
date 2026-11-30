@@ -103,18 +103,39 @@ locals {
         resman-r    = module.automation-tf-resman-r-sa.email
       }
     }
-    custom_roles         = var.deploy_org_resources.custom_roles ? local.custom_roles : null
+    custom_roles = (
+      var.deploy_org_resources.custom_roles || length(local.custom_roles) > 0
+      ? local.custom_roles
+      : null
+    )
     deploy_org_resources = var.deploy_org_resources
     logging = {
       project_id     = module.log-export-project.project_id
       project_number = module.log-export-project.number
+      siem_topics = {
+        for k, v in module.siem-export-pubsub : k => v.id
+      }
       writer_identities = (
         var.deploy_org_resources.logging_sinks
         ? module.organization.sink_writer_identities
         : module.root-folder-config[0].sink_writer_identities
       )
     }
-    assured_workloads      = merge(var.assured_workloads, { "folder" = local.assured_workload_folder })
+    monitoring = (
+      var.monitoring_project == null
+      ? null
+      : {
+        project_id     = module.monitoring-project[0].project_id
+        project_number = module.monitoring-project[0].number
+      }
+    )
+    assured_workloads = merge(
+      var.assured_workloads,
+      {
+        "folder"   = local.assured_workload_folder
+        "location" = lower(var.assured_workloads.location)
+      }
+    )
     common_services_folder = module.branch-common-services-folder.folder.name
     kms_protection_level   = local.kms_protection_level
     regions                = var.regions
@@ -175,6 +196,11 @@ output "custom_roles" {
 output "kms_protection_level" {
   description = "KMS protection level."
   value       = local.kms_protection_level
+}
+
+output "monitoring" {
+  description = "Central Cloud Monitoring scoping project details, or null when disabled."
+  value       = local.tfvars.monitoring
 }
 
 output "monitoring_project_id" {

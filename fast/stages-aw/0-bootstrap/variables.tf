@@ -22,13 +22,24 @@ variable "alert_email" {
 variable "assured_workloads" {
   description = "Configuration for Assured Workloads."
   type = object({
-    regime   = string
-    location = string
+    regime                       = string
+    location                     = string
+    provisioned_resources_parent = optional(string, "")
   })
   nullable = false
   default = {
     regime   = "IL5"
-    location = "US"
+    location = "us"
+  }
+  validation {
+    condition = (
+      var.assured_workloads.provisioned_resources_parent == "" ||
+      can(regex(
+        "^folders/[0-9]+$",
+        var.assured_workloads.provisioned_resources_parent
+      ))
+    )
+    error_message = "assured_workloads.provisioned_resources_parent must be empty or in folders/<id> format."
   }
 }
 
@@ -49,6 +60,26 @@ variable "billing_budget_amount" {
     threshold_rules = optional(list(number), [0.5, 0.75, 0.9])
   })
   default = null
+}
+
+variable "billing_kms_key" {
+  description = "Optional Cloud KMS CryptoKey ID for the billing export BigQuery dataset. Defaults to the Stage 0 logging KMS key in regions.primary."
+  type        = string
+  default     = null
+  validation {
+    condition = (
+      var.billing_kms_key == null
+      ? true
+      : can(regex(
+        format(
+          "^projects/[^/]+/locations/%s/keyRings/[^/]+/cryptoKeys/[^/]+$",
+          var.regions.primary
+        ),
+        var.billing_kms_key
+      ))
+    )
+    error_message = "billing_kms_key must be a full CryptoKey ID whose /locations/<region>/ segment matches regions.primary."
+  }
 }
 
 variable "billing_override" {
@@ -189,6 +220,29 @@ variable "essential_contacts" {
       can({ for k, v in tomap(var.essential_contacts) : k => tolist(v) })
     )
     error_message = "essential_contacts must be null, a single email string, or a map of email strings to notification category lists."
+  }
+}
+
+variable "existing_custom_roles" {
+  description = "Pre-existing organization custom role IDs in key => organizations/<id>/roles/<role_id> format passed through when deploy_org_resources.custom_roles is false."
+  type        = map(string)
+  nullable    = false
+  default     = {}
+  validation {
+    condition = alltrue([
+      for _, v in var.existing_custom_roles : can(regex(
+        "^organizations/[0-9]+/roles/[a-zA-Z0-9_.]{3,64}$",
+        v
+      ))
+    ])
+    error_message = "Each existing_custom_roles value must match organizations/<id>/roles/<role_id>."
+  }
+  validation {
+    condition = (
+      !var.deploy_org_resources.custom_roles ||
+      length(var.existing_custom_roles) == 0
+    )
+    error_message = "existing_custom_roles can only be set when deploy_org_resources.custom_roles is false."
   }
 }
 
