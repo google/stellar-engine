@@ -358,6 +358,139 @@ variable "iam_by_principals" {
   nullable    = false
 }
 
+variable "iam_deny_guardrails" {
+  description = "Opt-in platform Secure Tag taxonomy and IAM v2 Deny guardrails protecting Stage 0 logging, SIEM Pub/Sub, Secret Manager, state buckets, and platform service accounts. Requires roles/iam.denyAdmin for apply and roles/iam.denyReviewer for read-only plan bound at the organization scope rather than on folders or projects, plus roles/resourcemanager.tagAdmin and roles/resourcemanager.tagUser for tag management."
+  type = object({
+    additional_deny_admin_members         = optional(list(string), [])
+    additional_deny_reviewer_members      = optional(list(string), [])
+    attachment_scope                      = optional(string, "folder")
+    create_tags                           = optional(bool, true)
+    enabled                               = optional(bool, false)
+    exception_principals                  = optional(list(string), [])
+    platform_logging_protection           = optional(bool, true)
+    platform_sa_impersonation_lockdown    = optional(bool, false)
+    platform_secret_protection            = optional(bool, true)
+    platform_siem_pubsub_protection       = optional(bool, true)
+    provision_org_iam_roles               = optional(bool, false)
+    sa_impersonation_exception_principals = optional(list(string), [])
+    state_bucket_exception_principals     = optional(list(string), [])
+    tags = optional(object({
+      bucket_lockdown_key               = optional(string, "iac-bucket-lockdown")
+      bucket_lockdown_value             = optional(string, "protected")
+      existing_bucket_lockdown_value_id = optional(string)
+      existing_scope_platform_value_id  = optional(string)
+      scope_key                         = optional(string, "scope")
+      scope_platform_value              = optional(string, "platform")
+    }), {})
+    tfstate_bucket_lockdown = optional(bool, true)
+  })
+  default  = {}
+  nullable = false
+  validation {
+    condition = contains(
+      ["folder", "organization"],
+      var.iam_deny_guardrails.attachment_scope
+    )
+    error_message = "iam_deny_guardrails.attachment_scope must be 'folder' or 'organization'."
+  }
+  validation {
+    condition = (
+      !(
+        var.iam_deny_guardrails.enabled &&
+        var.iam_deny_guardrails.attachment_scope == "organization"
+      ) ||
+      var.deploy_org_resources.iam
+    )
+    error_message = "Setting iam_deny_guardrails.attachment_scope to 'organization' requires deploy_org_resources.iam to be true."
+  }
+  validation {
+    condition = alltrue([
+      for p in concat(
+        var.iam_deny_guardrails.exception_principals,
+        var.iam_deny_guardrails.state_bucket_exception_principals,
+        var.iam_deny_guardrails.sa_impersonation_exception_principals
+      ) : startswith(p, "principal://") || startswith(p, "principalSet://")
+    ])
+    error_message = "Every entry in iam_deny_guardrails exception principal lists must use an IAM v2 principal identifier starting with principal:// or principalSet://."
+  }
+  validation {
+    condition = alltrue([
+      for m in concat(
+        var.iam_deny_guardrails.additional_deny_admin_members,
+        var.iam_deny_guardrails.additional_deny_reviewer_members
+        ) : anytrue([
+          startswith(m, "user:"),
+          startswith(m, "group:"),
+          startswith(m, "serviceAccount:"),
+          startswith(m, "principal:"),
+          startswith(m, "principalSet:"),
+      ])
+    ])
+    error_message = "Every entry in additional_deny_admin_members and additional_deny_reviewer_members must use a valid IAM member prefix (user:, group:, serviceAccount:, principal:, or principalSet:)."
+  }
+  validation {
+    condition = (
+      var.iam_deny_guardrails.tags != null &&
+      can(regex(
+        "^[a-zA-Z0-9_.-]+$",
+        var.iam_deny_guardrails.tags.scope_key
+      )) &&
+      can(regex(
+        "^[a-zA-Z0-9_.-]+$",
+        var.iam_deny_guardrails.tags.scope_platform_value
+      )) &&
+      can(regex(
+        "^[a-zA-Z0-9_.-]+$",
+        var.iam_deny_guardrails.tags.bucket_lockdown_key
+      )) &&
+      can(regex(
+        "^[a-zA-Z0-9_.-]+$",
+        var.iam_deny_guardrails.tags.bucket_lockdown_value
+      )) &&
+      (
+        var.iam_deny_guardrails.tags.scope_key !=
+        var.iam_deny_guardrails.tags.bucket_lockdown_key
+      )
+    )
+    error_message = "Platform tag key and value short names must match ^[a-zA-Z0-9_.-]+$ and scope_key must differ from bucket_lockdown_key."
+  }
+  validation {
+    condition = (
+      var.iam_deny_guardrails.tags == null || (
+        (
+          var.iam_deny_guardrails.tags.existing_scope_platform_value_id == null ||
+          can(regex(
+            "^tagValues/[0-9]+$",
+            var.iam_deny_guardrails.tags.existing_scope_platform_value_id
+          ))
+        ) &&
+        (
+          var.iam_deny_guardrails.tags.existing_bucket_lockdown_value_id == null ||
+          can(regex(
+            "^tagValues/[0-9]+$",
+            var.iam_deny_guardrails.tags.existing_bucket_lockdown_value_id
+          ))
+        )
+      )
+    )
+    error_message = "Existing tag value IDs must use the tagValues/<numeric_id> format."
+  }
+  validation {
+    condition = (
+      !(
+        var.iam_deny_guardrails.enabled &&
+        var.iam_deny_guardrails.platform_sa_impersonation_lockdown
+      ) ||
+      length(var.iam_deny_guardrails.exception_principals) > 0 ||
+      length(
+        var.iam_deny_guardrails.sa_impersonation_exception_principals
+      ) > 0 ||
+      try(length(trimspace(var.bootstrap_user)) > 0, false)
+    )
+    error_message = "When iam_deny_guardrails.enabled and platform_sa_impersonation_lockdown are both true, specify bootstrap_user or at least one operator or CI/CD principal in exception_principals or sa_impersonation_exception_principals to prevent impersonation lockout."
+  }
+}
+
 variable "kms_protection_level" {
   description = "KMS protection level."
   type        = string

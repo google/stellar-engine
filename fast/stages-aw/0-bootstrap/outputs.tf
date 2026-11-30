@@ -213,6 +213,30 @@ output "outputs_bucket" {
   value       = module.automation-tf-output-gcs.name
 }
 
+output "platform_tags" {
+  description = "Platform Secure Tag key and value IDs when iam_deny_guardrails is enabled, or null when disabled."
+  value = !var.iam_deny_guardrails.enabled ? null : {
+    iac_bucket_lockdown = {
+      key_id = try(
+        google_tags_tag_key.iac_bucket_lockdown[0].id,
+        null
+      )
+      key_namespaced     = local._bucket_lockdown_tag_key_namespaced
+      protected_value    = var.iam_deny_guardrails.tags.bucket_lockdown_value
+      protected_value_id = local._bucket_lockdown_tag_value_id
+    }
+    scope = {
+      key_id = try(
+        google_tags_tag_key.platform_scope[0].id,
+        null
+      )
+      key_namespaced    = local._scope_tag_key_namespaced
+      platform_value    = var.iam_deny_guardrails.tags.scope_platform_value
+      platform_value_id = local._scope_platform_tag_value_id
+    }
+  }
+}
+
 output "project_ids" {
   description = "Projects created by this stage."
   value = {
