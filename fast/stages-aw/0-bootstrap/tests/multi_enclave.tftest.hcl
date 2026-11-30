@@ -298,8 +298,11 @@ run "enclave_only_mode_plans_zero_org_mutations" {
   }
 
   assert {
-    condition     = length(module.root-folder-config[0].sink_writer_identities) == length(var.log_sinks)
-    error_message = "Expected folder-level log sinks to be planned on the enclave folder."
+    condition = (
+      length(module.root-folder-config[0].sink_writer_identities) == length(local.active_log_sinks) &&
+      !contains(keys(module.root-folder-config[0].sink_writer_identities), "workspace-audit-logs")
+    )
+    error_message = "Expected folder-level log sinks to be planned on the enclave folder without org-only workspace-audit-logs."
   }
 
   assert {

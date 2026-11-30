@@ -17,9 +17,20 @@
 # tfdoc:file:description Audit log project and sink.
 
 locals {
+  # Google Workspace audit logs (login.googleapis.com) are emitted exclusively
+  # at the organization resource, so skip them when deploying folder-scoped sinks.
+  org_only_log_sinks = ["workspace-audit-logs"]
+  active_log_sinks = (
+    var.deploy_org_resources.logging_sinks
+    ? var.log_sinks
+    : {
+      for k, v in var.log_sinks : k => v
+      if !contains(local.org_only_log_sinks, k)
+    }
+  )
   all_logging_sinks = merge(
     {
-      for name, attrs in var.log_sinks : name => {
+      for name, attrs in local.active_log_sinks : name => {
         bq_partitioned_table = attrs.type == "bigquery"
         destination          = local.log_sink_destinations[name].id
         exclusions           = attrs.exclusions == null ? {} : attrs.exclusions
@@ -42,7 +53,7 @@ locals {
     length(local.siem_export_topics) > 0
   )
   log_export_pubsub_sinks = {
-    for k, v in var.log_sinks : k => {
+    for k, v in local.active_log_sinks : k => {
       for sk, sv in(v.subscriptions == null ? {} : v.subscriptions) : sk => {
         ack_deadline_seconds       = sv.ack_deadline_seconds
         expiration_policy_ttl      = sv.expiration_policy_ttl
@@ -58,12 +69,12 @@ locals {
   log_sink_destinations = merge(
     # use the same dataset for all sinks with `bigquery` as  destination
     {
-      for k, v in var.log_sinks :
+      for k, v in local.active_log_sinks :
       k => module.log-export-dataset[0] if v.type == "bigquery"
     },
     # use the same gcs bucket for all sinks with `storage` as destination
     {
-      for k, v in var.log_sinks :
+      for k, v in local.active_log_sinks :
       k => module.log-export-gcs[0] if v.type == "storage"
     },
     # use separate pubsub topics and logging buckets for sinks with
@@ -71,7 +82,7 @@ locals {
     module.log-export-pubsub,
     module.log-export-logbucket
   )
-  log_types = toset([for k, v in var.log_sinks : v.type])
+  log_types = toset([for k, v in local.active_log_sinks : v.type])
   logging_kms_key = coalesce(
     var.logging_kms_key, module.logging-kms.key_ids["log-sink"]
   )
@@ -217,7 +228,7 @@ module "log-export-gcs" {
 
 module "log-export-logbucket" {
   source        = "../../../modules/logging-bucket"
-  for_each      = toset([for k, v in var.log_sinks : k if v.type == "logging"])
+  for_each      = toset([for k, v in local.active_log_sinks : k if v.type == "logging"])
   parent_type   = "project"
   parent        = module.log-export-project.project_id
   name          = each.key
