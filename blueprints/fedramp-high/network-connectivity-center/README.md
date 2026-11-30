@@ -71,11 +71,13 @@ Confirm the hub and attached VPC spokes in the Google Cloud console or with the 
 
 ```bash
 gcloud network-connectivity hubs describe <NCC_HUB_NAME> --project=<MAIN_PROJECT_ID>
-gcloud network-connectivity spokes list --hub=<NCC_HUB_NAME> --project=<MAIN_PROJECT_ID>
+gcloud network-connectivity hubs list-spokes <NCC_HUB_NAME> --project=<MAIN_PROJECT_ID>
 ```
 
 ## 6 Operational notes
 
+- Stage 2 FedRAMP networking in `fast/stages-aw/2-networking-a-fedramp` creates a default `main` Network Connectivity Center hub when `enable_default_ncc_hub = true` and attaches `hub-0`, optional `egress-0`, and every `<env>-spoke-0` VPC to it. Stage 2 IL5 networking in `fast/stages-aw/2-networking-b-il5-ngfw` does not declare `enable_default_ncc_hub`; it connects `vdss-landing-0` to `<env>-spoke-0` via VPC Network Peering by default under `transit_mode = "peering"`, or attaches them to a Stage 2 `main` hub when `transit_mode = "ncc"`. Google Cloud limits each VPC network to a single Network Connectivity Center spoke, so either manage spoke connectivity through Stage 2 or disable the Stage 2 hub attachment via `enable_default_ncc_hub = false` on `2-networking-a-fedramp` or `transit_mode = "peering"` on `2-networking-b-il5-ngfw` before attaching those VPCs to a hub deployed by this blueprint.
+- Under `MESH` topology, the `default` group configures `auto_accept_projects` across `main_project_id` and every host project present in `spokes`; under `STAR` topology, the `center` group restricts `auto_accept_projects` to `main_project_id` while the `edge` group includes `main_project_id` and every spoke host project, so cross-project edge spokes accept automatically without running `gcloud network-connectivity hubs accept-spoke` manually.
 - This blueprint attaches VPC spokes only; see the [Network Connectivity Center overview](https://cloud.google.com/network-connectivity/docs/network-connectivity-center/concepts/overview) for Cloud VPN, Cloud Interconnect, and router appliance spokes.
 - Under `STAR` topology, VPCs residing in `main_project_id` join the `center` group while VPCs in other projects join the `edge` group; under `MESH` topology, all spokes join the `default` group.
 - Set `psc_prop = true` to enable Private Service Connect [connection propagation](https://cloud.google.com/network-connectivity/docs/network-connectivity-center/concepts/psc-propagated-connection-overview) across spokes.
