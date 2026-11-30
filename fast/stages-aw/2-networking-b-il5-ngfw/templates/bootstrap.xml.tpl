@@ -1,5 +1,5 @@
 <?xml version="1.0"?>
-<config detail-version="11.1.2" urldb="paloaltonetworks" version="11.1.0">
+<config detail-version="11.2.0" urldb="paloaltonetworks" version="11.2.0">
   <mgt-config>
     <users>
       <entry name="admin">
@@ -82,7 +82,62 @@
         <topn>100</topn>
         <scheduled>yes</scheduled>
       </report>
-    </botnet>
+    </botnet>%{ if syslog_ca_cert != "" }
+    <certificate>
+      <entry name="syslog-collector-ca">
+        <ca>yes</ca>
+        <public-key>${ syslog_ca_cert }
+</public-key>
+        <algorithm>${ syslog_ca_cert_algorithm }</algorithm>
+      </entry>
+    </certificate>
+    <ssl-decrypt>
+      <trusted-root-CA>
+        <member>syslog-collector-ca</member>
+      </trusted-root-CA>
+    </ssl-decrypt>
+    <certificate-profile>
+      <entry name="syslog-collector-ca-profile">
+        <CA>
+          <entry name="syslog-collector-ca"/>
+        </CA>
+      </entry>
+    </certificate-profile>%{ endif }%{ if syslog_enabled }
+    <log-settings>
+      <syslog>
+        <entry name="${ syslog_profile_name }">
+          <server>
+            <entry name="${ syslog_profile_name }">
+              <transport>${ syslog_transport }</transport>
+              <port>${ syslog_port }</port>
+              <format>${ syslog_format }</format>
+              <server>${ syslog_server }</server>
+              <facility>${ syslog_facility }</facility>
+            </entry>
+          </server>
+        </entry>
+      </syslog>
+      <system>
+        <match-list>
+          <entry name="Forward-System-To-Syslog">
+            <send-syslog>
+              <member>${ syslog_profile_name }</member>
+            </send-syslog>
+            <filter>All Logs</filter>
+          </entry>
+        </match-list>
+      </system>
+      <config>
+        <match-list>
+          <entry name="Forward-Config-To-Syslog">
+            <send-syslog>
+              <member>${ syslog_profile_name }</member>
+            </send-syslog>
+            <filter>All Logs</filter>
+          </entry>
+        </match-list>
+      </config>
+    </log-settings>%{ endif }
   </shared>
   <devices>
     <entry name="localhost.localdomain">
@@ -400,7 +455,7 @@
           <management>
             <hostname-type-in-syslog>FQDN</hostname-type-in-syslog>
             <initcfg>
-              <op-command-modes>mgmt-interface-swap,jumbo-frame</op-command-modes>
+              <op-command-modes>mgmt-interface-swap</op-command-modes>
               <type>
                 <dhcp-client>
                   <send-hostname>yes</send-hostname>
@@ -410,11 +465,15 @@
                 </dhcp-client>
               </type>
               <public-key>${ ssh_pubkey }</public-key>
-           </initcfg>
+           </initcfg>%{ if admin_lockout_enabled }
+            <admin-lockout>
+              <failed-attempts>${ admin_lockout_failed_attempts }</failed-attempts>
+              <lockout-time>${ admin_lockout_time_minutes }</lockout-time>
+            </admin-lockout>%{ endif }
           </management>
         </setting>
         <plugins>
-          <vm_series version="5.0.1">
+          <vm_series version="5.1.0">
             <gcp-cloudwatch>
               <enabled>yes</enabled>
             </gcp-cloudwatch>
@@ -479,7 +538,8 @@
                     <member>any</member>
                   </destination-hip>
                   <action>allow</action>
-                  <log-end>yes</log-end>
+                  <log-end>yes</log-end>%{ if syslog_enabled }
+                  <log-setting>Forward-To-Syslog</log-setting>%{ endif }
                 </entry>
               </rules>
             </security>
@@ -508,7 +568,23 @@
                   <service>any</service>
                 </entry>
               </rules>
-            </nat>
+            </nat>%{ if log_default_security_rules }
+            <default-security-rules>
+              <rules>
+                <entry name="intrazone-default">
+                  <action>allow</action>
+                  <log-start>no</log-start>
+                  <log-end>yes</log-end>%{ if syslog_forward_default_rules }
+                  <log-setting>Forward-To-Syslog</log-setting>%{ endif }
+                </entry>
+                <entry name="interzone-default">
+                  <action>deny</action>
+                  <log-start>no</log-start>
+                  <log-end>yes</log-end>%{ if syslog_forward_default_rules }
+                  <log-setting>Forward-To-Syslog</log-setting>%{ endif }
+                </entry>
+              </rules>
+            </default-security-rules>%{ endif }
           </rulebase>
           <import>
             <network>
@@ -519,7 +595,33 @@
             </network>
           </import>
           <address/>
-          <address-group/>
+          <address-group/>%{ if syslog_enabled }
+          <log-settings>
+            <profiles>
+              <entry name="Forward-To-Syslog">
+                <match-list>
+                  <entry name="Forward-Traffic-To-Syslog">
+                    <send-syslog>
+                      <member>${ syslog_profile_name }</member>
+                    </send-syslog>
+                    <log-type>traffic</log-type>
+                    <filter>All Logs</filter>
+                    <send-to-panorama>no</send-to-panorama>
+                    <quarantine>no</quarantine>
+                  </entry>
+                  <entry name="Forward-Threat-To-Syslog">
+                    <send-syslog>
+                      <member>${ syslog_profile_name }</member>
+                    </send-syslog>
+                    <log-type>threat</log-type>
+                    <filter>All Logs</filter>
+                    <send-to-panorama>no</send-to-panorama>
+                    <quarantine>no</quarantine>
+                  </entry>
+                </match-list>
+              </entry>
+            </profiles>
+          </log-settings>%{ endif }
         </entry>
       </vsys>
     </entry>

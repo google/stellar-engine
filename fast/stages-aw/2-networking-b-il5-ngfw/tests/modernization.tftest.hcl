@@ -190,25 +190,105 @@ run "defaults_preserve_peering_and_legacy_behavior" {
 
   assert {
     condition = (
-      strcontains(
-        templatefile("./templates/bootstrap.xml.tpl", {
-          password_hash            = "mock"
-          ssh_pubkey               = "ssh-rsa mock"
-          healthcheck_cidrs        = var.cidrs["healthchecks"]
-          iap_cidrs                = var.cidrs["iap"]
-          return_routes            = {}
-          lz_gateway_ip            = "10.64.0.1"
-          min_password_length      = local._ngfw_min_password_length
-          timezone                 = local._ngfw_timezone
-          login_banner             = local._ngfw_login_banner
-          enable_https_healthcheck = var.ngfw_health_check.protocol == "HTTPS"
-        }),
-        "<minimum-length>12</minimum-length>"
-      ) &&
+      alltrue([
+        for expected in [
+          "<minimum-length>12</minimum-length>",
+          "version=\"11.2.0\"",
+          "<vm_series version=\"5.1.0\">",
+          "<op-command-modes>mgmt-interface-swap</op-command-modes>",
+          ] : strcontains(
+          templatefile("./templates/bootstrap.xml.tpl", {
+            password_hash                 = "mock"
+            ssh_pubkey                    = "ssh-rsa mock"
+            healthcheck_cidrs             = var.cidrs["healthchecks"]
+            iap_cidrs                     = var.cidrs["iap"]
+            return_routes                 = {}
+            lz_gateway_ip                 = "10.64.0.1"
+            min_password_length           = local._ngfw_min_password_length
+            timezone                      = local._ngfw_timezone
+            login_banner                  = local._ngfw_login_banner
+            enable_https_healthcheck      = local._ngfw_hc_https
+            admin_lockout_enabled         = local._ngfw_admin_lockout_enabled
+            admin_lockout_failed_attempts = local._ngfw_lockout_attempts
+            admin_lockout_time_minutes    = local._ngfw_lockout_minutes
+            log_default_security_rules    = local._ngfw_log_default_security_rules
+            syslog_enabled                = local._ngfw_syslog_enabled
+            syslog_forward_default_rules  = local._ngfw_syslog_forward_default_rules
+            syslog_ca_cert                = local._ngfw_syslog_ca_cert
+            syslog_ca_cert_algorithm      = local._ngfw_syslog_ca_cert_algorithm
+            syslog_profile_name           = local._ngfw_syslog_profile_name
+            syslog_transport              = local._ngfw_syslog_transport
+            syslog_port                   = local._ngfw_syslog_port
+            syslog_format                 = local._ngfw_syslog_format
+            syslog_server                 = local._ngfw_syslog_server
+            syslog_facility               = local._ngfw_syslog_facility
+          }),
+          expected
+        )
+      ]) &&
+      alltrue([
+        for omitted in [
+          "jumbo-frame",
+          "<admin-lockout>",
+          "<default-security-rules>",
+          "<log-settings>",
+          "<certificate>",
+          ] : !strcontains(
+          templatefile("./templates/bootstrap.xml.tpl", {
+            password_hash                 = "mock"
+            ssh_pubkey                    = "ssh-rsa mock"
+            healthcheck_cidrs             = var.cidrs["healthchecks"]
+            iap_cidrs                     = var.cidrs["iap"]
+            return_routes                 = {}
+            lz_gateway_ip                 = "10.64.0.1"
+            min_password_length           = local._ngfw_min_password_length
+            timezone                      = local._ngfw_timezone
+            login_banner                  = local._ngfw_login_banner
+            enable_https_healthcheck      = local._ngfw_hc_https
+            admin_lockout_enabled         = local._ngfw_admin_lockout_enabled
+            admin_lockout_failed_attempts = local._ngfw_lockout_attempts
+            admin_lockout_time_minutes    = local._ngfw_lockout_minutes
+            log_default_security_rules    = local._ngfw_log_default_security_rules
+            syslog_enabled                = local._ngfw_syslog_enabled
+            syslog_forward_default_rules  = local._ngfw_syslog_forward_default_rules
+            syslog_ca_cert                = local._ngfw_syslog_ca_cert
+            syslog_ca_cert_algorithm      = local._ngfw_syslog_ca_cert_algorithm
+            syslog_profile_name           = local._ngfw_syslog_profile_name
+            syslog_transport              = local._ngfw_syslog_transport
+            syslog_port                   = local._ngfw_syslog_port
+            syslog_format                 = local._ngfw_syslog_format
+            syslog_server                 = local._ngfw_syslog_server
+            syslog_facility               = local._ngfw_syslog_facility
+          }),
+          omitted
+        )
+      ]) &&
       local._ngfw_timezone == "US/Pacific" &&
       local._ngfw_login_banner == ""
     )
-    error_message = "Default bootstrap XML must preserve legacy password length, timezone, and omitted login banner."
+    error_message = "Default bootstrap XML must align PAN-OS 11.2.0 and preserve legacy opt-in defaults."
+  }
+
+  assert {
+    condition = (
+      length(google_storage_bucket_object.authcodes) == 0 &&
+      length(
+        data.google_secret_manager_regional_secret_version.ngfw_syslog_ca
+      ) == 0 &&
+      length(
+        data.google_secret_manager_regional_secret_version.ngfw_auth_code
+      ) == 0 &&
+      google_compute_region_instance_template.ngfw_template["primary"].machine_type == "n2d-standard-4" &&
+      !contains(
+        keys(google_compute_region_instance_template.ngfw_template["primary"].metadata),
+        "init-cfg-md5"
+      ) &&
+      !contains(
+        keys(google_compute_region_instance_template.ngfw_template["primary"].metadata),
+        "authcodes-md5"
+      )
+    )
+    error_message = "Default deployment must keep n2d-standard-4 and omit BYOL/syslog resources and metadata."
   }
 
   assert {
@@ -417,54 +497,76 @@ run "ngfw_hardening_stig_secret_and_dns_forwarding_plan_cleanly" {
 
   assert {
     condition = (
-      strcontains(
+      alltrue([
+        for expected in [
+          "<minimum-length>16</minimum-length>",
+          "<login-banner>Authorized USG use only &amp; monitored.</login-banner>",
+          "<https>yes</https>",
+          "<failed-attempts>3</failed-attempts>",
+          "<lockout-time>15</lockout-time>",
+          "<default-security-rules>",
+          ] : strcontains(
+          templatefile("./templates/bootstrap.xml.tpl", {
+            password_hash                 = "mock"
+            ssh_pubkey                    = "ssh-rsa mock"
+            healthcheck_cidrs             = var.cidrs["healthchecks"]
+            iap_cidrs                     = var.cidrs["iap"]
+            return_routes                 = {}
+            lz_gateway_ip                 = "10.64.0.1"
+            min_password_length           = local._ngfw_min_password_length
+            timezone                      = local._ngfw_timezone
+            login_banner                  = local._ngfw_login_banner
+            enable_https_healthcheck      = local._ngfw_hc_https
+            admin_lockout_enabled         = local._ngfw_admin_lockout_enabled
+            admin_lockout_failed_attempts = local._ngfw_lockout_attempts
+            admin_lockout_time_minutes    = local._ngfw_lockout_minutes
+            log_default_security_rules    = local._ngfw_log_default_security_rules
+            syslog_enabled                = local._ngfw_syslog_enabled
+            syslog_forward_default_rules  = local._ngfw_syslog_forward_default_rules
+            syslog_ca_cert                = local._ngfw_syslog_ca_cert
+            syslog_ca_cert_algorithm      = local._ngfw_syslog_ca_cert_algorithm
+            syslog_profile_name           = local._ngfw_syslog_profile_name
+            syslog_transport              = local._ngfw_syslog_transport
+            syslog_port                   = local._ngfw_syslog_port
+            syslog_format                 = local._ngfw_syslog_format
+            syslog_server                 = local._ngfw_syslog_server
+            syslog_facility               = local._ngfw_syslog_facility
+          }),
+          expected
+        )
+      ]) &&
+      !strcontains(
         templatefile("./templates/bootstrap.xml.tpl", {
-          password_hash            = "mock"
-          ssh_pubkey               = "ssh-rsa mock"
-          healthcheck_cidrs        = var.cidrs["healthchecks"]
-          iap_cidrs                = var.cidrs["iap"]
-          return_routes            = {}
-          lz_gateway_ip            = "10.64.0.1"
-          min_password_length      = local._ngfw_min_password_length
-          timezone                 = local._ngfw_timezone
-          login_banner             = local._ngfw_login_banner
-          enable_https_healthcheck = var.ngfw_health_check.protocol == "HTTPS"
+          password_hash                 = "mock"
+          ssh_pubkey                    = "ssh-rsa mock"
+          healthcheck_cidrs             = var.cidrs["healthchecks"]
+          iap_cidrs                     = var.cidrs["iap"]
+          return_routes                 = {}
+          lz_gateway_ip                 = "10.64.0.1"
+          min_password_length           = local._ngfw_min_password_length
+          timezone                      = local._ngfw_timezone
+          login_banner                  = local._ngfw_login_banner
+          enable_https_healthcheck      = local._ngfw_hc_https
+          admin_lockout_enabled         = local._ngfw_admin_lockout_enabled
+          admin_lockout_failed_attempts = local._ngfw_lockout_attempts
+          admin_lockout_time_minutes    = local._ngfw_lockout_minutes
+          log_default_security_rules    = local._ngfw_log_default_security_rules
+          syslog_enabled                = local._ngfw_syslog_enabled
+          syslog_forward_default_rules  = local._ngfw_syslog_forward_default_rules
+          syslog_ca_cert                = local._ngfw_syslog_ca_cert
+          syslog_ca_cert_algorithm      = local._ngfw_syslog_ca_cert_algorithm
+          syslog_profile_name           = local._ngfw_syslog_profile_name
+          syslog_transport              = local._ngfw_syslog_transport
+          syslog_port                   = local._ngfw_syslog_port
+          syslog_format                 = local._ngfw_syslog_format
+          syslog_server                 = local._ngfw_syslog_server
+          syslog_facility               = local._ngfw_syslog_facility
         }),
-        "<minimum-length>16</minimum-length>"
-      ) &&
-      strcontains(
-        templatefile("./templates/bootstrap.xml.tpl", {
-          password_hash            = "mock"
-          ssh_pubkey               = "ssh-rsa mock"
-          healthcheck_cidrs        = var.cidrs["healthchecks"]
-          iap_cidrs                = var.cidrs["iap"]
-          return_routes            = {}
-          lz_gateway_ip            = "10.64.0.1"
-          min_password_length      = local._ngfw_min_password_length
-          timezone                 = local._ngfw_timezone
-          login_banner             = local._ngfw_login_banner
-          enable_https_healthcheck = var.ngfw_health_check.protocol == "HTTPS"
-        }),
-        "<login-banner>Authorized USG use only &amp; monitored.</login-banner>"
-      ) &&
-      strcontains(
-        templatefile("./templates/bootstrap.xml.tpl", {
-          password_hash            = "mock"
-          ssh_pubkey               = "ssh-rsa mock"
-          healthcheck_cidrs        = var.cidrs["healthchecks"]
-          iap_cidrs                = var.cidrs["iap"]
-          return_routes            = {}
-          lz_gateway_ip            = "10.64.0.1"
-          min_password_length      = local._ngfw_min_password_length
-          timezone                 = local._ngfw_timezone
-          login_banner             = local._ngfw_login_banner
-          enable_https_healthcheck = var.ngfw_health_check.protocol == "HTTPS"
-        }),
-        "<https>yes</https>"
+        "<log-setting>"
       ) &&
       local._ngfw_timezone == "UTC"
     )
-    error_message = "STIG and HTTPS health check settings must render cleanly in bootstrap.xml."
+    error_message = "STIG lockout, default-rule logging, banner, and HTTPS health check must render cleanly in bootstrap.xml."
   }
 
   assert {
@@ -1000,5 +1102,556 @@ run "rejects_http_ngfw_health_check" {
 
   expect_failures = [
     var.ngfw_health_check,
+  ]
+}
+
+run "ngfw_syslog_tls_ietf_with_ca_secret_and_machine_type" {
+  command = plan
+
+  override_data {
+    target = data.google_secret_manager_regional_secret_version.ngfw_syslog_ca
+    values = {
+      secret_data = "-----BEGIN CERTIFICATE-----\nMIIBMockCertData==\n-----END CERTIFICATE-----\n"
+    }
+  }
+
+  providers = {
+    google              = google
+    google.billing      = google.billing
+    google-beta         = google-beta
+    google-beta.billing = google-beta.billing
+    external            = external
+    local               = local
+    random              = random
+    time                = time
+    tls                 = tls
+  }
+
+  variables {
+    ngfw_machine_type = "n2d-standard-8"
+    ngfw_syslog_config = {
+      server            = "10.64.129.10"
+      port              = 6514
+      transport         = "SSL"
+      format            = "IETF"
+      facility          = "LOG_LOCAL0"
+      profile_name      = "il5-syslog"
+      ca_cert_algorithm = "ECDSA"
+      ca_cert_secret = {
+        project_id = "test-sec-0"
+        location   = "us-east4"
+        secret_id  = "syslog-ca-cert"
+        version    = "2"
+      }
+    }
+  }
+
+  assert {
+    condition = (
+      google_compute_region_instance_template.ngfw_template["primary"].machine_type == "n2d-standard-8"
+    )
+    error_message = "ngfw_machine_type must wire into ngfw_template.machine_type."
+  }
+
+  assert {
+    condition = (
+      length(data.google_secret_manager_regional_secret_version.ngfw_syslog_ca) == 1 &&
+      data.google_secret_manager_regional_secret_version.ngfw_syslog_ca[0].project == "test-sec-0" &&
+      data.google_secret_manager_regional_secret_version.ngfw_syslog_ca[0].location == "us-east4" &&
+      data.google_secret_manager_regional_secret_version.ngfw_syslog_ca[0].secret == "syslog-ca-cert" &&
+      data.google_secret_manager_regional_secret_version.ngfw_syslog_ca[0].version == "2"
+    )
+    error_message = "ngfw_syslog_ca data source must resolve structured regional secret attributes."
+  }
+
+  assert {
+    condition = alltrue([
+      for expected in [
+        "<entry name=\"syslog-collector-ca\">",
+        "MIIBMockCertData==",
+        "<algorithm>ECDSA</algorithm>",
+        "<entry name=\"syslog-collector-ca-profile\">",
+        "<entry name=\"il5-syslog\">",
+        "<transport>SSL</transport>",
+        "<port>6514</port>",
+        "<format>IETF</format>",
+        "<server>10.64.129.10</server>",
+        "<facility>LOG_LOCAL0</facility>",
+        "<log-setting>Forward-To-Syslog</log-setting>",
+        "<default-security-rules>",
+        ] : strcontains(
+        templatefile("./templates/bootstrap.xml.tpl", {
+          password_hash                 = "mock"
+          ssh_pubkey                    = "ssh-rsa mock"
+          healthcheck_cidrs             = var.cidrs["healthchecks"]
+          iap_cidrs                     = var.cidrs["iap"]
+          return_routes                 = {}
+          lz_gateway_ip                 = "10.64.0.1"
+          min_password_length           = local._ngfw_min_password_length
+          timezone                      = local._ngfw_timezone
+          login_banner                  = local._ngfw_login_banner
+          enable_https_healthcheck      = local._ngfw_hc_https
+          admin_lockout_enabled         = local._ngfw_admin_lockout_enabled
+          admin_lockout_failed_attempts = local._ngfw_lockout_attempts
+          admin_lockout_time_minutes    = local._ngfw_lockout_minutes
+          log_default_security_rules    = local._ngfw_log_default_security_rules
+          syslog_enabled                = local._ngfw_syslog_enabled
+          syslog_forward_default_rules  = local._ngfw_syslog_forward_default_rules
+          syslog_ca_cert                = local._ngfw_syslog_ca_cert
+          syslog_ca_cert_algorithm      = local._ngfw_syslog_ca_cert_algorithm
+          syslog_profile_name           = local._ngfw_syslog_profile_name
+          syslog_transport              = local._ngfw_syslog_transport
+          syslog_port                   = local._ngfw_syslog_port
+          syslog_format                 = local._ngfw_syslog_format
+          syslog_server                 = local._ngfw_syslog_server
+          syslog_facility               = local._ngfw_syslog_facility
+        }),
+        expected
+      )
+    ])
+    error_message = "TLS syslog config with CA secret must render CA, syslog profile, and log forwarding in bootstrap.xml."
+  }
+}
+
+run "ngfw_syslog_bsd_fqdn_without_default_rule_forwarding" {
+  command = plan
+
+  providers = {
+    google              = google
+    google.billing      = google.billing
+    google-beta         = google-beta
+    google-beta.billing = google-beta.billing
+    external            = external
+    local               = local
+    random              = random
+    time                = time
+    tls                 = tls
+  }
+
+  variables {
+    ngfw_stig_config = {
+      admin_lockout_failed_attempts = 0
+      log_default_security_rules    = true
+    }
+    ngfw_syslog_config = {
+      server                = "syslog.example.com"
+      transport             = "TCP"
+      format                = "BSD"
+      forward_default_rules = false
+    }
+  }
+
+  assert {
+    condition = (
+      length(data.google_secret_manager_regional_secret_version.ngfw_syslog_ca) == 0 &&
+      alltrue([
+        for expected in [
+          "<format>BSD</format>",
+          "<transport>TCP</transport>",
+          "<server>syslog.example.com</server>",
+          "<default-security-rules>",
+          ] : strcontains(
+          templatefile("./templates/bootstrap.xml.tpl", {
+            password_hash                 = "mock"
+            ssh_pubkey                    = "ssh-rsa mock"
+            healthcheck_cidrs             = var.cidrs["healthchecks"]
+            iap_cidrs                     = var.cidrs["iap"]
+            return_routes                 = {}
+            lz_gateway_ip                 = "10.64.0.1"
+            min_password_length           = local._ngfw_min_password_length
+            timezone                      = local._ngfw_timezone
+            login_banner                  = local._ngfw_login_banner
+            enable_https_healthcheck      = local._ngfw_hc_https
+            admin_lockout_enabled         = local._ngfw_admin_lockout_enabled
+            admin_lockout_failed_attempts = local._ngfw_lockout_attempts
+            admin_lockout_time_minutes    = local._ngfw_lockout_minutes
+            log_default_security_rules    = local._ngfw_log_default_security_rules
+            syslog_enabled                = local._ngfw_syslog_enabled
+            syslog_forward_default_rules  = local._ngfw_syslog_forward_default_rules
+            syslog_ca_cert                = local._ngfw_syslog_ca_cert
+            syslog_ca_cert_algorithm      = local._ngfw_syslog_ca_cert_algorithm
+            syslog_profile_name           = local._ngfw_syslog_profile_name
+            syslog_transport              = local._ngfw_syslog_transport
+            syslog_port                   = local._ngfw_syslog_port
+            syslog_format                 = local._ngfw_syslog_format
+            syslog_server                 = local._ngfw_syslog_server
+            syslog_facility               = local._ngfw_syslog_facility
+          }),
+          expected
+        )
+      ]) &&
+      alltrue([
+        for omitted in [
+          "<certificate>",
+          "<admin-lockout>",
+          ] : !strcontains(
+          templatefile("./templates/bootstrap.xml.tpl", {
+            password_hash                 = "mock"
+            ssh_pubkey                    = "ssh-rsa mock"
+            healthcheck_cidrs             = var.cidrs["healthchecks"]
+            iap_cidrs                     = var.cidrs["iap"]
+            return_routes                 = {}
+            lz_gateway_ip                 = "10.64.0.1"
+            min_password_length           = local._ngfw_min_password_length
+            timezone                      = local._ngfw_timezone
+            login_banner                  = local._ngfw_login_banner
+            enable_https_healthcheck      = local._ngfw_hc_https
+            admin_lockout_enabled         = local._ngfw_admin_lockout_enabled
+            admin_lockout_failed_attempts = local._ngfw_lockout_attempts
+            admin_lockout_time_minutes    = local._ngfw_lockout_minutes
+            log_default_security_rules    = local._ngfw_log_default_security_rules
+            syslog_enabled                = local._ngfw_syslog_enabled
+            syslog_forward_default_rules  = local._ngfw_syslog_forward_default_rules
+            syslog_ca_cert                = local._ngfw_syslog_ca_cert
+            syslog_ca_cert_algorithm      = local._ngfw_syslog_ca_cert_algorithm
+            syslog_profile_name           = local._ngfw_syslog_profile_name
+            syslog_transport              = local._ngfw_syslog_transport
+            syslog_port                   = local._ngfw_syslog_port
+            syslog_format                 = local._ngfw_syslog_format
+            syslog_server                 = local._ngfw_syslog_server
+            syslog_facility               = local._ngfw_syslog_facility
+          }),
+          omitted
+        )
+      ]) &&
+      !local._ngfw_syslog_forward_default_rules
+    )
+    error_message = "BSD syslog without CA secret and disabled lockout must render cleanly."
+  }
+}
+
+run "ngfw_byol_license_writes_authcodes_init_cfg_and_metadata_md5" {
+  command = plan
+
+  override_data {
+    target = data.google_secret_manager_regional_secret_version.ngfw_auth_code
+    values = {
+      secret_data = "D1234567\n"
+    }
+  }
+
+  providers = {
+    google              = google
+    google.billing      = google.billing
+    google-beta         = google-beta
+    google-beta.billing = google-beta.billing
+    external            = external
+    local               = local
+    random              = random
+    time                = time
+    tls                 = tls
+  }
+
+  variables {
+    ngfw_byol_license = {
+      secret_id = "ngfw-byol-authcode"
+    }
+  }
+
+  assert {
+    condition = (
+      length(google_storage_bucket_object.authcodes) == 1 &&
+      google_storage_bucket_object.authcodes["primary"].name == "license/authcodes" &&
+      nonsensitive(google_storage_bucket_object.authcodes["primary"].content) == "D1234567\n" &&
+      strcontains(
+        nonsensitive(google_storage_bucket_object.init_cfg["primary"].content),
+        "\nauth-code=D1234567"
+      ) &&
+      !endswith(
+        nonsensitive(google_storage_bucket_object.init_cfg["primary"].content),
+        "\n"
+      ) &&
+      contains(
+        keys(google_compute_region_instance_template.ngfw_template["primary"].metadata),
+        "init-cfg-md5"
+      ) &&
+      contains(
+        keys(google_compute_region_instance_template.ngfw_template["primary"].metadata),
+        "authcodes-md5"
+      ) &&
+      data.google_secret_manager_regional_secret_version.ngfw_auth_code[0].location == "us-east4" &&
+      data.google_secret_manager_regional_secret_version.ngfw_auth_code[0].version == "latest"
+    )
+    error_message = "ngfw_byol_license must write license/authcodes, append auth-code to init-cfg.txt, and expose md5 metadata keys."
+  }
+}
+
+run "rejects_udp_syslog_transport" {
+  command = plan
+
+  providers = {
+    google              = google
+    google.billing      = google.billing
+    google-beta         = google-beta
+    google-beta.billing = google-beta.billing
+    external            = external
+    local               = local
+    random              = random
+    time                = time
+    tls                 = tls
+  }
+
+  variables {
+    ngfw_syslog_config = {
+      server    = "10.64.129.10"
+      transport = "UDP"
+    }
+  }
+
+  expect_failures = [
+    var.ngfw_syslog_config,
+  ]
+}
+
+run "rejects_inline_pem_in_syslog_ca_secret" {
+  command = plan
+
+  providers = {
+    google              = google
+    google.billing      = google.billing
+    google-beta         = google-beta
+    google-beta.billing = google-beta.billing
+    external            = external
+    local               = local
+    random              = random
+    time                = time
+    tls                 = tls
+  }
+
+  variables {
+    ngfw_syslog_config = {
+      server = "10.64.129.10"
+      ca_cert_secret = {
+        secret_id = "-----BEGIN CERTIFICATE-----\nMIIBMockCertData==\n-----END CERTIFICATE-----"
+      }
+    }
+  }
+
+  expect_failures = [
+    var.ngfw_syslog_config,
+  ]
+}
+
+run "rejects_xml_chars_in_syslog_server" {
+  command = plan
+
+  providers = {
+    google              = google
+    google.billing      = google.billing
+    google-beta         = google-beta
+    google-beta.billing = google-beta.billing
+    external            = external
+    local               = local
+    random              = random
+    time                = time
+    tls                 = tls
+  }
+
+  variables {
+    ngfw_syslog_config = {
+      server = "10.64.129.10</server><evil>"
+    }
+  }
+
+  expect_failures = [
+    var.ngfw_syslog_config,
+  ]
+}
+
+run "rejects_invalid_stig_lockout_attempts" {
+  command = plan
+
+  providers = {
+    google              = google
+    google.billing      = google.billing
+    google-beta         = google-beta
+    google-beta.billing = google-beta.billing
+    external            = external
+    local               = local
+    random              = random
+    time                = time
+    tls                 = tls
+  }
+
+  variables {
+    ngfw_stig_config = {
+      admin_lockout_failed_attempts = 11
+    }
+  }
+
+  expect_failures = [
+    var.ngfw_stig_config,
+  ]
+}
+
+run "rejects_invalid_stig_lockout_time" {
+  command = plan
+
+  providers = {
+    google              = google
+    google.billing      = google.billing
+    google-beta         = google-beta
+    google-beta.billing = google-beta.billing
+    external            = external
+    local               = local
+    random              = random
+    time                = time
+    tls                 = tls
+  }
+
+  variables {
+    ngfw_stig_config = {
+      admin_lockout_time_minutes = 61
+    }
+  }
+
+  expect_failures = [
+    var.ngfw_stig_config,
+  ]
+}
+
+run "rejects_invalid_ngfw_machine_type" {
+  command = plan
+
+  providers = {
+    google              = google
+    google.billing      = google.billing
+    google-beta         = google-beta
+    google-beta.billing = google-beta.billing
+    external            = external
+    local               = local
+    random              = random
+    time                = time
+    tls                 = tls
+  }
+
+  variables {
+    ngfw_machine_type = "INVALID_TYPE"
+  }
+
+  expect_failures = [
+    var.ngfw_machine_type,
+  ]
+}
+
+run "rejects_inline_auth_code_in_byol_license" {
+  command = plan
+
+  providers = {
+    google              = google
+    google.billing      = google.billing
+    google-beta         = google-beta
+    google-beta.billing = google-beta.billing
+    external            = external
+    local               = local
+    random              = random
+    time                = time
+    tls                 = tls
+  }
+
+  variables {
+    ngfw_byol_license = {
+      secret_id = "I1234567"
+    }
+  }
+
+  expect_failures = [
+    var.ngfw_byol_license,
+  ]
+}
+
+run "rejects_global_location_in_byol_license" {
+  command = plan
+
+  providers = {
+    google              = google
+    google.billing      = google.billing
+    google-beta         = google-beta
+    google-beta.billing = google-beta.billing
+    external            = external
+    local               = local
+    random              = random
+    time                = time
+    tls                 = tls
+  }
+
+  variables {
+    ngfw_byol_license = {
+      secret_id = "ngfw-byol-authcode"
+      location  = "global"
+    }
+  }
+
+  expect_failures = [
+    var.ngfw_byol_license,
+  ]
+}
+
+run "rejects_private_key_payload_in_syslog_ca_secret" {
+  command = plan
+
+  override_data {
+    target = data.google_secret_manager_regional_secret_version.ngfw_syslog_ca
+    values = {
+      secret_data = "-----BEGIN PRIVATE KEY-----\nMIIBMockKey==\n-----END PRIVATE KEY-----\n"
+    }
+  }
+
+  providers = {
+    google              = google
+    google.billing      = google.billing
+    google-beta         = google-beta
+    google-beta.billing = google-beta.billing
+    external            = external
+    local               = local
+    random              = random
+    time                = time
+    tls                 = tls
+  }
+
+  variables {
+    ngfw_syslog_config = {
+      server = "10.64.129.10"
+      ca_cert_secret = {
+        secret_id = "syslog-ca-cert"
+      }
+    }
+  }
+
+  expect_failures = [
+    data.google_secret_manager_regional_secret_version.ngfw_syslog_ca,
+  ]
+}
+
+run "rejects_multiline_payload_in_byol_auth_code_secret" {
+  command = plan
+
+  override_data {
+    target = data.google_secret_manager_regional_secret_version.ngfw_auth_code
+    values = {
+      secret_data = "D1234567\npanorama-server=10.0.0.1"
+    }
+  }
+
+  providers = {
+    google              = google
+    google.billing      = google.billing
+    google-beta         = google-beta
+    google-beta.billing = google-beta.billing
+    external            = external
+    local               = local
+    random              = random
+    time                = time
+    tls                 = tls
+  }
+
+  variables {
+    ngfw_byol_license = {
+      secret_id = "ngfw-byol-authcode"
+    }
+  }
+
+  expect_failures = [
+    data.google_secret_manager_regional_secret_version.ngfw_auth_code,
   ]
 }

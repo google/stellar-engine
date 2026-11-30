@@ -44,6 +44,62 @@ locals {
       "&gt;"
     )
   )
+  _ngfw_lockout_attempts = try(
+    var.ngfw_stig_config.admin_lockout_failed_attempts,
+    0
+  )
+  _ngfw_lockout_minutes = try(
+    var.ngfw_stig_config.admin_lockout_time_minutes,
+    0
+  )
+  _ngfw_admin_lockout_enabled = (
+    var.ngfw_stig_config != null &&
+    local._ngfw_lockout_attempts > 0
+  )
+  _ngfw_syslog_enabled = var.ngfw_syslog_config != null
+  _ngfw_syslog_ca_enabled = (
+    try(var.ngfw_syslog_config.ca_cert_secret, null) != null
+  )
+  _ngfw_syslog_forward_default_rules = (
+    local._ngfw_syslog_enabled &&
+    try(var.ngfw_syslog_config.forward_default_rules, false)
+  )
+  _ngfw_log_default_security_rules = (
+    try(var.ngfw_stig_config.log_default_security_rules, false) ||
+    local._ngfw_syslog_forward_default_rules
+  )
+  _ngfw_syslog_ca_data = (
+    data.google_secret_manager_regional_secret_version.ngfw_syslog_ca
+  )
+  _ngfw_syslog_ca_cert = (
+    local._ngfw_syslog_ca_enabled
+    ? nonsensitive(trimspace(local._ngfw_syslog_ca_data[0].secret_data))
+    : ""
+  )
+  _ngfw_syslog_ca_cert_algorithm = try(
+    var.ngfw_syslog_config.ca_cert_algorithm,
+    "RSA"
+  )
+  _ngfw_syslog_profile_name = try(
+    var.ngfw_syslog_config.profile_name,
+    "syslog-collector"
+  )
+  _ngfw_syslog_transport = try(var.ngfw_syslog_config.transport, "SSL")
+  _ngfw_syslog_port      = try(var.ngfw_syslog_config.port, 6514)
+  _ngfw_syslog_format    = try(var.ngfw_syslog_config.format, "IETF")
+  _ngfw_syslog_server    = try(var.ngfw_syslog_config.server, "")
+  _ngfw_syslog_facility  = try(var.ngfw_syslog_config.facility, "LOG_USER")
+  _ngfw_byol_enabled     = var.ngfw_byol_license != null
+  _ngfw_auth_code_data = (
+    data.google_secret_manager_regional_secret_version.ngfw_auth_code
+  )
+  _ngfw_auth_code = (
+    local._ngfw_byol_enabled
+    ? trimspace(local._ngfw_auth_code_data[0].secret_data)
+    : ""
+  )
+  _ngfw_ssh_pubkey   = tls_private_key.ngfw_ssh.public_key_openssh
+  _ngfw_ssh_metadata = "admin:${local._ngfw_ssh_pubkey}"
   # ngfw_health_check.protocol is TCP or HTTPS (bootstrap.xml disables HTTP).
   _ngfw_hc_https = var.ngfw_health_check.protocol == "HTTPS"
   _ngfw_hc_port = coalesce(
@@ -162,6 +218,63 @@ data "google_compute_zones" "available" {
   status   = "UP"
 
   depends_on = [module.vdss-host-project]
+}
+
+# Avoid referencing module.vdss-host-project.project_id here so pre-existing
+# regional secrets are read and postcondition-checked at plan time.
+data "google_secret_manager_regional_secret_version" "ngfw_syslog_ca" {
+  count = local._ngfw_syslog_ca_enabled ? 1 : 0
+  project = coalesce(
+    try(var.ngfw_syslog_config.ca_cert_secret.project_id, null),
+    "${var.prefix}-net-vdss-host"
+  )
+  location = coalesce(
+    try(var.ngfw_syslog_config.ca_cert_secret.location, null),
+    var.regions.primary
+  )
+  secret  = var.ngfw_syslog_config.ca_cert_secret.secret_id
+  version = var.ngfw_syslog_config.ca_cert_secret.version
+
+  lifecycle {
+    postcondition {
+      condition = (
+        length(trimspace(self.secret_data)) > 0 &&
+        strcontains(self.secret_data, "-----BEGIN CERTIFICATE-----") &&
+        strcontains(self.secret_data, "-----END CERTIFICATE-----") &&
+        !strcontains(self.secret_data, "PRIVATE KEY") &&
+        !can(regex("[<>&\"']", self.secret_data))
+      )
+      error_message = (
+        "Syslog CA secret must contain a PEM cert without private keys or XML."
+      )
+    }
+  }
+}
+
+data "google_secret_manager_regional_secret_version" "ngfw_auth_code" {
+  count = local._ngfw_byol_enabled ? 1 : 0
+  project = coalesce(
+    try(var.ngfw_byol_license.project_id, null),
+    "${var.prefix}-net-vdss-host"
+  )
+  location = coalesce(
+    try(var.ngfw_byol_license.location, null),
+    var.regions.primary
+  )
+  secret  = var.ngfw_byol_license.secret_id
+  version = var.ngfw_byol_license.version
+
+  lifecycle {
+    postcondition {
+      condition = can(regex(
+        "^[A-Za-z0-9_-]+$",
+        trimspace(self.secret_data)
+      ))
+      error_message = (
+        "BYOL auth code secret must be a single non-empty token."
+      )
+    }
+  }
 }
 
 moved {
@@ -347,6 +460,13 @@ resource "google_storage_bucket_object" "license_folders" {
   content  = " "
 }
 
+resource "google_storage_bucket_object" "authcodes" {
+  for_each = local._ngfw_byol_enabled ? var.regions : {}
+  name     = "license/authcodes"
+  bucket   = module.ngfw-bootstrap-bucket[each.key].name
+  content  = "${local._ngfw_auth_code}\n"
+}
+
 moved {
   from = google_storage_bucket_object.bootstrap-xml
   to   = google_storage_bucket_object.bootstrap_xml
@@ -356,16 +476,32 @@ resource "google_storage_bucket_object" "bootstrap_xml" {
   name     = "config/bootstrap.xml"
   for_each = var.regions
   content = templatefile("${path.module}/templates/bootstrap.xml.tpl", {
-    password_hash            = data.external.openssl.result.hash
-    ssh_pubkey               = tls_private_key.ngfw_ssh.public_key_openssh
-    healthcheck_cidrs        = local.cidr_ranges["healthchecks"]
-    iap_cidrs                = local.cidr_ranges["iap"]
-    return_routes            = local.ngfw_return_routes
-    lz_gateway_ip            = module.vdss-vpc.subnets["${each.value}/landing-default"].gateway_address
-    min_password_length      = local._ngfw_min_password_length
-    timezone                 = local._ngfw_timezone
-    login_banner             = local._ngfw_login_banner
-    enable_https_healthcheck = var.ngfw_health_check.protocol == "HTTPS"
+    password_hash     = data.external.openssl.result.hash
+    ssh_pubkey        = local._ngfw_ssh_pubkey
+    healthcheck_cidrs = local.cidr_ranges["healthchecks"]
+    iap_cidrs         = local.cidr_ranges["iap"]
+    return_routes     = local.ngfw_return_routes
+    lz_gateway_ip = (
+      module.vdss-vpc.subnets["${each.value}/landing-default"].gateway_address
+    )
+    min_password_length           = local._ngfw_min_password_length
+    timezone                      = local._ngfw_timezone
+    login_banner                  = local._ngfw_login_banner
+    enable_https_healthcheck      = local._ngfw_hc_https
+    admin_lockout_enabled         = local._ngfw_admin_lockout_enabled
+    admin_lockout_failed_attempts = local._ngfw_lockout_attempts
+    admin_lockout_time_minutes    = local._ngfw_lockout_minutes
+    log_default_security_rules    = local._ngfw_log_default_security_rules
+    syslog_enabled                = local._ngfw_syslog_enabled
+    syslog_forward_default_rules  = local._ngfw_syslog_forward_default_rules
+    syslog_ca_cert                = local._ngfw_syslog_ca_cert
+    syslog_ca_cert_algorithm      = local._ngfw_syslog_ca_cert_algorithm
+    syslog_profile_name           = local._ngfw_syslog_profile_name
+    syslog_transport              = local._ngfw_syslog_transport
+    syslog_port                   = local._ngfw_syslog_port
+    syslog_format                 = local._ngfw_syslog_format
+    syslog_server                 = local._ngfw_syslog_server
+    syslog_facility               = local._ngfw_syslog_facility
   })
   bucket = module.ngfw-bootstrap-bucket[each.key].name
 }
@@ -381,6 +517,7 @@ resource "google_storage_bucket_object" "init_cfg" {
 
   content = templatefile("${path.module}/templates/init-cfg.txt.tpl", {
     op-command-modes = "mgmt-interface-swap"
+    auth_code        = local._ngfw_auth_code
   })
   bucket = module.ngfw-bootstrap-bucket[each.key].name
 }
@@ -399,7 +536,7 @@ resource "google_compute_region_instance_template" "ngfw_template" {
 
   tags           = ["nva"]
   region         = each.value
-  machine_type   = "n2d-standard-4"
+  machine_type   = var.ngfw_machine_type
   can_ip_forward = true
 
   scheduling {
@@ -433,19 +570,35 @@ resource "google_compute_region_instance_template" "ngfw_template" {
     subnetwork = try(module.vdss-vpc.subnet_self_links["${each.value}/landing-default"], null)
   }
 
-  metadata = {
-    mgmt-interface-swap                  = "enable"
-    type                                 = "dhcp-client"
-    op-command-modes                     = "mgmt-interface-swap"
-    dhcp-accept-server-domain            = "yes"
-    dhcp-accept-server-hostname          = "yes"
-    ssh-keys                             = "admin:${tls_private_key.ngfw_ssh.public_key_openssh}"
-    block-project-ssh-keys               = "true" # CIS Compliance Benchmark 4.3
-    serial-port-enable                   = "false"
-    serial-port-logging-enable           = "true"
-    vmseries-bootstrap-gce-storagebucket = module.ngfw-bootstrap-bucket[each.key].name
-    bootstrap-xml-md5                    = google_storage_bucket_object.bootstrap_xml[each.key].md5hash # Roll out a new template when our bootstrap.xml file changes
-  }
+  metadata = merge(
+    {
+      mgmt-interface-swap         = "enable"
+      type                        = "dhcp-client"
+      op-command-modes            = "mgmt-interface-swap"
+      dhcp-accept-server-domain   = "yes"
+      dhcp-accept-server-hostname = "yes"
+      ssh-keys                    = local._ngfw_ssh_metadata
+      # CIS Compliance Benchmark 4.3
+      block-project-ssh-keys     = "true"
+      serial-port-enable         = "false"
+      serial-port-logging-enable = "true"
+      vmseries-bootstrap-gce-storagebucket = (
+        module.ngfw-bootstrap-bucket[each.key].name
+      )
+      # Roll out a new template when our bootstrap.xml file changes
+      bootstrap-xml-md5 = (
+        google_storage_bucket_object.bootstrap_xml[each.key].md5hash
+      )
+    },
+    local._ngfw_byol_enabled ? {
+      authcodes-md5 = (
+        google_storage_bucket_object.authcodes[each.key].md5hash
+      )
+      init-cfg-md5 = (
+        google_storage_bucket_object.init_cfg[each.key].md5hash
+      )
+    } : {}
+  )
 
   service_account {
     # Google recommends custom service accounts that have cloud-platform scope and permissions granted via IAM Roles.
