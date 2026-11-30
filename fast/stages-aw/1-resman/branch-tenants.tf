@@ -375,9 +375,15 @@ module "tenant-core-gcs" {
   )
   encryption_key = module.tenant-project-keys[each.key].key_ids["gcs"]
   depends_on     = [module.tenant-project-keys, google_kms_crypto_key_iam_member.tenant_kms]
-  iam = {
-    "roles/storage.objectAdmin" = [module.tenant-core-sa[each.key].iam_email]
-  }
+  iam = merge(
+    local.state_bucket_legacy_object_roles,
+    local.state_bucket_managers,
+    {
+      "roles/storage.objectAdmin" = [
+        module.tenant-core-sa[each.key].iam_email,
+      ]
+    }
+  )
 }
 
 # Tenant IaC project and resources (self)
@@ -413,7 +419,9 @@ module "tenant-self-iac-projects" {
     "roles/owner" = [
       "serviceAccount:${var.automation.service_accounts.resman}"
     ]
-    (local.custom_roles.storage_viewer) = [
+    # Grant getIamPolicy without project-wide object read so resman-r cannot
+    # read tenant tfstate buckets in this project.
+    "roles/iam.securityReviewer" = [
       "serviceAccount:${var.automation.service_accounts.resman-r}"
     ]
     "roles/viewer" = [
@@ -461,9 +469,19 @@ module "tenant-self-iac-gcs-outputs" {
   prefix        = var.prefix
   versioning    = true
   force_destroy = var.force_destroy
-  iam = {
-    "roles/storage.objectAdmin" = [module.tenant-core-sa[each.key].iam_email]
-  }
+  iam = merge(
+    local.state_bucket_legacy_object_roles,
+    local.state_bucket_managers,
+    {
+      "roles/storage.objectAdmin" = [
+        module.tenant-core-sa[each.key].iam_email,
+        "serviceAccount:${var.automation.service_accounts.resman}",
+      ]
+      "roles/storage.objectViewer" = [
+        "serviceAccount:${var.automation.service_accounts.resman-r}",
+      ]
+    }
+  )
   encryption_key = module.tenant-project-keys[each.key].key_ids["gcs"]
   depends_on     = [module.tenant-project-keys, google_kms_crypto_key_iam_member.tenant_kms]
 
@@ -479,10 +497,16 @@ module "tenant-self-iac-gcs-states" {
     ? "MULTI_REGIONAL"
     : "REGIONAL"
   )
-  name           = "${each.key}-iac-0"
-  prefix         = var.prefix
-  versioning     = true
-  force_destroy  = var.force_destroy
+  name          = "${each.key}-iac-0"
+  prefix        = var.prefix
+  versioning    = true
+  force_destroy = var.force_destroy
+  # Close legacy convenience roles while preserving additive roles/storage.admin
+  # granted to tenant-self-iac-sa via iam_storage_roles.
+  iam = merge(
+    local.state_bucket_legacy_object_roles,
+    local.state_bucket_managers
+  )
   encryption_key = module.tenant-project-keys[each.key].key_ids["gcs"]
   depends_on     = [module.tenant-project-keys, google_kms_crypto_key_iam_member.tenant_kms]
 }
@@ -537,7 +561,9 @@ module "tenant-self-main-projects" {
     "roles/owner" = [
       "serviceAccount:${var.automation.service_accounts.resman}"
     ]
-    (local.custom_roles.storage_viewer) = [
+    # Grant getIamPolicy without project-wide object read so resman-r cannot
+    # read tenant storage buckets in this project.
+    "roles/iam.securityReviewer" = [
       "serviceAccount:${var.automation.service_accounts.resman-r}"
     ]
     "roles/viewer" = [

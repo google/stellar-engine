@@ -268,6 +268,25 @@ data "external" "openssl" {
   }
 }
 
+locals {
+  # Evict GCS convenience bindings so project viewer/editor roles on vdss-host
+  # cannot read or overwrite bootstrap.xml or license authcodes; objectViewer
+  # stays managed by google_storage_bucket_iam_binding.binding below.
+  _ngfw_bootstrap_bucket_iam = {
+    "roles/storage.legacyObjectOwner"  = []
+    "roles/storage.legacyObjectReader" = []
+    "roles/storage.legacyBucketOwner" = compact([
+      lookup(local.service_accounts, "networking", null)
+    ])
+    "roles/storage.legacyBucketReader" = compact([
+      lookup(local.service_accounts, "networking-r", null)
+    ])
+    "roles/storage.objectAdmin" = compact([
+      lookup(local.service_accounts, "networking", null)
+    ])
+  }
+}
+
 # Google Cloud Storage Module
 module "ngfw-bootstrap-bucket" {
   source         = "../../../modules/gcs"
@@ -280,6 +299,7 @@ module "ngfw-bootstrap-bucket" {
   force_destroy  = var.force_destroy
   name           = "ngfw-bootstrap-${each.value}"
   location       = upper(each.value)
+  iam            = local._ngfw_bootstrap_bucket_iam
   depends_on     = [module.kms]
 }
 

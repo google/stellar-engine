@@ -138,6 +138,19 @@ module "automation-tf-checklist-gcs" {
   force_destroy  = var.force_destroy
   depends_on     = [module.organization, module.gcs-kms]
   encryption_key = module.gcs-kms.keys.gcs.id
+  iam = merge(
+    local.state_bucket_legacy_object_roles,
+    local.state_bucket_managers,
+    {
+      "roles/storage.objectAdmin" = compact([
+        module.automation-tf-bootstrap-sa.iam_email,
+        local._bootstrap_user_principal,
+      ])
+      "roles/storage.objectViewer" = [
+        module.automation-tf-bootstrap-r-sa.iam_email,
+      ]
+    }
+  )
 }
 
 resource "google_storage_bucket_object" "checklist_data" {

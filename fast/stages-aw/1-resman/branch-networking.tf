@@ -103,6 +103,25 @@ module "branch-network-r-sa" {
   }
 }
 
+# folder-scoped storage roles for Stage 2 bucket management after closing
+# GCS legacy convenience bindings on buckets under the Networking folder
+
+resource "google_folder_iam_member" "branch_network_storage_admin" {
+  folder = module.branch-network-folder.id
+  role   = "roles/storage.admin"
+  member = module.branch-network-sa.iam_email
+}
+
+resource "google_folder_iam_member" "branch_network_r_storage_viewer" {
+  for_each = toset(distinct([
+    local.custom_roles["storage_viewer"],
+    "roles/iam.securityReviewer",
+  ]))
+  folder = module.branch-network-folder.id
+  role   = each.value
+  member = module.branch-network-r-sa.iam_email
+}
+
 # automation bucket
 
 module "branch-network-gcs" {
@@ -114,10 +133,14 @@ module "branch-network-gcs" {
   storage_class = local.gcs_storage_class
   versioning    = true
   force_destroy = var.force_destroy
-  iam = {
-    "roles/storage.objectAdmin"  = [module.branch-network-sa.iam_email]
-    "roles/storage.objectViewer" = [module.branch-network-r-sa.iam_email]
-  }
+  iam = merge(
+    local.state_bucket_legacy_object_roles,
+    local.state_bucket_managers,
+    {
+      "roles/storage.objectAdmin"  = [module.branch-network-sa.iam_email]
+      "roles/storage.objectViewer" = [module.branch-network-r-sa.iam_email]
+    }
+  )
 
   encryption_key = local.gcs_kms_key
 }

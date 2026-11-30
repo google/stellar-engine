@@ -106,10 +106,14 @@ module "branch-security-gcs" {
   storage_class = local.gcs_storage_class
   versioning    = true
   force_destroy = var.force_destroy
-  iam = {
-    "roles/storage.objectAdmin"  = [module.branch-security-sa.iam_email]
-    "roles/storage.objectViewer" = [module.branch-security-r-sa.iam_email]
-  }
+  iam = merge(
+    local.state_bucket_legacy_object_roles,
+    local.state_bucket_managers,
+    {
+      "roles/storage.objectAdmin"  = [module.branch-security-sa.iam_email]
+      "roles/storage.objectViewer" = [module.branch-security-r-sa.iam_email]
+    }
+  )
 
   encryption_key = local.gcs_kms_key
 }
