@@ -23,7 +23,7 @@ Follow the [Detailed Deployment Guide](docs/ddg.md) and [Prerequisites](docs/pre
 
 Verify that your workstation provides the tools and local provider binaries listed in [docs/prerequisites.md](docs/prerequisites.md) and [default-versions.tf](default-versions.tf) before starting Stage 0.
 
-- A POSIX shell on Linux, macOS, Google Cloud Shell, or a native WSL2 Linux filesystem
+- A POSIX shell on Linux, macOS, a native WSL2 Linux filesystem, or Google Cloud Shell for FedRAMP Moderate and FedRAMP High deployments only; Google Cloud Shell must be disabled in IL2, IL4, and IL5 organizations per [Cloud Shell restrictions](docs/security-best-practices.md#4-cloud-shell-restrictions), so use a local workstation or approved bastion host instead
 - `git`
 - Google Cloud SDK and `gcloud` CLI
 - `terraform` matching the constraints in [default-versions.tf](default-versions.tf) and per-directory `versions.tf` or `provider.tf` files
@@ -210,6 +210,7 @@ Schedule maintenance windows for the changes below because each triggers instanc
 - Hardening `fedramp-high/gitlab` restarts the GitLab VM in place for Shielded VM plus OS Login and replaces the `"nodes"` GKE node pool onto `module.gke-node-sa`.
 - Upgrading `dataflow` can update or replace tracked `google_dataflow_job.job` instances, while opting an existing `cloud-spanner` database or `cloud-composer-environment` into `var.kms_key_name` forces replacement; `blueprints/fedramp-high/cloud-spanner` omits `deletion_protection` so `modules/spanner-instance-se` defaults it to `true` via `coalesce`, blocking CMEK database replacement until you temporarily set `deletion_protection = false` in `blueprints/fedramp-high/cloud-spanner/main.tf` and apply that change first.
 - Deleting `google_compute_firewall.postgres` in `postgresql` and scoping `google_compute_firewall.default` in `bastion-pattern` removes ingress for unrelated Shared VPC VMs unless targeted rules are created first.
+- Changing the default `access_mode` in `blueprints/il5/bastion-pattern` and its `blueprints/fedramp-high/bastion-pattern` symlink from `"iap"` to `"bcap"` rejects the IAP range `35.235.240.0/20` under `"bcap"`, so FedRAMP High and FedRAMP Moderate callers relying on IAP TCP forwarding must set `access_mode = "iap"` before upgrading.
 - Enforcing 8 KB request-body blocks in `cloud-armor` and `cnap`, encrypted Endpoint Verification with `iap_user` replacement in `beyondcorp`, and all `conditions` via `AND` in `access-context-manager` rejects oversized payloads or non-compliant devices immediately.
 - Running `sa_lockdown.sh` without the `--sa` flag disables `-0r` plan, Stage 3 branch, and `envs` accounts, halting CI/CD `plan` pipelines until re-enabled with comma-separated names like `./sa_lockdown.sh --enable --sa "bootstrap-r,resman-r,networking-r,security-r"`.
 - Using `vpc_sc.perimeter_default.dry_run_spec` in `3-security` shares `access_levels`, `ingress_policies`, `egress_policies`, and `resource_discovery` with enforced `status`, so define trial rules under distinct keys and list trial projects in `resource_discovery.ignore_projects`.

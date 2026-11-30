@@ -33,7 +33,9 @@ Ensure the following projects, network ranges, keys, and IAM bindings exist befo
   - On `main_project_id`, grant `roles/container.admin`, `roles/compute.instanceAdmin.v1`, `roles/iam.serviceAccountAdmin`, `roles/iam.serviceAccountUser`, and `roles/serviceusage.serviceUsageAdmin`.
   - On `landing_project_id`, grant `roles/serviceusage.serviceUsageAdmin`, `roles/compute.securityAdmin`, `roles/compute.networkUser`, and `roles/resourcemanager.projectIamAdmin` so Terraform can create the node-to-master firewall rule and grant `roles/container.hostServiceAgentUser` to the `main_project_id` GKE service agent and `roles/compute.networkUser` to the `main_project_id` GKE and Google APIs (`@cloudservices.gserviceaccount.com`) service agents.
   - On `core_project_id`, grant `roles/serviceusage.serviceUsageAdmin`, `roles/cloudkms.viewer`, and `roles/cloudkms.admin` (or a custom role with `cloudkms.cryptoKeys.getIamPolicy` and `cloudkms.cryptoKeys.setIamPolicy`) so Terraform can grant `roles/cloudkms.cryptoKeyEncrypterDecrypter` on the KMS CryptoKey to the `main_project_id` GKE and Compute Engine service agents.
-- To connect to the bastion VM over Identity-Aware Proxy, permit TCP `22` ingress from `35.235.240.0/20` in `landing_project_id` (for example through Stage 2 firewall policies) because this blueprint only creates the node-to-master firewall rule, set `enable-oslogin = "TRUE"` on `main_project_id` or the bastion VM when `compute.requireOsLogin` is not enforced (such as on IL5), and grant the operator `roles/iap.tunnelResourceAccessor` and `roles/compute.osLogin` (or `roles/compute.osAdminLogin`) on `main_project_id` plus `roles/iam.serviceAccountUser` on the bastion service account (`gke_cluster_sa_email`).
+- Because this blueprint creates only the node-to-master firewall rule, configure bastion SSH ingress in `landing_project_id` for your compliance regime, set `enable-oslogin = "TRUE"` on `main_project_id` or the bastion VM when `compute.requireOsLogin` is not enforced such as on IL5, and grant the operator `roles/compute.osLogin` or `roles/compute.osAdminLogin` on `main_project_id` plus `roles/iam.serviceAccountUser` on the `gke_cluster_sa_email` bastion service account:
+  - In DoD IL5 deployments, permit TCP `22` ingress only from approved private workstation ranges over BCAP, HA VPN, or Interconnect through Stage 2 firewall policies. Identity-Aware Proxy TCP forwarding is not compliant with Assured Workloads Data Boundary for IL5 per [IL5 administrative access and service scope](../../../docs/assured-workloads-operations.md#administrative-access-boundaries), so do not allow `35.235.240.0/20`.
+  - In FedRAMP High deployments where IAP TCP forwarding is authorized, permit TCP `22` ingress from `35.235.240.0/20` in `landing_project_id` and grant the operator `roles/iap.tunnelResourceAccessor` on `main_project_id`.
 
 ## 3 Compliance scope
 
@@ -71,13 +73,19 @@ See the [GKE node pools documentation](https://cloud.google.com/kubernetes-engin
 
 Connect to the private GKE control plane from the deployed bastion host VM in `main_project_id`:
 
-1. Open an SSH session to the bastion VM:
+1. Open an SSH session to the bastion VM, which has no external IP address because its network interface omits `nat`.
 
-```bash
-gcloud compute ssh <BASTION_VM_NAME> --zone <BASTION_VM_ZONE> --tunnel-through-iap --project <MAIN_PROJECT_ID>
-```
+   In DoD IL5 deployments, Identity-Aware Proxy TCP forwarding, including `35.235.240.0/20` ingress and `--tunnel-through-iap`, is not compliant with Assured Workloads Data Boundary for IL5 per [IL5 administrative access and service scope](../../../docs/assured-workloads-operations.md#administrative-access-boundaries). Connect from an approved private workstation over BCAP, HA VPN, or Interconnect paths using the firewall rule, OS Login metadata, and operator IAM roles listed in [2 Prerequisites](#2-prerequisites):
 
-The bastion VM has no external IP address (its network interface does not set `nat`), so the SSH session connects through Identity-Aware Proxy using the firewall rule, OS Login metadata, and operator IAM roles listed in [2 Prerequisites](#2-prerequisites).
+   ```bash
+   gcloud compute ssh <BASTION_VM_NAME> --zone <BASTION_VM_ZONE> --internal-ip --project <MAIN_PROJECT_ID>
+   ```
+
+   In FedRAMP High deployments where IAP TCP forwarding is authorized, connect through Identity-Aware Proxy instead:
+
+   ```bash
+   gcloud compute ssh <BASTION_VM_NAME> --zone <BASTION_VM_ZONE> --tunnel-through-iap --project <MAIN_PROJECT_ID>
+   ```
 
 2. Fetch cluster credentials inside the bastion `toolbox` container environment and verify node readiness:
 

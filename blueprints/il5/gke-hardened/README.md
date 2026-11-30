@@ -64,11 +64,19 @@ terraform destroy
 
 Verify the cluster, node pool, and Policy Controller configuration from the bastion host or an authorized workstation:
 
-1. Connect to the bastion VM through Identity-Aware Proxy:
+1. Connect to the bastion VM. Identity-Aware Proxy TCP forwarding, including `35.235.240.0/20` ingress and `--tunnel-through-iap`, applies only to FedRAMP High deployments and is not compliant with Assured Workloads Data Boundary for IL5 per [IL5 administrative access and service scope](../../../docs/assured-workloads-operations.md#administrative-access-boundaries).
 
-```bash
-gcloud compute ssh bastion-vm --zone <BASTION_VM_ZONE> --tunnel-through-iap --project <MAIN_PROJECT_ID>
-```
+   In DoD IL5 deployments, connect from an approved private workstation over BCAP, HA VPN, or Interconnect paths permitted by `local_admin_external_ip`:
+
+   ```bash
+   gcloud compute ssh bastion-vm --zone <BASTION_VM_ZONE> --internal-ip --project <MAIN_PROJECT_ID>
+   ```
+
+   In FedRAMP High deployments where IAP TCP forwarding is authorized, connect through Identity-Aware Proxy:
+
+   ```bash
+   gcloud compute ssh bastion-vm --zone <BASTION_VM_ZONE> --tunnel-through-iap --project <MAIN_PROJECT_ID>
+   ```
 
 2. Confirm cluster status and Fleet Config Management sync health:
 
