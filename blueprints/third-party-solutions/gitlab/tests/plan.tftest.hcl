@@ -155,6 +155,32 @@ run "respects_custom_gcs_location_and_data_disk_type" {
   }
 }
 
+run "plan_without_shared_vpc_host_project" {
+  command = plan
+
+  providers = {
+    google      = google
+    google-beta = google-beta
+    null        = null
+    random      = random
+    tls         = tls
+  }
+
+  variables {
+    admin_principals = ["user:admin@example.com"]
+    network_config = {
+      host_project      = null
+      network_self_link = "projects/my-project/global/networks/default"
+      subnet_self_link  = "projects/my-project/regions/us-east4/subnetworks/default"
+    }
+  }
+
+  assert {
+    condition     = module.project.id == "my-project"
+    error_message = "Project must plan cleanly when network_config.host_project is null."
+  }
+}
+
 run "data_disk_replica_zone_creates_regional_disk" {
   command = apply
 
