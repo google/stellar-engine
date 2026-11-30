@@ -12,6 +12,31 @@
 # See the License for the specific language governing permissions and
 # limitations under the License.
 
+variable "additional_advertised_ip_ranges" {
+  description = "Optional custom CIDR ranges advertised by every router that does not set per-router advertised_ip_ranges."
+  type = list(object({
+    description = optional(string)
+    range       = string
+  }))
+  default  = []
+  nullable = false
+  validation {
+    condition = alltrue([
+      for item in var.additional_advertised_ip_ranges :
+      can(cidrhost(item.range, 0))
+    ])
+    error_message = "Every range in additional_advertised_ip_ranges must be a valid CIDR block."
+  }
+  validation {
+    condition = (
+      length(distinct([
+        for item in var.additional_advertised_ip_ranges : item.range
+      ])) == length(var.additional_advertised_ip_ranges)
+    )
+    error_message = "Ranges in additional_advertised_ip_ranges must be unique."
+  }
+}
+
 variable "additional_regions" {
   description = "Optional map of 2 additional region slots (for example, { region3 = 'us-west1', region4 = 'us-west2' }) to expand from a 2-region 4-attachment topology to a 4-region 8-attachment topology."
   type        = map(string)
@@ -244,15 +269,106 @@ variable "create_vpc" {
 }
 
 variable "dod_base_cidr_block" {
-  description = "The base IPv4 /24 CIDR block assigned by the Department of Defense Network Information Center (DoD NIC), programmatically split into two /25 subnets (2-region) or four /26 subnets (4-region)."
+  description = "Optional base IPv4 /24 CIDR block assigned by the Department of Defense Network Information Center (DoD NIC), programmatically split into two /25 subnets (2-region) or four /26 subnets (4-region). Leave null when using dod_cidr_blocks or per-subnet ip_cidr_range overrides."
   type        = string
+  default     = null
   validation {
     condition = (
-      can(cidrnetmask(var.dod_base_cidr_block))
-      ? tonumber(split("/", var.dod_base_cidr_block)[1]) == 24
-      : false
+      var.dod_base_cidr_block == null || (
+        can(cidrnetmask(var.dod_base_cidr_block))
+        ? tonumber(split("/", var.dod_base_cidr_block)[1]) == 24
+        : false
+      )
     )
     error_message = "dod_base_cidr_block must be a valid IPv4 /24 CIDR block (e.g., '10.0.0.0/24')."
+  }
+  validation {
+    condition = !(
+      var.dod_base_cidr_block != null && length(var.dod_cidr_blocks) > 0
+    )
+    error_message = "Specify either dod_base_cidr_block or dod_cidr_blocks, not both."
+  }
+  validation {
+    condition = (
+      var.dod_base_cidr_block != null ||
+      length(var.dod_cidr_blocks) > 0 ||
+      alltrue([for v in values(var.subnet_configs) : v.ip_cidr_range != null])
+    )
+    error_message = "Provide dod_base_cidr_block, dod_cidr_blocks, or ip_cidr_range on every subnet_configs entry."
+  }
+}
+
+variable "dod_cidr_blocks" {
+  description = "Optional list of IPv4 CIDR blocks assigned by DoD NIC (1 or 2 blocks for 2 regions; 1, 2, or 4 blocks for 4 regions), evenly split across BCAP subnets in ordered subnet_configs key order."
+  type        = list(string)
+  default     = []
+  nullable    = false
+  validation {
+    condition = (
+      length(var.dod_cidr_blocks) == 0 ||
+      contains(
+        length(var.additional_regions) == 0 ? [1, 2] : [1, 2, 4],
+        length(var.dod_cidr_blocks),
+      )
+    )
+    error_message = "dod_cidr_blocks must be empty or contain 1 or 2 blocks (2-region) or 1, 2, or 4 blocks (4-region)."
+  }
+  validation {
+    condition = (
+      length(var.dod_cidr_blocks) == 0 ||
+      alltrue([
+        for b in var.dod_cidr_blocks : (
+          can(cidrnetmask(b)) &&
+          try(
+            cidrsubnet(b, 0, 0) == b &&
+            tonumber(split("/", b)[1]) >= 8 &&
+            (
+              tonumber(split("/", b)[1]) + (
+                (2 + length(var.additional_regions)) /
+                length(var.dod_cidr_blocks) == 1
+                ? 0
+                : (
+                  (2 + length(var.additional_regions)) /
+                  length(var.dod_cidr_blocks) == 2 ? 1 : 2
+                )
+              )
+            ) <= 29,
+            false,
+          )
+        )
+      ])
+    )
+    error_message = "Every entry in dod_cidr_blocks must be a canonical IPv4 CIDR whose split subnets stay within /8 to /29."
+  }
+  validation {
+    condition = alltrue(flatten([
+      for i, b1 in var.dod_cidr_blocks : [
+        for j, b2 in var.dod_cidr_blocks : (
+          i == j ||
+          try(
+            cidrsubnet(
+              format(
+                "%s/%d",
+                split("/", b1)[0],
+                min(tonumber(split("/", b1)[1]), tonumber(split("/", b2)[1])),
+              ),
+              0,
+              0,
+              ) != cidrsubnet(
+              format(
+                "%s/%d",
+                split("/", b2)[0],
+                min(tonumber(split("/", b1)[1]), tonumber(split("/", b2)[1])),
+              ),
+              0,
+              0,
+            ),
+            true,
+          )
+        )
+      ]
+    ]))
+    error_message = "CIDR blocks in dod_cidr_blocks must not overlap."
   }
 }
 
@@ -284,11 +400,26 @@ variable "region2" {
   }
 }
 
+variable "router_advertisement_scope" {
+  description = "Default BGP advertisement scope for routers without per-router advertised_ip_ranges: ALL advertises every BCAP subnet and REGIONAL advertises only the router's local regional subnet."
+  type        = string
+  default     = "ALL"
+  nullable    = false
+  validation {
+    condition     = contains(["ALL", "REGIONAL"], var.router_advertisement_scope)
+    error_message = "router_advertisement_scope must be 'ALL' or 'REGIONAL'."
+  }
+}
+
 variable "router_configs" {
-  description = "Configuration map for the Cloud Routers (2 for 2-region topology or 4 for 4-region topology). Keys must include 'router1' and 'router2'; additional routers match additional_regions keys or set region."
+  description = "Configuration map for the Cloud Routers (2 for 2-region topology or 4 for 4-region topology). Keys must include 'router1' and 'router2'; additional routers match additional_regions keys or set region. Optionally set advertised_ip_ranges per router to override default BGP advertisements."
   type = map(object({
-    name        = string
+    advertised_ip_ranges = optional(list(object({
+      description = optional(string)
+      range       = string
+    })))
     description = optional(string, "BCAP Cloud Router")
+    name        = string
     region      = optional(string)
   }))
   validation {
@@ -331,6 +462,26 @@ variable "router_configs" {
     )
     error_message = "Every configured region across region1, region2, and additional_regions must map to a unique router in router_configs."
   }
+  validation {
+    condition = alltrue(flatten([
+      for _, v in var.router_configs : [
+        for item in coalesce(v.advertised_ip_ranges, []) :
+        can(cidrhost(item.range, 0))
+      ]
+    ]))
+    error_message = "Every range in router_configs[*].advertised_ip_ranges must be a valid CIDR block."
+  }
+  validation {
+    condition = alltrue([
+      for _, v in var.router_configs : (
+        v.advertised_ip_ranges == null ||
+        length(distinct([
+          for item in v.advertised_ip_ranges : item.range
+        ])) == length(v.advertised_ip_ranges)
+      )
+    ])
+    error_message = "Each router's advertised_ip_ranges must contain unique CIDR ranges."
+  }
 }
 
 variable "router_google_asn" {
@@ -340,11 +491,12 @@ variable "router_google_asn" {
 }
 
 variable "subnet_configs" {
-  description = "Configuration map for the DoD subnets (2 for 2-region topology or 4 for 4-region topology). IP CIDRs are split from dod_base_cidr_block. Keys must include 'subnet1' and 'subnet2'; additional subnets match additional_regions keys or set region."
+  description = "Configuration map for the DoD subnets (2 for 2-region topology or 4 for 4-region topology). IP CIDRs are derived from dod_base_cidr_block or dod_cidr_blocks unless ip_cidr_range is set per subnet. Keys must include 'subnet1' and 'subnet2'; additional subnets match additional_regions keys or set region."
   type = map(object({
-    name        = string
-    description = optional(string, "BCAP DoD Subnet")
-    region      = optional(string)
+    description   = optional(string, "BCAP DoD Subnet")
+    ip_cidr_range = optional(string)
+    name          = string
+    region        = optional(string)
   }))
   validation {
     condition = (
@@ -385,6 +537,60 @@ variable "subnet_configs" {
       ))
     )
     error_message = "Every configured region across region1, region2, and additional_regions must map to a unique subnet in subnet_configs."
+  }
+  validation {
+    condition = alltrue([
+      for _, v in var.subnet_configs : (
+        v.ip_cidr_range == null || (
+          can(cidrnetmask(v.ip_cidr_range)) &&
+          try(
+            cidrsubnet(v.ip_cidr_range, 0, 0) == v.ip_cidr_range &&
+            tonumber(split("/", v.ip_cidr_range)[1]) >= 8 &&
+            tonumber(split("/", v.ip_cidr_range)[1]) <= 29,
+            false,
+          )
+        )
+      )
+    ])
+    error_message = "Every non-null subnet_configs[*].ip_cidr_range must be a canonical IPv4 CIDR from /8 to /29."
+  }
+  validation {
+    condition = alltrue(flatten([
+      for k1, v1 in var.subnet_configs : [
+        for k2, v2 in var.subnet_configs : (
+          k1 == k2 ||
+          v1.ip_cidr_range == null ||
+          v2.ip_cidr_range == null ||
+          try(
+            cidrsubnet(
+              format(
+                "%s/%d",
+                split("/", v1.ip_cidr_range)[0],
+                min(
+                  tonumber(split("/", v1.ip_cidr_range)[1]),
+                  tonumber(split("/", v2.ip_cidr_range)[1]),
+                ),
+              ),
+              0,
+              0,
+              ) != cidrsubnet(
+              format(
+                "%s/%d",
+                split("/", v2.ip_cidr_range)[0],
+                min(
+                  tonumber(split("/", v1.ip_cidr_range)[1]),
+                  tonumber(split("/", v2.ip_cidr_range)[1]),
+                ),
+              ),
+              0,
+              0,
+            ),
+            true,
+          )
+        )
+      ]
+    ]))
+    error_message = "Explicit subnet_configs[*].ip_cidr_range values must not overlap."
   }
 }
 

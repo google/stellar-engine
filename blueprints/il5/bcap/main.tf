@@ -20,7 +20,20 @@ locals {
     },
     var.additional_regions
   )
-  _cidr_newbits = length(var.additional_regions) == 0 ? 1 : 2
+  _dod_source_blocks = (
+    length(var.dod_cidr_blocks) > 0
+    ? var.dod_cidr_blocks
+    : (var.dod_base_cidr_block != null ? [var.dod_base_cidr_block] : [])
+  )
+  _region_count = 2 + length(var.additional_regions)
+  _subs_per_block = (
+    length(local._dod_source_blocks) > 0
+    ? local._region_count / length(local._dod_source_blocks)
+    : 1
+  )
+  _cidr_newbits = (
+    local._subs_per_block == 1 ? 0 : (local._subs_per_block == 2 ? 1 : 2)
+  )
   _ordered_subnet_keys = concat(
     ["subnet1", "subnet2"],
     sort([
@@ -28,6 +41,17 @@ locals {
       if !contains(["subnet1", "subnet2"], k)
     ])
   )
+  _calculated_subnet_cidrs = length(local._dod_source_blocks) == 0 ? {} : {
+    for idx, k in local._ordered_subnet_keys : k => (
+      local._cidr_newbits == 0
+      ? local._dod_source_blocks[idx]
+      : cidrsubnet(
+        local._dod_source_blocks[floor(idx / local._subs_per_block)],
+        local._cidr_newbits,
+        idx % local._subs_per_block,
+      )
+    )
+  }
 
   router_configs = var.router_configs
   subnet_configs = var.subnet_configs
@@ -86,13 +110,68 @@ locals {
   }
 
   dod_split_cidr_blocks = {
-    for idx, k in local._ordered_subnet_keys :
-    k => cidrsubnet(var.dod_base_cidr_block, local._cidr_newbits, idx)
+    for k, v in var.subnet_configs : k => coalesce(
+      v.ip_cidr_range,
+      lookup(local._calculated_subnet_cidrs, k, null),
+    )
   }
 
-  dod_advertised_ip_ranges = {
-    for k, v in var.subnet_configs :
-    local.dod_split_cidr_blocks[k] => "DoD-Assigned-Subnet-${v.name}"
+  _subnet_cidrs_disjoint = alltrue(flatten([
+    for k1, c1 in local.dod_split_cidr_blocks : [
+      for k2, c2 in local.dod_split_cidr_blocks : (
+        k1 == k2 ||
+        try(
+          cidrsubnet(
+            format(
+              "%s/%d",
+              split("/", c1)[0],
+              min(tonumber(split("/", c1)[1]), tonumber(split("/", c2)[1])),
+            ),
+            0,
+            0,
+            ) != cidrsubnet(
+            format(
+              "%s/%d",
+              split("/", c2)[0],
+              min(tonumber(split("/", c1)[1]), tonumber(split("/", c2)[1])),
+            ),
+            0,
+            0,
+          ),
+          true,
+        )
+      )
+    ]
+  ]))
+
+  router_advertised_ip_ranges = {
+    for rk, rv in var.router_configs : rk => (
+      rv.advertised_ip_ranges != null
+      ? {
+        for item in rv.advertised_ip_ranges :
+        item.range => coalesce(
+          item.description,
+          "Custom-Advertised-Range-${item.range}",
+        )
+      }
+      : merge(
+        {
+          for sk, sv in var.subnet_configs :
+          local.dod_split_cidr_blocks[sk] => "DoD-Assigned-Subnet-${sv.name}"
+          if(
+            var.router_advertisement_scope == "ALL" ||
+            local.subnet_regions[sk] == local.router_regions[rk]
+          )
+        },
+        {
+          for item in var.additional_advertised_ip_ranges :
+          item.range => coalesce(
+            item.description,
+            "Custom-Advertised-Range-${item.range}",
+          )
+        },
+      )
+    )
   }
 }
 
@@ -139,6 +218,13 @@ resource "google_compute_subnetwork" "bcap_subnets" {
       filter_expr          = "true"
     }
   }
+
+  lifecycle {
+    precondition {
+      condition     = local._subnet_cidrs_disjoint
+      error_message = "Resolved BCAP subnet CIDRs must not overlap."
+    }
+  }
 }
 
 # Cloud Routers (2 or 4 regions)
@@ -154,7 +240,7 @@ resource "google_compute_router" "routers" {
     advertise_mode = "CUSTOM"
 
     dynamic "advertised_ip_ranges" {
-      for_each = local.dod_advertised_ip_ranges
+      for_each = local.router_advertised_ip_ranges[each.key]
       content {
         range       = advertised_ip_ranges.key
         description = advertised_ip_ranges.value

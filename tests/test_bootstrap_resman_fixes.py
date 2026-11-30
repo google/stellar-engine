@@ -295,6 +295,62 @@ class TestBootstrapResmanFixes(unittest.TestCase):
         ):
             self.assertIn(regime, billing_tf)
 
+    def test_sourcerepo_triggers_only_pass_declared_template_keys(self):
+        source_repo_vars = (
+            _REPO_ROOT / "modules/source-repository/variables.tf"
+        ).read_text(encoding="utf-8")
+        template_schema = re.search(
+            r"\btemplate\s*=\s*object\(\{([\s\S]*?)\}\)", source_repo_vars
+        )
+        self.assertIsNotNone(template_schema)
+        declared_keys = set(
+            re.findall(r"^\s*(\w+)\s*=", template_schema.group(1), re.MULTILINE)
+        )
+        self.assertEqual(
+            declared_keys, {"branch_name", "project_id", "tag_name"}
+        )
+
+        cicd_files = (
+            _BOOTSTRAP_DIR / "cicd.tf",
+            *sorted(_RESMAN_DIR.glob("cicd-*.tf")),
+        )
+        module_count = 0
+        for tf_path in cicd_files:
+            content = tf_path.read_text(encoding="utf-8")
+            for match in re.finditer(
+                r'module\s+"([^"]+)"\s*\{[\s\S]*?\n\}', content
+            ):
+                mod_name = match.group(1)
+                block = match.group(0)
+                if "modules/source-repository" not in block:
+                    continue
+                module_count += 1
+                templates = re.findall(
+                    r"\btemplate\s*=\s*\{([\s\S]*?)\n\s*\}", block
+                )
+                self.assertTrue(
+                    templates,
+                    f"Expected trigger template block in "
+                    f"{tf_path.name}:{mod_name}",
+                )
+                for tpl in templates:
+                    passed_keys = set(
+                        re.findall(r"^\s*(\w+)\s*=", tpl, re.MULTILINE)
+                    )
+                    self.assertNotIn(
+                        "repo_name",
+                        passed_keys,
+                        f"Undeclared repo_name passed in "
+                        f"{tf_path.name}:{mod_name}",
+                    )
+                    self.assertEqual(
+                        passed_keys,
+                        declared_keys,
+                        f"Unexpected trigger template keys in "
+                        f"{tf_path.name}:{mod_name}: {passed_keys}",
+                    )
+        self.assertEqual(module_count, 12)
+
 
 if __name__ == "__main__":
     unittest.main()

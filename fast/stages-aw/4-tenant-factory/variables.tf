@@ -55,7 +55,9 @@ variable "automation" {
   description = "Optional Stage 0 outputs bucket, KMS keys, and project ID."
   type = object({
     kms_keys = optional(object({
-      gcs = optional(string)
+      gcs     = optional(string)
+      logging = optional(string)
+      pubsub  = optional(string)
     }), {})
     outputs_bucket = optional(string)
     project_id     = optional(string)
@@ -113,6 +115,63 @@ variable "custom_roles" {
       can(regex(local._role_id_regexes.project, v))
     ])
     error_message = "custom_roles values must be custom role IDs."
+  }
+}
+
+variable "delegated_project_iam_admin" {
+  description = "Opt-in conditional delegated projectIamAdmin allowlist."
+  type = object({
+    allowed_roles = optional(list(string), [])
+    enabled       = optional(bool, false)
+  })
+  default  = {}
+  nullable = false
+  validation {
+    condition = alltrue([
+      for role in var.delegated_project_iam_admin.allowed_roles : (
+        !contains(local._forbidden_roles_lower, trimspace(lower(role))) &&
+        !strcontains(trimspace(lower(role)), "serviceagent")
+      )
+    ])
+    error_message = join(" ", [
+      "delegated_project_iam_admin.allowed_roles cannot contain",
+      "forbidden or service agent roles.",
+    ])
+  }
+  validation {
+    condition = alltrue([
+      for role in var.delegated_project_iam_admin.allowed_roles : (
+        startswith(role, "$custom_roles:")
+        ? (
+          contains(keys(local._custom_role_refs), role) && (
+            contains(
+              local._default_sod_role_keys,
+              trimprefix(role, "$custom_roles:")
+            ) ||
+            contains(local._allowed_custom_roles, role) ||
+            contains(
+              local._allowed_custom_roles,
+              lookup(local._custom_role_refs, role, "")
+            )
+          )
+        )
+        : (
+          can(regex(local._role_id_regexes.predefined, role)) || (
+            (
+              can(regex(local._role_id_regexes.organization, role)) ||
+              can(regex(local._role_id_regexes.project, role))
+              ) && (
+              contains(local._allowed_custom_roles, role) ||
+              contains(local._default_sod_roles, role)
+            )
+          )
+        )
+      )
+    ])
+    error_message = join(" ", [
+      "delegated_project_iam_admin.allowed_roles must list valid",
+      "predefined roles, Stage 0 SoD roles, or allowlisted custom roles.",
+    ])
   }
 }
 
@@ -196,6 +255,51 @@ variable "kms_keys" {
   }
 }
 
+variable "logging" {
+  # tfdoc:variable:source 0-bootstrap
+  description = "Optional Stage 0 central logging project and CMEK keys."
+  type = object({
+    kms_key        = optional(string)
+    location       = optional(string)
+    project_id     = optional(string)
+    project_number = optional(string)
+    pubsub_kms_key = optional(string)
+  })
+  default  = {}
+  nullable = false
+  validation {
+    condition = (
+      var.logging.project_id == null ||
+      can(regex(local._gcp_id_regex, var.logging.project_id))
+    )
+    error_message = "logging.project_id must be a valid GCP project ID."
+  }
+  validation {
+    condition = (
+      var.logging.project_number == null ||
+      can(regex("^[0-9]+$", var.logging.project_number))
+    )
+    error_message = "logging.project_number must be numeric."
+  }
+  validation {
+    condition = (
+      var.logging.location == null || (
+        lower(var.logging.location) != "global" &&
+        can(regex(local._logging_location_regex, var.logging.location))
+      )
+    )
+    error_message = "logging.location must be a non-global GCP location."
+  }
+  validation {
+    condition = alltrue([
+      for ref in compact([var.logging.kms_key, var.logging.pubsub_kms_key]) :
+      contains(keys(var.kms_keys), ref) ||
+      can(regex(local._kms_key_id_regex, ref))
+    ])
+    error_message = "logging KMS keys must be kms_keys aliases or key IDs."
+  }
+}
+
 variable "prefix" {
   description = "Lowercase prefix up to 10 characters for tenant resources."
   type        = string
@@ -237,6 +341,28 @@ variable "read_stage_outputs_from_gcs" {
       try(trimspace(var.automation.outputs_bucket), "") != ""
     )
     error_message = "automation.outputs_bucket is required for GCS reads."
+  }
+}
+
+variable "service_agents_config" {
+  description = "Default service agent settings applied to tenant projects."
+  type = object({
+    create_primary_agents   = optional(bool, true)
+    grant_default_roles     = optional(bool, true)
+    skip_iam                = optional(list(string), [])
+    skip_lazy_vertex_agents = optional(bool, true)
+  })
+  default  = {}
+  nullable = false
+  validation {
+    condition = alltrue([
+      for agent in var.service_agents_config.skip_iam :
+      contains(local._service_agent_names, agent)
+    ])
+    error_message = join(" ", [
+      "service_agents_config.skip_iam entries must match canonical",
+      "service agent names in modules/project/service-agents.yaml.",
+    ])
   }
 }
 
@@ -290,18 +416,42 @@ variable "tenants" {
       service_accounts = optional(map(object({
         description  = optional(string)
         display_name = optional(string)
+        iam          = optional(map(list(string)), {})
       })), {})
     }))
-    contacts         = optional(map(list(string)), {})
-    descriptive_name = optional(string)
-    environment      = string
-    iam              = optional(map(list(string)), {})
-    labels           = optional(map(string), {})
-    lifecycle_state  = optional(string, "active")
+    contacts                       = optional(map(list(string)), {})
+    delegated_iam_admin_principals = optional(list(string), [])
+    descriptive_name               = optional(string)
+    environment                    = string
+    iam                            = optional(map(list(string)), {})
+    labels                         = optional(map(string), {})
+    lifecycle_state                = optional(string, "active")
+    logging = optional(object({
+      bucket_kms_key = optional(string)
+      bucket_name    = optional(string)
+      enabled        = optional(bool, true)
+      filter         = optional(string, "")
+      location       = optional(string)
+      project_id     = optional(string)
+      retention_days = optional(number, 30)
+      siem_pubsub = optional(object({
+        ack_deadline_seconds       = optional(number, 60)
+        enabled                    = optional(bool, true)
+        expiration_policy_ttl      = optional(string, "")
+        filter                     = optional(string)
+        kms_key                    = optional(string)
+        location                   = optional(string)
+        message_retention_duration = optional(string, "604800s")
+        subscribers                = optional(list(string), [])
+        topic_name                 = optional(string)
+      }))
+    }))
     projects = map(object({
-      contacts         = optional(map(list(string)), {})
-      descriptive_name = optional(string)
-      iam              = optional(map(list(string)), {})
+      billing_enabled                = optional(bool, true)
+      contacts                       = optional(map(list(string)), {})
+      delegated_iam_admin_principals = optional(list(string), [])
+      descriptive_name               = optional(string)
+      iam                            = optional(map(list(string)), {})
       iam_bindings_additive = optional(map(object({
         member = string
         role   = string
@@ -324,6 +474,11 @@ variable "tenants" {
         iam            = optional(map(list(string)), {})
         iam_self_roles = optional(list(string), [])
       })), {})
+      service_agents_config = optional(object({
+        create_primary_agents = optional(bool)
+        grant_default_roles   = optional(bool)
+        skip_iam              = optional(list(string), [])
+      }))
       services                     = optional(list(string), [])
       shared_vpc_host_project      = optional(string)
       shared_vpc_network_users     = optional(list(string), [])
@@ -634,7 +789,11 @@ variable "tenants" {
     condition = alltrue(flatten([
       for tk, tv in var.tenants : [
         for ref in concat(
-          compact([try(tv.automation.bucket_kms_key, null)]),
+          compact([
+            try(tv.automation.bucket_kms_key, null),
+            try(tv.logging.bucket_kms_key, null),
+            try(tv.logging.siem_pubsub.kms_key, null),
+          ]),
           flatten([
             for pk, pv in tv.projects : flatten(values(pv.kms_services))
           ])
@@ -645,5 +804,180 @@ variable "tenants" {
       ]
     ]))
     error_message = "KMS references must be kms_keys aliases or key IDs."
+  }
+  validation {
+    condition = alltrue(flatten([
+      for tk, tv in var.tenants :
+      tv.automation == null ? [] : [
+        for sk, sv in tv.automation.service_accounts : concat(
+          [
+            for role in keys(sv.iam) :
+            contains(local._sa_scoped_privileged_roles, role)
+          ],
+          [
+            for role, members in sv.iam : length(members) > 0 && alltrue([
+              for member in members :
+              can(regex(local._automation_sa_member_regex, member))
+            ])
+          ]
+        )
+      ]
+    ]))
+    error_message = join(" ", [
+      "automation.service_accounts.*.iam allows only SA-scoped",
+      "impersonation/WIF roles and safe non-empty principal members.",
+    ])
+  }
+  validation {
+    condition = (
+      var.billing_linkage_mode == "external_gate" ||
+      alltrue(flatten([
+        for tk, tv in var.tenants : [
+          for pk, pv in tv.projects : pv.billing_enabled
+        ]
+      ]))
+    )
+    error_message = join(" ", [
+      "projects.*.billing_enabled = false is supported only when",
+      "billing_linkage_mode is external_gate.",
+    ])
+  }
+  validation {
+    condition = alltrue(flatten([
+      for tk, tv in var.tenants : [
+        for pk, pv in tv.projects : [
+          for agent in try(pv.service_agents_config.skip_iam, []) :
+          contains(local._service_agent_names, agent)
+        ]
+      ]
+    ]))
+    error_message = join(" ", [
+      "projects.*.service_agents_config.skip_iam entries must match",
+      "canonical agent names in modules/project/service-agents.yaml.",
+    ])
+  }
+  validation {
+    condition = alltrue(flatten([
+      for tk, tv in var.tenants : [
+        for member in concat(
+          tv.delegated_iam_admin_principals,
+          flatten([
+            for pk, pv in tv.projects : pv.delegated_iam_admin_principals
+          ])
+          ) : (
+          var.delegated_project_iam_admin.enabled &&
+          can(regex(local._delegated_iam_member_regex, member))
+        )
+      ]
+    ]))
+    error_message = join(" ", [
+      "delegated_iam_admin_principals requires",
+      "delegated_project_iam_admin.enabled and group:/user:/serviceAccount:.",
+    ])
+  }
+  validation {
+    condition = alltrue([
+      for tk, tv in var.tenants :
+      !try(tv.logging.enabled, false) ? true : (
+        try(coalesce(
+          tv.logging.project_id,
+          var.logging.project_id
+        ), null) != null &&
+        can(regex(
+          local._gcp_id_regex,
+          try(coalesce(tv.logging.project_id, var.logging.project_id), "")
+        )) &&
+        try(coalesce(
+          tv.logging.bucket_kms_key,
+          var.logging.kms_key,
+          try(var.automation.kms_keys.logging, null),
+          try(var.automation.kms_keys.gcs, null)
+        ), null) != null &&
+        lower(coalesce(
+          tv.logging.location,
+          var.logging.location,
+          var.storage_location
+        )) != "global" &&
+        can(regex(
+          local._logging_location_regex,
+          coalesce(
+            tv.logging.location,
+            var.logging.location,
+            var.storage_location
+          )
+        )) &&
+        (
+          tv.logging.bucket_name == null ||
+          can(regex(local._log_bucket_name_regex, tv.logging.bucket_name))
+        ) &&
+        tv.logging.retention_days >= 1 &&
+        tv.logging.retention_days <= 3650 &&
+        floor(tv.logging.retention_days) == tv.logging.retention_days
+      )
+    ])
+    error_message = join(" ", [
+      "Enabled tenant logging requires a valid project_id, non-global",
+      "location, CMEK key, bucket name, and integer retention (1-3650).",
+    ])
+  }
+  validation {
+    condition = alltrue([
+      for tk, tv in var.tenants :
+      !(
+        try(tv.logging.enabled, false) &&
+        try(tv.logging.siem_pubsub.enabled, false)
+        ) ? true : (
+        try(coalesce(
+          try(tv.logging.siem_pubsub.kms_key, null),
+          var.logging.pubsub_kms_key,
+          tv.logging.bucket_kms_key,
+          var.logging.kms_key,
+          try(var.automation.kms_keys.pubsub, null),
+          try(var.automation.kms_keys.logging, null),
+          try(var.automation.kms_keys.gcs, null)
+        ), null) != null &&
+        (
+          try(tv.logging.siem_pubsub.topic_name, null) == null ||
+          can(regex(
+            local._pubsub_topic_name_regex,
+            tv.logging.siem_pubsub.topic_name
+          ))
+        ) &&
+        can(regex(
+          local._pubsub_region_regex,
+          coalesce(
+            try(tv.logging.siem_pubsub.location, null),
+            tv.logging.location,
+            var.logging.location,
+            var.storage_location
+          )
+        )) &&
+        tv.logging.siem_pubsub.ack_deadline_seconds >= 10 &&
+        tv.logging.siem_pubsub.ack_deadline_seconds <= 600 &&
+        floor(tv.logging.siem_pubsub.ack_deadline_seconds) == (
+          tv.logging.siem_pubsub.ack_deadline_seconds
+        ) &&
+        can(regex(
+          local._pubsub_duration_regex,
+          tv.logging.siem_pubsub.message_retention_duration
+        )) &&
+        (
+          tv.logging.siem_pubsub.expiration_policy_ttl == "" ||
+          can(regex(
+            local._pubsub_duration_regex,
+            tv.logging.siem_pubsub.expiration_policy_ttl
+          ))
+        ) &&
+        alltrue([
+          for sub in tv.logging.siem_pubsub.subscribers :
+          can(regex(local._automation_sa_member_regex, sub))
+        ])
+      )
+    ])
+    error_message = join(" ", [
+      "Enabled tenant logging.siem_pubsub requires a valid topic name,",
+      "regional location, CMEK key, retention/ack bounds, and safe",
+      "subscriber principals.",
+    ])
   }
 }

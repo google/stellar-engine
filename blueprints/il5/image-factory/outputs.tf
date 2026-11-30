@@ -32,6 +32,18 @@ output "cloudbuild_config_object" {
   depends_on = [module.staging-bucket]
 }
 
+output "imported_images" {
+  description = "Imported raw_disk Compute Engine images keyed by import_images."
+  value = {
+    for k, img in google_compute_image.imported : k => {
+      family    = img.family
+      id        = img.id
+      name      = img.name
+      self_link = img.self_link
+    }
+  }
+}
+
 output "staging_bucket_name" {
   description = "Name of the CMEK Cloud Storage staging bucket."
   value       = module.staging-bucket.name

@@ -840,26 +840,12 @@ EOF
     bootstrap_user=$(gcloud config list --format 'value(core.account)')
     log_info "Running terraform apply with bootstrap user: $bootstrap_user"
 
-    # Proactive: Create Assured Workloads folder first to apply BigQuery fix before full apply
-    log_info "Creating Assured Workloads folder first to apply BigQuery allowlist..."
-    
+    # Create the Assured Workloads folder (or no-compliance folder) before the full apply
+    log_info "Creating Assured Workloads folder before full apply."
+
     # Target the Assured Workloads resource (or no-compliance folder)
     if terraform_safe apply -auto-approve -target="google_assured_workloads_workload.primary" -target="module.no-compliance-folder" -var bootstrap_user="$bootstrap_user"; then
       log_info "Assured Workloads folder created successfully"
-      
-      # Run BigQuery allowlist fix immediately
-      log_info "Applying BigQuery allowlist fix..."
-      if [[ -f "${SCRIPT_DIR}/allow_bq.sh" ]]; then
-        if "${SCRIPT_DIR}/allow_bq.sh"; then
-          log_info "BigQuery allowlist applied successfully"
-          log_info "Waiting 120 seconds for BigQuery policy changes to take effect..."
-          sleep 120
-        else
-          log_warn "BigQuery allowlist script failed - continuing, but full apply may fail"
-        fi
-      else
-        log_warn "allow_bq.sh script not found - skipping BigQuery fix"
-      fi
     else
       log_warn "Targeted apply failed - proceeding to full apply (standard error handling will catch issues)"
     fi
@@ -877,21 +863,10 @@ EOF
 
       # Check for BigQuery constraint error
       if [[ "$terraform_output" == *"restrictServiceUsage"* ]] && [[ "$terraform_output" == *"bigquery.googleapis.com"* ]]; then
-         log_warn "Detected BigQuery constraint error (persisting after proactive fix)."
-         # ... existing retry logic ...
-         if handle_prompt_if "Would you like to retry the BigQuery allowlist fix and terraform apply?"; then
-            # ... existing retry logic ...
-             if "${SCRIPT_DIR}/allow_bq.sh"; then
-               log_info "BigQuery allowlist applied successfully (retry)"
-               sleep 120
-               if ! terraform_safe apply -auto-approve -var bootstrap_user="$bootstrap_user"; then
-                 log_error "Terraform apply still failed after BigQuery fix retry"
-                 exit 1
-               fi
-             fi
-         else
-            exit 1
-         fi
+        log_error "Detected a constraints/gcp.restrictServiceUsage error for bigquery.googleapis.com."
+        log_error "Modifying constraints/gcp.restrictServiceUsage out of band on an Assured Workloads folder triggers a compliance violation."
+        log_error "Review Assured Workloads allowed-services updates and keep Terraform in sync using docs/assured-workloads-operations.md."
+        exit 1
       else
         log_error "First terraform apply failed (not a BigQuery constraint error)"
         echo "$terraform_output"
@@ -899,8 +874,6 @@ EOF
       fi
     fi
   fi
-
-  # BigQuery allowlist is now handled automatically when constraint errors are detected during terraform apply
 
   # Terraform Apply #2
   cmd=("terraform apply -auto-approve -var bootstrap_user=$(gcloud config list --format 'value(core.account)')")

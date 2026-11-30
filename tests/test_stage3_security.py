@@ -35,6 +35,21 @@ class TestStage3Security(unittest.TestCase):
         )
         self.assertEqual(permissions, ["0600"])
 
+    def test_tfvars_sample_leaves_kms_version_template_unset(self):
+        """Verify Stage 3 sample tfvars leaves version_template unset."""
+        sample = (_SECURITY_DIR / "terraform.tfvars.sample").read_text(
+            encoding="utf-8"
+        )
+        uncommented = "\n".join(
+            re.sub(r'#(?=(?:[^"]*"[^"]*")*[^"]*$).*$', "", line)
+            for line in sample.splitlines()
+        )
+        self.assertRegex(uncommented, r"\bkms_keys\s*=\s*\{")
+        self.assertRegex(uncommented, r"\bdefault\s*=\s*\{")
+        self.assertNotRegex(uncommented, r"\bversion_template\b")
+        self.assertNotRegex(uncommented, r"\bprotection_level\b")
+        self.assertRegex(sample, r"(?m)^\s*#\s*version_template\s*=\s*\{")
+
 
 if __name__ == "__main__":
     unittest.main()

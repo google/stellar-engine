@@ -83,9 +83,15 @@ gcp.restrictNonCmekServices:
       values:
         - documentai.googleapis.com
 
-# Utilize our custom constraint to prevent users from creating KMS keys without
-# the proper rotation period.
+# Utilize custom constraints to enforce CIS 1.10 on Cloud KMS keys:
+# - custom.kmsRotation caps rotation periods at 90 days on CREATE and UPDATE.
+# - custom.kmsRotationRequired requires a rotation period on CREATE for native
+#   symmetric ENCRYPT_DECRYPT keys while keeping terraform destroy working.
 
 custom.kmsRotation:
+  rules:
+    - enforce: true
+
+custom.kmsRotationRequired:
   rules:
     - enforce: true

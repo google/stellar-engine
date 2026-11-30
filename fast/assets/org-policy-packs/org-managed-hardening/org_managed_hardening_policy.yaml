@@ -1,0 +1,76 @@
+# Copyright 2026 Google LLC
+#
+# Licensed under the Apache License, Version 2.0 (the "License");
+# you may not use this file except in compliance with the License.
+# You may obtain a copy of the License at
+#
+#     https://www.apache.org/licenses/LICENSE-2.0
+#
+# Unless required by applicable law or agreed to in writing, software
+# distributed under the License is distributed on an "AS IS" BASIS,
+# WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+# See the License for the specific language governing permissions and
+# limitations under the License.
+
+---
+# Opt-in organization-level managed and legacy hardening pack covering vetted
+# controls absent from fast/stages-aw/0-bootstrap/data/org-policies/.
+# Managed (*.managed.*) constraints support the "dry_run:" prefix; legacy
+# cloudbuild.* and vertexai.allowedPartnerModelFeatures constraints do not.
+#
+# Intentionally omitted Assured Workloads internal regulatory constraints
+# (Google Cloud docs state not to configure or modify these manually):
+# compute.disableInstanceDataAccessApis,
+# pubsub.managed.disableSubscriptionMessageTransforms,
+# pubsub.managed.disableTopicMessageTransforms,
+# spanner.disableMultiRegionInstanceIfNoLocationSelected,
+# sql.restrictNoncompliantDiagnosticDataAccess, and
+# sql.restrictNoncompliantResourceCreation.
+
+# Prevents creation of the legacy Cloud Build default service account in new
+# projects so builds use explicit user-managed service accounts.
+cloudbuild.disableCreateDefaultServiceAccount:
+  rules:
+    - enforce: true
+
+# Keeps fallback to the legacy Cloud Build default service account disabled.
+cloudbuild.useBuildServiceAccount:
+  rules:
+    - enforce: false
+
+# Prevents Cloud Build from defaulting to the Compute Engine default service
+# account when a build omits an explicit service account.
+cloudbuild.useComputeServiceAccount:
+  rules:
+    - enforce: false
+
+# Blocks Compute Engine Alpha preview features by default unless explicitly
+# listed in parameters.allowedPreviewFeatures. Supports "dry_run:" prefix.
+compute.managed.blockPreviewFeatures:
+  rules:
+    - enforce: true
+
+# Dry-run audit for strict GKE Autopilot privileged admission allowlist paths.
+# Setting allowAnyGKEPath to false affects both Standard and Autopilot cluster
+# create and update requests unless --autopilot-privileged-admission is passed,
+# so audit in dry-run and populate allowPaths before live enforcement.
+dry_run:container.managed.autopilotPrivilegedAdmission:
+  rules:
+    - enforce: true
+      parameters: '{"allowAnyGKEPath":false,"allowPaths":[]}'
+
+# Blocks creating API keys bound to service accounts. Workloads should
+# authenticate with Workload Identity Federation or short-lived service account
+# tokens instead. Supports "dry_run:" prefix.
+iam.managed.disableServiceAccountApiKeyCreation:
+  rules:
+    - enforce: true
+
+# Explicitly denies advanced features for managed partner models on Vertex AI.
+# Replace deny.all with allow.values entries in the format
+# "publishers/<PUBLISHER>/models/<MODEL>:<FEATURE>" only for reviewed features.
+vertexai.allowedPartnerModelFeatures:
+  inherit_from_parent: false
+  rules:
+    - deny:
+        all: true

@@ -26,6 +26,21 @@
 ##  See the License for the specific language governing permissions and
 ##  limitations under the License.
 
+locals {
+  mirrored_subnetworks = distinct([
+    for s in compact(concat(
+      var.subnet != null ? [var.subnet] : [],
+      coalesce(var.subnet_list, [])
+      )) : (
+      startswith(s, "https://")
+      ? s
+      : startswith(s, "projects/")
+      ? "https://www.googleapis.com/compute/v1/${s}"
+      : "https://www.googleapis.com/compute/v1/projects/${var.project}/regions/${var.network_region}/subnetworks/${s}"
+    )
+  ])
+}
+
 data "google_compute_network" "vpc_network" {
   name    = var.landing_network
   project = var.project
@@ -82,8 +97,11 @@ resource "google_compute_packet_mirroring" "cloud_ids_packet_mirroring" {
   }
   mirrored_resources {
     tags = var.tag_list == null ? [] : var.tag_list
-    subnetworks {
-      url = "https://www.googleapis.com/compute/v1/projects/${var.project}/regions/${var.network_region}/subnetworks/${var.subnet}"
+    dynamic "subnetworks" {
+      for_each = local.mirrored_subnetworks
+      content {
+        url = subnetworks.value
+      }
     }
   }
   filter {

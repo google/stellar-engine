@@ -75,7 +75,7 @@ To make using this deployment guide easier, the variables described below need t
 | **Prefix**               | `prefix`                     | This is the prefix appended to the beginning of projects and resources deployed selected by your or your organization. **Full project names must be globally unique and the prefix must use a maximum of 7 characters**. A 409 error will occur if a globally unique project name is not created. |
 | **Region**               | `assured_workloads.location` | This is the (US) based region that we are deploying resources into (Dual regions like “NAM9” or continents are currently not supported)                                                                                                                                                     |
 | **Tenant Name**          | `tenants` (Stage 1)          | The name for the first tenant that will be deployed via this document. **Full project names must be globally unique and the tenant-name must use a maximum of 6 characters**.                                                                                                               |
-| **KMS Protection Level** | `kms_protection_level`       | The Cloud KMS protection level for the keys the FAST stages create (`0-bootstrap`, `1-resman`, `3-security`). Use `"HSM"` for FedRAMP High and IL5 compliance; `"SOFTWARE"` is permitted for FedRAMP Moderate.                                                      |
+| **KMS Protection Level** | `kms_protection_level`       | The Cloud KMS protection level for the keys the FAST stages create (`0-bootstrap`, `1-resman`, `2-networking-b-il5-ngfw`, `3-security`). Use `"HSM"` for FedRAMP High and IL5 compliance; `"SOFTWARE"` is permitted for FedRAMP Moderate.                                                      |
 
 
 ## Prerequisites
@@ -242,7 +242,7 @@ billing_account = {
 regions = {
  primary = "<region>"
 }
-# KMS protection level: "HSM" for FedRAMP High and IL5 compliance; "SOFTWARE" permitted for FedRAMP Moderate. Required by every stage that creates keys.
+# KMS protection level for CMEK keys ("HSM" for FedRAMP High, IL4, and IL5; "SOFTWARE" is permitted for FedRAMP Moderate).
 kms_protection_level = "HSM"
 # use `gcloud organizations list`
 organization = {
@@ -273,10 +273,12 @@ log_sinks = {
  }
 }
 org_policies_config = {
+  import_defaults = false # No policies to import as of 27 SEP 2024
   constraints = {
-    allowed_policy_member_domains = [] #Update with additional customer IDs if needed
-    }
+    allowed_policy_member_domains = [] # Update with additional customer IDs if needed
+    allowed_vpc_peering_producers = ["under:folders/832634261155"] # Google's Service Networking producer folder. Add other Google producers if needed
   }
+}
 fast_features = {
  envs = true
 }
@@ -320,7 +322,7 @@ alert_email = "<alert_email>"
 - Migrate the state from local to remote using
   - `terraform init --migrate-state`
   - Type `yes` when prompted
-- Run `./import.sh` 
+- Run `./import.sh <organization_id>` (passing the organization ID avoids failures when your account can view multiple GCP organizations; when `deploy_org_resources.org_policies = false`, `import.sh` detects folder mode and imports folder-level policies into `module.root-folder-config[0]` while skipping org-only constraints)
 - Apply Terraform one more time before moving on to the next stage via
   `terraform apply`
   - Type `yes` when prompted
@@ -396,7 +398,6 @@ ten-1 = { ## Change tenant_name here - 6 or less characters
   }
 ## You can have “n” number of tenants
 }
-kms_protection_level = "HSM"
 fast_features = {
  envs = true
 }

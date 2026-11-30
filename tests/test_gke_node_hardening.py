@@ -19,7 +19,9 @@ import re
 import unittest
 
 _REPO_ROOT = pathlib.Path(__file__).resolve().parents[1]
+_GKE_DIR = _REPO_ROOT / "blueprints/il5/gke"
 _GKE_HARDENED_DIR = _REPO_ROOT / "blueprints/il5/gke-hardened"
+_GKE_STANDARD_DIR = _REPO_ROOT / "modules/gke-cluster-standard"
 _NODEPOOL_DIR = _REPO_ROOT / "modules/gke-nodepool"
 _GITLAB_DIR = _REPO_ROOT / "blueprints/fedramp-high/gitlab"
 
@@ -216,6 +218,41 @@ class TestGkeNodeHardening(unittest.TestCase):
             vm,
         )
         self.assertIn("google_project_iam_member.compute_agent_subnet_user", vm)
+
+    def test_il5_gke_omits_ignored_metadata_and_nodepool_blocks_ssh_keys(self):
+        cluster_vars = (_GKE_STANDARD_DIR / "variables.tf").read_text(
+            encoding="utf-8"
+        )
+        node_config_var = _top_block(cluster_vars, 'variable "node_config"')
+        declared_keys = set(
+            re.findall(r"^\s{4}(\w+)\s*=", node_config_var, re.MULTILINE)
+        )
+        self.assertNotIn("metadata", declared_keys)
+
+        main_tf = (_GKE_DIR / "main.tf").read_text(encoding="utf-8")
+        cluster = _top_block(main_tf, 'module "cluster"')
+        cluster_node_config = re.search(
+            r"\n  node_config\s*=\s*\{\n[\s\S]*?\n  \}", cluster
+        )
+        self.assertIsNotNone(cluster_node_config)
+        self.assertNotRegex(cluster_node_config.group(0), r"\bmetadata\s*=")
+        passed_keys = set(
+            re.findall(
+                r"^\s{4}(\w+)\s*=", cluster_node_config.group(0), re.MULTILINE
+            )
+        )
+        self.assertTrue(passed_keys)
+        self.assertLessEqual(passed_keys, declared_keys)
+
+        nodepool = _top_block(main_tf, 'module "cluster-nodepool"')
+        nodepool_node_config = re.search(
+            r"\n  node_config\s*=\s*\{\n[\s\S]*?\n  \}", nodepool
+        )
+        self.assertIsNotNone(nodepool_node_config)
+        self.assertRegex(
+            nodepool_node_config.group(0),
+            r'\bmetadata\s*=\s*\{\s*"block-project-ssh-keys"\s*=\s*"true"\s*\}',
+        )
 
 
 if __name__ == "__main__":

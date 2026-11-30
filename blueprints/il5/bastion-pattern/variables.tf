@@ -15,13 +15,13 @@
  */
 
 variable "access_mode" {
-  description = "Ingress access mode for bastion hosts. Allowed values are 'iap' for Identity-Aware Proxy tunneling and 'bcap' for private DoD Boundary Cloud Access Point source ranges."
+  description = "Ingress access mode for bastion hosts. Defaults to 'bcap' for private DoD Boundary Cloud Access Point, VPN, or Interconnect source ranges (required for DoD IL5). Set 'iap' only for FedRAMP Moderate or FedRAMP High deployments that permit Identity-Aware Proxy TCP forwarding."
   type        = string
-  default     = "iap"
+  default     = "bcap"
   nullable    = false
   validation {
-    condition     = contains(["iap", "bcap"], var.access_mode)
-    error_message = "access_mode must be either 'iap' or 'bcap'."
+    condition     = contains(["bcap", "iap"], var.access_mode)
+    error_message = "access_mode must be either 'bcap' or 'iap'."
   }
 }
 
@@ -47,9 +47,9 @@ variable "additional_bastions" {
   validation {
     condition = alltrue([
       for k, v in var.additional_bastions :
-      v.access_mode == null || contains(["iap", "bcap"], v.access_mode)
+      v.access_mode == null || contains(["bcap", "iap"], v.access_mode)
     ])
-    error_message = "Each additional bastion access_mode must be 'iap' or 'bcap' when specified."
+    error_message = "Each additional bastion access_mode must be 'bcap' or 'iap' when specified."
   }
   validation {
     condition = alltrue([
@@ -90,7 +90,7 @@ variable "additional_bastions" {
         ])
       )
     ])
-    error_message = "When an additional bastion uses access_mode 'bcap', its effective allowed_source_ranges must not overlap the IAP range 35.235.240.0/20."
+    error_message = "When an additional bastion uses access_mode 'bcap', its effective allowed_source_ranges must not overlap the IAP range 35.235.240.0/20. Set access_mode = 'iap' only for FedRAMP Moderate or FedRAMP High deployments that permit IAP TCP forwarding."
   }
   validation {
     condition = alltrue([
@@ -168,7 +168,7 @@ variable "allowed_firewall_ports" {
 }
 
 variable "allowed_source_ranges" {
-  description = "Allowed ingress CIDR ranges for the primary bastion firewall rule. Must be non-empty, use prefix length >= 8, and not overlap the IAP range 35.235.240.0/20 when access_mode is 'bcap'."
+  description = "Allowed ingress CIDR ranges for the primary bastion firewall rule. Must be non-empty, use prefix length >= 8, and not overlap the IAP range 35.235.240.0/20 when access_mode is 'bcap' (the default for DoD IL5)."
   type        = list(string)
   nullable    = false
   validation {
@@ -203,7 +203,7 @@ variable "allowed_source_ranges" {
         )
       ])
     )
-    error_message = "When access_mode is 'bcap', allowed_source_ranges must use explicit BCAP CIDR ranges and must not overlap the IAP range 35.235.240.0/20."
+    error_message = "When access_mode is 'bcap', allowed_source_ranges must use explicit private or BCAP CIDR ranges and must not overlap the IAP range 35.235.240.0/20. Set access_mode = 'iap' only for FedRAMP Moderate or FedRAMP High deployments that permit IAP TCP forwarding."
   }
 }
 

@@ -43,14 +43,14 @@ Monitor these telemetry sources for indicators of credential compromise:
 
 - Security Command Center findings in the `Leaked Credentials`, `Anomalous IAM Grants`, and `Unusual compute resource creation` classes.
 - Cloud Logging spikes in `PERMISSION_DENIED` status codes or privileged API calls originating from unexpected autonomous system numbers, IP addresses, or geographic locations.
-- VPC Service Controls deny events in `vpc-service-controls.googleapis.com` audit logs showing an identity attempting to move data outside a trusted perimeter.
+- VPC Service Controls deny events in `cloudaudit.googleapis.com/policy` audit logs containing `VpcServiceControlAuditMetadata`, centralized in the `vpc-sc` Cloud Logging bucket in `<prefix>-prod-audit-logs-0`.
 - Cloud Billing alerts showing sudden, unexplained increases in Google Cloud spend.
 - External threat intelligence feeds, source repository secret scanning alerts, and user reports.
 
 ### 4.2 Verification and scoping
 
 1. Validate the alert to confirm that scheduled penetration testing or approved break-glass activity did not trigger a false positive.
-2. Record the exact compromised principal, such as `admin@example.com` or `fast-prod-sa@my-project.iam.gserviceaccount.com`.
+2. Record the exact compromised principal, such as `admin@example.com` or `<prefix>-prod-bootstrap-0@<prefix>-prod-iac-core-0.iam.gserviceaccount.com`.
 3. Query Admin Activity and Data Access audit logs across the preceding 72 hours in Logs Explorer to establish the blast radius:
    ```text
    protoPayload.authenticationInfo.principalEmail="[COMPROMISED_IDENTITY_EMAIL]"
@@ -78,14 +78,24 @@ Sever attacker access immediately to prevent privilege escalation, lateral movem
 
 ### 5.2 Service account actions
 
-1. Disable the service account to stop all new API authentications immediately without deleting the resource:
+1. Disable an individual compromised service account immediately to stop all new API authentications without deleting the resource, or change to `fast/stages-aw/3-security/` after copying or linking `0-bootstrap.auto.tfvars.json` and `1-resman.auto.tfvars.json` there and run `./sa_lockdown.sh` to lock down core FAST deployment accounts:
    ```bash
+   # Disable a single compromised service account
    gcloud iam service-accounts disable [SA_EMAIL] --project=[PROJECT_ID]
+   # Or lock down core FAST deployment service accounts from fast/stages-aw/3-security/
+   cd fast/stages-aw/3-security
+   ./sa_lockdown.sh
    ```
-2. List and delete any exported user-managed service account keys, which Stellar Engine discourages:
+   Confirm coverage boundaries when running `./sa_lockdown.sh`: `sa_lockdown.sh` covers every account exported under `service_accounts` in `0-bootstrap.auto.tfvars.json` and `1-resman.auto.tfvars.json` matching `VALID_NAMES`, `team-*`, and `tenant-core-*` once exported by Stage 1, which indirectly blocks `-1` and `-1r` CI/CD accounts by disabling the `-0` and `-0r` accounts they impersonate. Any tenant service account not exported there, namely always `<prefix>-<env>-<tenant>-iac-0@<prefix>-<env>-<tenant>-iac-core-0.iam.gserviceaccount.com` and `<prefix>-tn-<env>-<tenant>-prod-0@<prefix>-prod-iac-core-0.iam.gserviceaccount.com` when absent from `1-resman.auto.tfvars.json`, along with `-1` or `-1r` CI/CD service accounts directly and workload service accounts in service projects, must be disabled manually via `gcloud iam service-accounts disable`.
+2. From `fast/stages-aw/3-security/`, verify deployment service account lockdown state with `./validation.sh` and audit user-managed service account keys, noting that Stellar Engine blocks key creation and upload via `iam.disableServiceAccountKeyCreation`, `iam.managed.disableServiceAccountKeyCreation`, and `iam.disableServiceAccountKeyUpload`:
    ```bash
-   # List keys
-   gcloud iam service-accounts keys list --iam-account=[SA_EMAIL] --project=[PROJECT_ID]
+   # From fast/stages-aw/3-security/, verify that core FAST deployment service accounts are disabled
+   cd fast/stages-aw/3-security
+   ./validation.sh --prefix [PREFIX]
+   # Or target an explicit IaC core project
+   ./validation.sh --project [PREFIX]-prod-iac-core-0
+   # List any user-managed keys on a specific service account
+   gcloud iam service-accounts keys list --iam-account=[SA_EMAIL] --project=[PROJECT_ID] --managed-by=user
    # Delete the compromised key
    gcloud iam service-accounts keys delete [KEY_ID] --iam-account=[SA_EMAIL] --project=[PROJECT_ID]
    ```
@@ -104,7 +114,7 @@ Remove attacker access, eliminate persistence mechanisms, and remediate the init
 
 Audit affected projects and folders for backdoors that preserve access after credential revocation:
 
-1. Query audit logs for `protoPayload.methodName="SetIamPolicy"` calls made by the compromised identity to detect unauthorized `roles/owner` or `roles/editor` grants to external accounts.
+1. Query centralized audit logs in the `audit-logs` Cloud Logging bucket in `<prefix>-prod-audit-logs-0` using `log_id("cloudaudit.googleapis.com/activity") AND protoPayload.methodName:("SetIamPolicy" OR "setIamPolicy" OR "setIamPermissions")` for changes made by the compromised identity to detect unauthorized grants such as `roles/owner` or `roles/editor` to external accounts.
 2. Query audit logs for `protoPayload.methodName="google.iam.admin.v1.CreateServiceAccount"` calls to identify rogue service accounts created by the attacker.
 3. Inspect project metadata and individual Compute Engine instances for injected SSH keys or unauthorized OS Login profiles.
 4. Audit the affected projects for newly generated API keys or unauthorized OAuth clients, and delete any unapproved credentials.
@@ -129,9 +139,15 @@ Restore legitimate operations securely and verify workload health.
 ### 7.1 Access restoration
 
 1. Confirm that the user's endpoint is free of malware, brief the user, unsuspend the Google Workspace account, enforce a new password, and require registration of a new FIDO2 or WebAuthn hardware security key.
-2. Migrate affected workloads to Workload Identity Federation or provision replacement credentials where strictly required, update the CI/CD secret store, and re-enable the service account:
+2. Transition any legacy workload credentials to keyless authentication through Workload Identity Federation configured in `fast/stages-aw/0-bootstrap/workload-identity.tf`, GKE Workload Identity, or short-lived service account impersonation because key creation is disabled by policy. Re-enable only the specific workload or stage service account needed for recovery rather than running `./sa_lockdown.sh --enable` without `--sa`, which re-enables every locked-down Stage 0 to Stage 3 account including `prod-bootstrap-0`, `prod-resman-0`, and `prod-resman-envs-0`. After completing any temporary stage run and re-disabling that stage account, run `./validation.sh --prefix [PREFIX]` from `fast/stages-aw/3-security/` to confirm that all core FAST deployment accounts in `[PREFIX]-prod-iac-core-0` remain disabled (note that `validation.sh` does not inspect workload service accounts in service projects):
    ```bash
+   # Re-enable a specific workload or tenant service account
    gcloud iam service-accounts enable [SA_EMAIL] --project=[PROJECT_ID]
+   # Or from fast/stages-aw/3-security/, temporarily re-enable only a specific stage account (never omit --sa)
+   cd fast/stages-aw/3-security
+   ./sa_lockdown.sh --enable --sa [STAGE_SA_KEY]
+   # Confirm non-target core FAST accounts remain disabled once the stage account is locked down again
+   ./validation.sh --prefix [PREFIX]
    ```
 
 ### 7.2 Integrity verification

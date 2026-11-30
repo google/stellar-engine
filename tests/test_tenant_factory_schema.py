@@ -528,6 +528,169 @@ class TestTenantFactorySchema(unittest.TestCase):
         )
         self.assertIn("_cmek_companion_apis", self.main_tf)
 
+    def test_automation_sa_iam_allows_only_safe_impersonation_and_wif(self):
+        valid = copy.deepcopy(self.manifest)
+        valid["automation"] = {
+            "project_id": "test-iac-core-0",
+            "service_accounts": {
+                "rw": {
+                    "iam": {
+                        "roles/iam.serviceAccountTokenCreator": [
+                            "group:acme-admins@example.com",
+                            "user:ops@example.com",
+                        ],
+                        "roles/iam.workloadIdentityUser": [
+                            "principalSet://iam.googleapis.com/projects/"
+                            "123456789012/locations/global/"
+                            "workloadIdentityPools/ci/subject/repo:org/app"
+                        ],
+                    }
+                },
+                "ro": {
+                    "iam": {
+                        "roles/iam.serviceAccountUser": [
+                            "serviceAccount:plan@test-iac-core-0"
+                            ".iam.gserviceaccount.com"
+                        ]
+                    }
+                },
+            },
+        }
+        self.validator.validate(valid)
+
+        for bad_role in (
+            "roles/owner",
+            "roles/iam.serviceAccountAdmin",
+            "roles/viewer",
+            "roles/compute.serviceAgent",
+        ):
+            with self.subTest(bad_role=bad_role):
+                bad = copy.deepcopy(valid)
+                bad["automation"]["service_accounts"]["rw"]["iam"] = {
+                    bad_role: ["group:acme-admins@example.com"]
+                }
+                self._assert_rejected(bad)
+
+        for bad_member in (
+            "allUsers",
+            "allAuthenticatedUsers",
+            "domain:example.com",
+            "principalSet://cloudresourcemanager.googleapis.com/"
+            "organizations/123456789012/type/ServiceAccount",
+        ):
+            with self.subTest(bad_member=bad_member):
+                bad = copy.deepcopy(valid)
+                bad["automation"]["service_accounts"]["rw"]["iam"] = {
+                    "roles/iam.serviceAccountTokenCreator": [bad_member]
+                }
+                self._assert_rejected(bad)
+
+    def test_delegated_iam_admin_principals_validation(self):
+        valid = copy.deepcopy(self.manifest)
+        valid["delegated_iam_admin_principals"] = [
+            "group:acme-admins@example.com"
+        ]
+        valid["projects"]["app-0"]["delegated_iam_admin_principals"] = [
+            "serviceAccount:ci@test-iac-core-0.iam.gserviceaccount.com"
+        ]
+        self.validator.validate(valid)
+
+        for bad_member in (
+            "allUsers",
+            "principalSet://iam.googleapis.com/projects/123/locations/global/"
+            "workloadIdentityPools/p/subject/s",
+        ):
+            with self.subTest(bad_member=bad_member):
+                bad = copy.deepcopy(self.manifest)
+                bad["delegated_iam_admin_principals"] = [bad_member]
+                self._assert_rejected(bad)
+
+    def test_logging_and_siem_pubsub_schema_validation(self):
+        valid = copy.deepcopy(self.manifest)
+        valid["logging"] = {
+            "enabled": True,
+            "project_id": "se-prod-audit-logs-0",
+            "location": "us-east4",
+            "bucket_name": "se-dev-acme-logs",
+            "bucket_kms_key": "us-east4-tenant",
+            "retention_days": 90,
+            "siem_pubsub": {
+                "enabled": True,
+                "topic_name": "se-dev-acme-siem-tier1",
+                "location": "us-east4",
+                "kms_key": "us-east4-tenant",
+                "ack_deadline_seconds": 60,
+                "expiration_policy_ttl": "",
+                "message_retention_duration": "604800s",
+                "subscribers": [
+                    "serviceAccount:siem@sec-0.iam.gserviceaccount.com"
+                ],
+            },
+        }
+        self.validator.validate(valid)
+
+        bad_global = copy.deepcopy(valid)
+        bad_global["logging"]["location"] = "global"
+        self._assert_rejected(bad_global)
+
+        bad_bucket = copy.deepcopy(valid)
+        bad_bucket["logging"]["bucket_name"] = "_Default"
+        self._assert_rejected(bad_bucket)
+
+        bad_retention = copy.deepcopy(valid)
+        bad_retention["logging"]["retention_days"] = 0
+        self._assert_rejected(bad_retention)
+
+        bad_sub = copy.deepcopy(valid)
+        bad_sub["logging"]["siem_pubsub"]["subscribers"] = ["allUsers"]
+        self._assert_rejected(bad_sub)
+
+        bad_ack = copy.deepcopy(valid)
+        bad_ack["logging"]["siem_pubsub"]["ack_deadline_seconds"] = 5
+        self._assert_rejected(bad_ack)
+
+    def test_billing_enabled_and_service_agents_config_schema(self):
+        valid = copy.deepcopy(self.manifest)
+        valid["projects"]["app-0"]["billing_enabled"] = False
+        valid["projects"]["app-0"]["service_agents_config"] = {
+            "create_primary_agents": True,
+            "grant_default_roles": True,
+            "skip_iam": ["logging", "vertex-shtune"],
+        }
+        self.validator.validate(valid)
+
+        bad = copy.deepcopy(valid)
+        bad["projects"]["app-0"]["service_agents_config"][
+            "grant_service_agent_editor"
+        ] = True
+        self._assert_rejected(bad)
+
+    def test_enhanced_fixture_and_shell_ignore_changes(self):
+        enhanced = yaml.safe_load(
+            _read(_FIXTURES_DIR / "enhancements/enhanced-tenant.yaml")
+        )
+        self.validator.validate(enhanced)
+        self.assertIn(
+            'resource "google_project" "tenant_project_shells"', self.main_tf
+        )
+        self.assertIn("billing_account,", self.main_tf)
+        self.assertIn("_lazy_vertex_service_agents", self.main_tf)
+        self.assertIn('"roles/storage.legacyObjectOwner"', self.main_tf)
+        self.assertIn('"roles/storage.legacyObjectReader"', self.main_tf)
+        logging_tf = _read(_STAGE_DIR / "logging.tf")
+        self.assertIn('module "tenant-log-buckets"', logging_tf)
+        self.assertIn('module "tenant-siem-pubsub"', logging_tf)
+        self.assertIn('module "tenant-logging-folder-sinks"', logging_tf)
+
+        definitions = self.schema["definitions"]
+        delegated_regex = _hcl_string(
+            self.main_tf, "_delegated_iam_member_regex"
+        )
+        self.assertEqual(
+            definitions["delegated_iam_principals_list"]["items"]["pattern"],
+            delegated_regex,
+        )
+
 
 if __name__ == "__main__":
     unittest.main()

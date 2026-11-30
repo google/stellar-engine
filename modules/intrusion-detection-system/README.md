@@ -92,11 +92,12 @@ No modules.
 
 ## Outputs
 
-| Name                                                                                                                    | Description           |
-| ----------------------------------------------------------------------------------------------------------------------- | --------------------- |
-| <a name="output_ids_endpoint_severity"></a> [ids_endpoint_severity](#output_ids_endpoint_severity)                      | IDS Endpoint severity |
-| <a name="output_ids_name"></a> [ids_name](#output_ids_name)                                                             | n/a                   |
-| <a name="output_ids_private_ip_range_name"></a> [ids_private_ip_range_name](#output_ids_private_ip_range_name)          | n/a                   |
-| <a name="output_packet_mirroring_policy_name"></a> [packet_mirroring_policy_name](#output_packet_mirroring_policy_name) | n/a                   |
+| Name                                                                                                                    | Description                                                                                                  |
+| ----------------------------------------------------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------ |
+| <a name="output_ids_endpoint_severity"></a> [ids_endpoint_severity](#output_ids_endpoint_severity)                      | IDS endpoint severity.                                                                                       |
+| <a name="output_ids_name"></a> [ids_name](#output_ids_name)                                                             | Name of the Cloud IDS endpoint.                                                                              |
+| <a name="output_ids_private_ip_range_name"></a> [ids_private_ip_range_name](#output_ids_private_ip_range_name)          | Private IP range name created for Cloud IDS, or null when create_service_networking_connection is false.     |
+| <a name="output_mirrored_subnetworks"></a> [mirrored_subnetworks](#output_mirrored_subnetworks)                         | Normalized self-links of subnetworks mirrored to the Cloud IDS endpoint.                                     |
+| <a name="output_packet_mirroring_policy_name"></a> [packet_mirroring_policy_name](#output_packet_mirroring_policy_name) | Name of the packet mirroring policy.                                                                         |
 
 <!-- END_TF_DOCS -->

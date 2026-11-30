@@ -99,6 +99,21 @@ variable "boot_disk_type" {
   }
 }
 
+variable "concurrent" {
+  description = "Maximum number of concurrent CI jobs executed by the runner."
+  type        = number
+  default     = 1
+  nullable    = false
+  validation {
+    condition = (
+      floor(var.concurrent) == var.concurrent &&
+      var.concurrent >= 1 &&
+      var.concurrent <= 100
+    )
+    error_message = "Concurrent job limit must be a whole number from 1 to 100."
+  }
+}
+
 variable "create_runner_token_secret" {
   description = "Create a CMEK regional Secret Manager secret for the runner."
   type        = bool
@@ -144,6 +159,100 @@ variable "docker_image" {
   }
 }
 
+variable "egress_firewall_config" {
+  description = "Destination CIDRs and extra rules when egress firewall is enabled."
+  type = object({
+    additional_rules = optional(map(object({
+      description        = optional(string)
+      destination_ranges = list(string)
+      ports              = optional(list(string))
+      priority           = optional(number, 500)
+      protocol           = optional(string, "tcp")
+    })), {})
+    allow_priority      = optional(number, 500)
+    deny_priority       = optional(number, 65534)
+    gitlab_server_cidrs = optional(list(string), [])
+    google_apis_cidrs   = optional(list(string), ["199.36.153.4/30"])
+  })
+  default  = {}
+  nullable = false
+  validation {
+    condition = (
+      !var.enable_egress_firewall_rules ||
+      length(var.egress_firewall_config.gitlab_server_cidrs) > 0
+    )
+    error_message = (
+      "Set egress_firewall_config.gitlab_server_cidrs when egress rules are enabled."
+    )
+  }
+  validation {
+    condition = (
+      !var.enable_egress_firewall_rules ||
+      length(var.egress_firewall_config.google_apis_cidrs) > 0
+    )
+    error_message = (
+      "Set egress_firewall_config.google_apis_cidrs when egress rules are enabled."
+    )
+  }
+  validation {
+    condition = alltrue([
+      for cidr in concat(
+        var.egress_firewall_config.gitlab_server_cidrs,
+        var.egress_firewall_config.google_apis_cidrs,
+        ) : (
+        can(cidrnetmask(cidr)) && cidr != "0.0.0.0/0"
+      )
+    ])
+    error_message = (
+      "Use valid non-wildcard IPv4 CIDRs in gitlab_server_cidrs and google_apis_cidrs."
+    )
+  }
+  validation {
+    condition = (
+      floor(var.egress_firewall_config.allow_priority) ==
+      var.egress_firewall_config.allow_priority &&
+      floor(var.egress_firewall_config.deny_priority) ==
+      var.egress_firewall_config.deny_priority &&
+      var.egress_firewall_config.allow_priority >= 0 &&
+      var.egress_firewall_config.deny_priority <= 65534 &&
+      var.egress_firewall_config.allow_priority <
+      var.egress_firewall_config.deny_priority
+    )
+    error_message = (
+      "Firewall priorities must be integers with 0 <= allow_priority < deny_priority <= 65534."
+    )
+  }
+  validation {
+    condition = alltrue([
+      for k, rule in var.egress_firewall_config.additional_rules : (
+        can(regex("^[a-z0-9]([a-z0-9-]*[a-z0-9])?$", k)) &&
+        !contains(["gitlab", "gcp", "deny"], k) &&
+        length("${var.instance_name}-egress-${k}") <= 63 &&
+        length(rule.destination_ranges) > 0 &&
+        alltrue([for r in rule.destination_ranges : can(cidrnetmask(r))]) &&
+        floor(rule.priority) == rule.priority &&
+        rule.priority >= 0 &&
+        rule.priority < var.egress_firewall_config.deny_priority &&
+        contains(
+          ["tcp", "udp", "icmp", "esp", "ah", "sctp", "ipip", "all"],
+          lower(rule.protocol),
+        ) &&
+        (
+          contains(["tcp", "udp", "sctp"], lower(rule.protocol))
+          ? alltrue([
+            for p in coalesce(rule.ports, []) :
+            can(regex("^[0-9]{1,5}(-[0-9]{1,5})?$", p))
+          ])
+          : length(coalesce(rule.ports, [])) == 0
+        )
+      )
+    ])
+    error_message = (
+      "Each additional_rules entry needs a unique RFC1035 key fitting 63 chars, IPv4 CIDRs, valid protocol/ports, and priority < deny_priority."
+    )
+  }
+}
+
 variable "enable_apis" {
   description = "Enable required Google Cloud APIs on var.project_id."
   type        = bool
@@ -160,6 +269,13 @@ variable "enable_boot_disk_snapshots" {
 
 variable "enable_cloud_nat" {
   description = "Provision an optional Cloud NAT in network_project_id."
+  type        = bool
+  default     = false
+  nullable    = false
+}
+
+variable "enable_egress_firewall_rules" {
+  description = "Create logged SA-targeted VPC egress allowlist and deny-all rules."
   type        = bool
   default     = false
   nullable    = false
