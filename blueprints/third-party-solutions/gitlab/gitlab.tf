@@ -15,6 +15,22 @@
  */
 
 locals {
+  gitlab_attached_disks = {
+    data = {
+      snapshot_schedule = ["daily-backup"]
+      initialize_params = {
+        replica_zone = try(
+          coalesce(
+            var.gitlab_instance_config.data_disk.replica_zone,
+            var.gitlab_instance_config.replica_zone,
+          ),
+          null,
+        )
+        size = var.gitlab_instance_config.data_disk.size
+        type = var.gitlab_instance_config.data_disk.type
+      }
+    }
+  }
   gitlab_rb = templatefile("${path.module}/assets/config.rb.tpl", {
     project_id = module.project.project_id
     cloudsql = {
@@ -141,18 +157,7 @@ module "gitlab-instance" {
       type = var.gitlab_instance_config.boot_disk.type
     }
   }
-  attached_disks = {
-    data = {
-      snapshot_schedule = ["daily-backup"]
-      initialize_params = {
-        replica_zone = var.gitlab_instance_config.replica_zone
-        size         = var.gitlab_instance_config.data_disk.size
-        # The previous module interface ignored data_disk.type and created
-        # pd-balanced disks, so the fixed type keeps existing data disks.
-        type = "pd-balanced"
-      }
-    }
-  }
+  attached_disks = local.gitlab_attached_disks
   network_interfaces = [
     {
       network    = var.network_config.network_self_link
