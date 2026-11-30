@@ -138,6 +138,25 @@ while IFS= read -r stage_path; do
   check "generate-mocks.sh target ${stage_path} exists" [ -d "${REPO_ROOT}/${stage_path}" ]
 done <<< "$STAGE_PATHS"
 
+# 7. generate-mocks.sh skips stages that check in versions.tf
+MOCK_ROOT="${TMP_TEST_DIR}/mocks"
+while IFS= read -r stage_path; do
+  mkdir -p "${MOCK_ROOT}/${stage_path}"
+done <<< "$STAGE_PATHS"
+cp "$MOCKS" "${MOCK_ROOT}/generate-mocks.sh"
+VERSIONED_STAGE=$(head -n 1 <<< "$STAGE_PATHS")
+touch "${MOCK_ROOT}/${VERSIONED_STAGE}/versions.tf"
+echo "stale" > "${MOCK_ROOT}/${VERSIONED_STAGE}/mock-versions.tf"
+check "generate-mocks.sh runs against a stage tree" \
+  bash "${MOCK_ROOT}/generate-mocks.sh"
+check_not "generate-mocks.sh removes mock-versions.tf next to versions.tf" \
+  [ -e "${MOCK_ROOT}/${VERSIONED_STAGE}/mock-versions.tf" ]
+while IFS= read -r stage_path; do
+  [[ "$stage_path" == "$VERSIONED_STAGE" ]] && continue
+  check "generate-mocks.sh writes ${stage_path}/mock-versions.tf" \
+    [ -f "${MOCK_ROOT}/${stage_path}/mock-versions.tf" ]
+done <<< "$STAGE_PATHS"
+
 echo ""
 echo "Summary: ${TEST_COUNT} shell unit tests run, ${FAIL_COUNT} failures."
 
