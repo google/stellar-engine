@@ -4,6 +4,7 @@ This blueprint demonstrates how to deploy a Private Service Connection on Google
 <!-- BEGIN TOC -->
 - [Introduction to PSC](#introduction-to-psc)
 - [Disclaimer](#disclaimer)
+- [Stage 2 Networking Considerations](#stage-2-networking-considerations)
 - [Deployment Steps](#deployment-steps)
 - [Variables](#variables)
 - [Outputs](#outputs)
@@ -14,6 +15,10 @@ Private Service Connect is a capability of Google Cloud networking that allows c
 
 ## Disclaimer
 - The present GCP Terraform Module in this project is set up and intended to be implemented in an IL5 or FEDRAMP High environment using the Assured Workloads within the Google Cloud Platform (GCP) organization.
+
+## Stage 2 Networking Considerations
+- In FedRAMP High deployments using `2-networking-a-fedramp`, Stage 2 attaches Google APIs Cloud DNS response policies to `hub-0` (`googleapis`) and optional `egress-0` (`egress-googleapis`), and when `psc_google_apis.enabled = true` also creates per-VPC Private Service Connect endpoints (`pschub0`, `pscegress0`, `psc<env>0`) and spoke response policies (`<env>-googleapis`). Deploying this blueprint onto a Stage 2 VPC fails on forwarding-rule creation when `region` differs from Stage 2's Service Directory region (default `us-central1`), and Stage 2 response policies take precedence over this blueprint's private DNS zones (`googleapis.com.`, `gcr.io.`, `pkg.dev.`). Setting `psc_google_apis.enabled = false` only removes the endpoints and `<env>-googleapis` from spoke VPCs while leaving `hub-0` and `egress-0` response policies attached, so target a spoke VPC with `psc_google_apis.enabled = false` or a separate VPC without a Google APIs response policy (using distinct `ip_name`, `psc_name`, and `dns_code` values if another instance shares the project).
+- When deploying into an IL5 environment using `2-networking-b-il5-ngfw` (where `psc.tf` provisions Private Services Access peering and `psc_google_apis.enabled` defaults to `false`), keep `psc_google_apis.enabled = false` so Stage 2 does not attach a competing `<env>-googleapis` response policy or per-VPC PSC endpoint on the spoke VPC, enable `servicedirectory.googleapis.com` on the spoke host project first because Stage 2 enables it on `xxxx-prod-net-host` only when `psc_google_apis.enabled = true`, and set `main_project_id` to `xxxx-prod-net-host` and `network_name` to the spoke VPC self-link (`projects/xxxx-prod-net-host/global/networks/prod-spoke-0`). Avoid targeting the VDSS VPCs (`vdss-landing-0`, `vdss-dmz-0`, `vdss-mgmt-0`), where Stage 2 Google APIs response policies (`module.landing-dns-policy-googleapis` and `module.vdss-mgmt-dmz-dns-policy-googleapis`) override this blueprint's private DNS zones.
 
 ## Deployment Steps
 1. Run ```cp terraform.tfvars.sample terraform.tfvars``` to copy the sample variables to your own tfvars file.
