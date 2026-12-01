@@ -49,7 +49,7 @@ You should see this README and some terraform files.
 - ```prefix``` with a prefix for the Google Cloud Storage Bucket.<br />
 - ```bucket_name``` with the name for the bucket. This will be combined with the prefix to create the full bucket name.<br />
 - ```region``` with the region to deploy the Google Cloud Storage Bucket.<br />
-- ```autoclass``` with true to enable autoclass on the Google Cloud Storage Bucket.<br />
+- ```autoclass``` with true (default) to enable Autoclass on the Google Cloud Storage Bucket, or `false` (`null` to omit the block) on existing deployments that want to preserve their current storage class and billing behavior.<br />
 - ```storage_class``` with the Storage Class for the Google Cloud Storage Bucket. This must be set to STANDARD if autoclass is set to true.<br />
 - ```kms_keyring_name``` with the name of the KMS keyring.<br />
 - ```kms_key_name``` with the name of the KMS key to be used within the KMS keyring.<br />
@@ -82,5 +82,5 @@ To see the bucket, browse to [Cloud Storage Bucket](https://console.cloud.google
 | [region](variables.tf#L69) | Bucket region. | <code>string</code> |  | <code>&#34;us-east4&#34;</code> |
 | [retention_policy](variables.tf#L75) | Retention policy. | <code>object&#40;&#123;&#8230;&#125;&#41;</code> |  | <code>&#123;&#8230;&#125;</code> |
 | [storage_class](variables.tf#L87) | Bucket storage class. | <code>string</code> |  | <code>&#34;STANDARD&#34;</code> |
-| [uniform_bucket_level_access](variables.tf#L97) | This provides the ability to toggle Uniform Bucket Level Acess for the GCS Storage bucket. By settng this variable to true, the CIS Compliance Benchmark 5.2 control is satsified. | <code>bool</code> |  | <code>true</code> |
+| [uniform_bucket_level_access](variables.tf#L101) | This provides the ability to toggle Uniform Bucket Level Acess for the GCS Storage bucket. By settng this variable to true, the CIS Compliance Benchmark 5.2 control is satsified. | <code>bool</code> |  | <code>true</code> |
 <!-- END TFDOC -->
