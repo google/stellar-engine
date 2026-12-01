@@ -36,16 +36,27 @@ on: # zizmor: ignore[dangerous-triggers]
       - edited
       - reopened
 
-permissions:
-  contents: read
-  issues: write
-  pull-requests: write
+permissions: {}
 
 jobs:
   label:
     name: Apply Labels
+    if: >-
+      github.event_name == 'issues' ||
+      (github.event_name == 'workflow_run' &&
+       github.event.workflow_run.event == 'pull_request' &&
+       github.event.workflow_run.path == '.github/workflows/semantic-pr.yml')
     runs-on: ubuntu-latest
     timeout-minutes: 10
+    permissions:
+      contents: read
+      issues: write
+      pull-requests: write
+    concurrency:
+      group: >-
+        labeler-${{ github.event_name == 'issues' && format('issue-{0}', github.event.issue.number) ||
+        format('pr-{0}-{1}', github.event.workflow_run.head_repository.full_name, github.event.workflow_run.head_branch) }}
+      cancel-in-progress: false
     steps:
       - name: Resolve Pull Request
         id: resolve-pr
@@ -65,8 +76,14 @@ jobs:
                 -f state=open \
                 -f base=main \
                 -f head="${HEAD_OWNER}:${HEAD_BRANCH}" \
-                | jq -r --arg sha "${HEAD_SHA:-}" \
-                  'if type == "array" then ([.[] | select(.head.sha == $sha)][0].number // .[0].number // empty) else empty end' \
+                | jq -r \
+                  --arg owner "${HEAD_OWNER}" \
+                  --arg branch "${HEAD_BRANCH}" \
+                  --arg sha "${HEAD_SHA:-}" \
+                  'if type == "array" then
+                     ([.[] | select(((.head.user.login // "") | ascii_downcase) == ($owner | ascii_downcase) and .head.ref == $branch)]
+                       | ([.[] | select(.head.sha == $sha)][0].number // .[0].number // empty))
+                   else empty end' \
                 || true
             )"
           fi
@@ -103,8 +120,8 @@ jobs:
           pr_additions=0 pr_deletions=0 pr_changed_files=0 head_ref=""
           if [[ "$EVENT_NAME" == "workflow_run" ]]; then
             item_number="${PR_NUMBER:-}"
-            [[ -n "$item_number" ]] || exit 0
-            if [[ -n "${PR_TITLE+x}" || -n "${PR_BODY+x}" ]]; then
+            [[ "$item_number" =~ ^[0-9]+$ ]] || exit 0
+            if [[ "${DRY_RUN:-0}" == "1" ]] && [[ -n "${PR_TITLE+x}" || -n "${PR_BODY+x}" ]]; then
               title="${PR_TITLE:-}"
               raw_body="${PR_BODY:-}"
               pr_additions="${PR_ADDITIONS:-0}"
@@ -127,7 +144,7 @@ jobs:
           else
             exit 0
           fi
-          [[ -n "$item_number" ]] || exit 0
+          [[ "$item_number" =~ ^[0-9]+$ ]] || exit 0
 
           body="${raw_body//$'\r'/}"
           cleaned="$(
@@ -176,10 +193,10 @@ jobs:
               add_if "$head_ref" 'gemini[-_]?enterprise' "Gemini - Enterprise"
               add_if "$head_ref" '(gem4gov|g4g|gemini[-_]?for[-_]?government)' "Gemini - Government"
               if [[ "$head_ref" =~ ^dependabot/github_actions/ || "$head_ref" =~ deps ]]; then
-                if [[ -n "${PR_CHANGED_FILE_PATHS_OVERRIDE+x}" ]]; then
+                if [[ "${DRY_RUN:-0}" == "1" && -n "${PR_CHANGED_FILE_PATHS_OVERRIDE+x}" ]]; then
                   changed_paths="$PR_CHANGED_FILE_PATHS_OVERRIDE"
                 else
-                  changed_paths="$(gh api "repos/${GITHUB_REPOSITORY}/pulls/${item_number}/files" --paginate --jq '.[].filename' || true)"
+                  changed_paths="$(gh api "repos/${GITHUB_REPOSITORY}/pulls/${item_number}/files?per_page=100" --paginate --jq '.[].filename')"
                 fi
                 if grep -Eq '^\.github/(workflows|actions)/' <<< "$changed_paths"; then
                   inferred+=("Dependencies - GitHub Actions")
@@ -212,10 +229,10 @@ jobs:
           add_if "$cleaned" '(^|[^A-Z0-9_])(AC|AT|AU|CA|CM|CP|IA|IR|MA|MP|PE|PL|PM|PS|PT|RA|SA|SC|SI|SR)-[0-9]+([^A-Z0-9_]|$)' "Security"
           shopt -s nocasematch
 
-          if [[ -n "${EXISTING_LABELS_OVERRIDE+x}" ]]; then
+          if [[ "${DRY_RUN:-0}" == "1" && -n "${EXISTING_LABELS_OVERRIDE+x}" ]]; then
             existing="$EXISTING_LABELS_OVERRIDE"
           else
-            existing="$(gh api "repos/${GITHUB_REPOSITORY}/issues/${item_number}/labels" --paginate --jq '.[].name' || true)"
+            existing="$(gh api "repos/${GITHUB_REPOSITORY}/issues/${item_number}/labels?per_page=100" --paginate --jq '.[].name')"
           fi
 
           all_labels="$(printf '%s\n' "$existing" "${inferred[@]+"${inferred[@]}"}" | sed '/^$/d')"
@@ -224,8 +241,11 @@ jobs:
 
           if [[ "$EVENT_NAME" == "workflow_run" ]]; then
             if ! has_prefix "Level of Effort - "; then
-              lines=$(( ${pr_additions:-0} + ${pr_deletions:-0} ))
-              files=$(( ${pr_changed_files:-0} ))
+              [[ "$pr_additions" =~ ^[0-9]+$ ]] || pr_additions=0
+              [[ "$pr_deletions" =~ ^[0-9]+$ ]] || pr_deletions=0
+              [[ "$pr_changed_files" =~ ^[0-9]+$ ]] || pr_changed_files=0
+              lines=$(( 10#$pr_additions + 10#$pr_deletions ))
+              files=$(( 10#$pr_changed_files ))
               if (( lines <= 150 && files <= 5 )); then
                 inferred+=("Level of Effort - Low")
               elif (( lines <= 600 && files <= 20 )); then

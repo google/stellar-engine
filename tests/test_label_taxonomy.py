@@ -158,13 +158,48 @@ class TestLabelTaxonomy(unittest.TestCase):
 
     def test_workflows_do_not_use_pull_request_target(self):
         wf_dir = _REPO_ROOT / ".github/workflows"
-        for workflow_path in sorted(wf_dir.glob("*.yml")):
+        workflow_paths = sorted([*wf_dir.glob("*.yml"), *wf_dir.glob("*.yaml")])
+        self.assertTrue(workflow_paths)
+        for workflow_path in workflow_paths:
             with self.subTest(workflow=workflow_path.name):
                 workflow = yaml.safe_load(
                     workflow_path.read_text(encoding="utf-8")
                 )
                 triggers = workflow.get("on") or workflow.get(True)
                 self.assertNotIn("pull_request_target", triggers)
+
+    def test_workflow_run_workflows_enforce_isolation_and_sha_pinning(self):
+        wf_dir = _REPO_ROOT / ".github/workflows"
+        workflow_paths = sorted([*wf_dir.glob("*.yml"), *wf_dir.glob("*.yaml")])
+        forbidden_actions = {
+            "actions/checkout",
+            "actions/download-artifact",
+            "actions/cache",
+        }
+        sha_pinned_re = re.compile(r"[^@]+@[0-9a-f]{40}")
+        found_workflow_run = False
+        for workflow_path in workflow_paths:
+            workflow = yaml.safe_load(workflow_path.read_text(encoding="utf-8"))
+            triggers = workflow.get("on") or workflow.get(True)
+            if "workflow_run" not in triggers:
+                continue
+            found_workflow_run = True
+            with self.subTest(workflow=workflow_path.name):
+                self.assertEqual(workflow.get("permissions"), {})
+                for job in (workflow.get("jobs") or {}).values():
+                    concurrency = job.get("concurrency")
+                    self.assertIsInstance(concurrency, dict)
+                    self.assertIs(concurrency.get("cancel-in-progress"), False)
+                    for step in job.get("steps", []):
+                        uses = step.get("uses")
+                        if uses:
+                            action_name = uses.split("@", 1)[0].lower()
+                            self.assertNotIn(action_name, forbidden_actions)
+                            if not uses.startswith("./"):
+                                self.assertRegex(uses, sha_pinned_re)
+                        if "run" in step:
+                            self.assertNotIn("${{", step["run"])
+        self.assertTrue(found_workflow_run)
 
     def test_labeler_workflow_triage_logic_and_env_safety(self):
         semantic_path = _REPO_ROOT / ".github/workflows/semantic-pr.yml"
@@ -196,8 +231,32 @@ class TestLabelTaxonomy(unittest.TestCase):
         self.assertIn("issues", triggers)
         self.assertIn("opened", triggers["issues"]["types"])
         self.assertIn("edited", triggers["issues"]["types"])
+        self.assertEqual(workflow.get("permissions"), {})
 
-        steps = workflow["jobs"]["label"]["steps"]
+        label_job = workflow["jobs"]["label"]
+        self.assertEqual(
+            label_job.get("permissions"),
+            {
+                "contents": "read",
+                "issues": "write",
+                "pull-requests": "write",
+            },
+        )
+        self.assertIn(
+            "github.event.workflow_run.path == "
+            "'.github/workflows/semantic-pr.yml'",
+            label_job.get("if", ""),
+        )
+        self.assertIn(
+            "github.event.workflow_run.event == 'pull_request'",
+            label_job.get("if", ""),
+        )
+        self.assertIs(
+            (label_job.get("concurrency") or {}).get("cancel-in-progress"),
+            False,
+        )
+
+        steps = label_job["steps"]
         steps_by_name = {step["name"]: step for step in steps}
         resolve_script = steps_by_name["Resolve Pull Request"]["run"]
         labeler_step = steps_by_name["Apply PR Labels"]
@@ -262,11 +321,62 @@ class TestLabelTaxonomy(unittest.TestCase):
                     "HEAD_SHA": "abc123",
                 },
                 gh_stdout=(
-                    '[{"number":790,"head":{"sha":"old"}},'
-                    '{"number":793,"head":{"sha":"abc123"}}]'
+                    '[{"number":790,"head":{"user":{"login":'
+                    '"external-contributor"},"ref":"fix/sample",'
+                    '"sha":"old"}},'
+                    '{"number":793,"head":{"user":{"login":'
+                    '"external-contributor"},"ref":"fix/sample",'
+                    '"sha":"abc123"}}]'
                 ),
             ),
             "pr_number=793",
+        )
+        self.assertEqual(
+            run_resolve(
+                {
+                    "DIRECT_PR_NUMBER": "",
+                    "HEAD_OWNER": "External-Contributor",
+                    "HEAD_BRANCH": "fix/sample",
+                    "HEAD_SHA": "abc123",
+                },
+                gh_stdout=(
+                    '[{"number":793,"head":{"user":{"login":'
+                    '"external-contributor"},"ref":"fix/sample",'
+                    '"sha":"abc123"}}]'
+                ),
+            ),
+            "pr_number=793",
+        )
+        self.assertEqual(
+            run_resolve(
+                {
+                    "DIRECT_PR_NUMBER": "",
+                    "HEAD_OWNER": "external-contributor",
+                    "HEAD_BRANCH": "fix/sample",
+                    "HEAD_SHA": "older",
+                },
+                gh_stdout=(
+                    '[{"number":790,"head":{"user":{"login":'
+                    '"external-contributor"},"ref":"fix/sample",'
+                    '"sha":"newer"}}]'
+                ),
+            ),
+            "pr_number=790",
+        )
+        self.assertEqual(
+            run_resolve(
+                {
+                    "DIRECT_PR_NUMBER": "",
+                    "HEAD_OWNER": "external-contributor",
+                    "HEAD_BRANCH": "fix/sample",
+                    "HEAD_SHA": "abc123",
+                },
+                gh_stdout=(
+                    '[{"number":999,"head":{"user":{"login":"other-user"},'
+                    '"ref":"other-branch","sha":"abc123"}}]'
+                ),
+            ),
+            "",
         )
         self.assertEqual(
             run_resolve(
@@ -459,6 +569,98 @@ class TestLabelTaxonomy(unittest.TestCase):
                 "Scope - Fast",
             },
         )
+
+        self.assertEqual(
+            run_triage(
+                {
+                    "EVENT_NAME": "workflow_run",
+                    "PR_NUMBER": "412",
+                    "PR_TITLE": "chore(repo): octal and injection test",
+                    "PR_BODY": pr_template,
+                    "PR_ADDITIONS": "a[$(echo pwn)]",
+                    "PR_DELETIONS": "bad",
+                    "PR_CHANGED_FILES": "08",
+                    "EXISTING_LABELS_OVERRIDE": "",
+                }
+            ),
+            {"Level of Effort - Medium", "Priority - Low"},
+        )
+
+        self.assertEqual(
+            run_triage(
+                {
+                    "EVENT_NAME": "issues",
+                    "ISSUE_NUMBER": "100/../pulls/1",
+                    "ISSUE_TITLE": "[Bug] ignored",
+                    "ISSUE_BODY": "",
+                }
+            ),
+            set(),
+        )
+
+        with tempfile.TemporaryDirectory() as tmp:
+            tmp_path = pathlib.Path(tmp)
+            calls_log = tmp_path / "calls.log"
+            post_body = tmp_path / "post.json"
+            fake_gh = tmp_path / "gh"
+            fake_gh.write_text(
+                "#!/bin/sh\n"
+                f'printf "%s\\n" "$*" >> "{calls_log}"\n'
+                'case "$*" in\n'
+                '  *"--method POST"*) '
+                f'cat > "{post_body}" ;;\n'
+                '  *"/pulls/412/files"*) '
+                'printf "%s\\n" ".github/workflows/ci.yml" ;;\n'
+                '  *"/pulls/412"*) '
+                'printf "%s\\n" \'{"title":"fix(cli): api crash",'
+                '"body":"","additions":5,"deletions":2,'
+                '"changed_files":1,"head":{"ref":"deps/ci-fix"}}\' ;;\n'
+                '  *"/issues/412/labels"*) '
+                "exit 0 ;;\n"
+                "esac\n",
+                encoding="utf-8",
+            )
+            fake_gh.chmod(fake_gh.stat().st_mode | stat.S_IXUSR)
+            path_env = os.environ.get("PATH", "")
+            env = {
+                **os.environ,
+                "PATH": f"{tmp}:{path_env}",
+                "GITHUB_REPOSITORY": "google/stellar-engine",
+                "EVENT_NAME": "workflow_run",
+                "PR_NUMBER": "412",
+                "DRY_RUN": "0",
+                "PR_TITLE": "feat(modules): ignored",
+                "PR_BODY": "ignored",
+                "PR_CHANGED_FILE_PATHS_OVERRIDE": "",
+                "EXISTING_LABELS_OVERRIDE": "Priority - High",
+            }
+            subprocess.run(
+                ["bash", "-e", "-o", "pipefail", "-c", run_script],
+                env=env,
+                capture_output=True,
+                check=True,
+                text=True,
+            )
+            calls = calls_log.read_text(encoding="utf-8").splitlines()
+            self.assertIn("api repos/google/stellar-engine/pulls/412", calls)
+            self.assertTrue(
+                any("pulls/412/files?per_page=100" in call for call in calls)
+            )
+            self.assertTrue(
+                any("issues/412/labels?per_page=100" in call for call in calls)
+            )
+            self.assertEqual(
+                json.loads(post_body.read_text(encoding="utf-8")),
+                {
+                    "labels": [
+                        "Bug",
+                        "Dependencies - GitHub Actions",
+                        "Level of Effort - Low",
+                        "Priority - Medium",
+                        "Scope - Fast",
+                    ]
+                },
+            )
 
 
 if __name__ == "__main__":
