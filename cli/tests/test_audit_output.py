@@ -81,7 +81,8 @@ def test_json_schema_keys():
         "inventory",
     ]
     for section in document["collectors"].values():
-        assert set(section) == {"status", "errors", "notes", "data"}
+        assert set(section) == {"status", "errors", "warnings", "notes", "data"}
+    assert "warnings" in document["summary"]
     for finding in document["findings"]:
         assert set(finding) == {
             "collector",
@@ -213,9 +214,53 @@ def test_render_markdown_escapes_resource_and_includes_warning_notes():
     assert "| low | `vpc_sc.test` | `projects/a\\|b c` | msg\\|pipe line |" in (
         markdown
     )
-    assert "## Notes" in markdown
+    assert "## Warnings" in markdown
     assert "- vpc-sc: Warning: API disabled on quota project" in markdown
+    assert "## Notes" in markdown
+    assert "- vpc-sc: Checked all perimeters." in markdown
     buffer = io.StringIO()
     console = rich_console.Console(file=buffer, width=200, color_system=None)
     output.render_table(console, document)
     assert "warning" in buffer.getvalue()
+
+
+def test_render_table_escapes_rich_markup_in_cloud_strings():
+    report = model.Report(
+        generated_at="2026-12-01T00:00:00Z",
+        scope=model.Scope(
+            org_id=audit_fakes.ORG_ID,
+            roots=(audit_fakes.ORG,),
+            projects=(),
+            collectors=("iam-deny",),
+            aw_locations=("us",),
+            constraints=(),
+            build_locations=("global",),
+            log_days=7,
+        ),
+        results=[
+            model.CollectorResult(
+                name="iam-deny",
+                findings=[
+                    model.Finding(
+                        rule="iam_deny.actor.not_excepted",
+                        severity=model.Severity.MEDIUM,
+                        resource="policies/[/red]p1",
+                        message="CEL expression resource.tags[/red] failed",
+                    )
+                ],
+                errors=["entries.list [/red]view: bad [/bold]"],
+                warnings=["Warning: truncated [/red] log"],
+                notes=["Verify condition resource.matchTag([/red])"],
+            )
+        ],
+    )
+    document, _ = output.prepare(
+        report.to_dict(), redact.Redactor(emails=False, key=KEY)
+    )
+    buffer = io.StringIO()
+    console = rich_console.Console(file=buffer, width=240, color_system=None)
+    output.render_table(console, document)
+    rendered = buffer.getvalue()
+    assert "[/red]" in rendered
+    assert "resource.tags[/red]" in rendered
+    assert "resource.matchTag([/red])" in rendered

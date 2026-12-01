@@ -211,19 +211,24 @@ def _visit_root(
 
 def _children(
     ctx: Context, folder: Folder
-) -> tuple[list[audit_api.Json], list[audit_api.Json], Partial]:
+) -> tuple[list[audit_api.Json], list[audit_api.Json], Partial, bool]:
     partial = Partial()
     folders: list[audit_api.Json] = []
     projects: list[audit_api.Json] = []
+    succeeded = False
     try:
         folders = ctx.api.list_folders(folder.name)
     except api.CloudError as error:
         partial.error("folders.list", folder.name, error)
+    else:
+        succeeded = True
     try:
         projects = ctx.api.list_projects(folder.name)
     except api.CloudError as error:
         partial.error("projects.list", folder.name, error)
-    return folders, projects, partial
+    else:
+        succeeded = True
+    return folders, projects, partial, succeeded
 
 
 def walk(ctx: Context) -> model.CollectorResult:
@@ -238,11 +243,14 @@ def walk(ctx: Context) -> model.CollectorResult:
     result = model.CollectorResult(HIERARCHY)
     seen_folders: set[str] = set()
     seen_projects: set[str] = set()
-    level = [
-        folder
-        for root in ctx.options.roots
-        if (folder := _visit_root(ctx, root, result)) is not None
-    ]
+    any_read_ok = False
+    level: list[Folder] = []
+    for root in ctx.options.roots:
+        folder = _visit_root(ctx, root, result)
+        if folder is not None:
+            if not root.startswith("organizations/"):
+                any_read_ok = True
+            level.append(folder)
     while level:
         ctx.folders.extend(f for f in level if f.name not in seen_folders)
         seen_folders.update(f.name for f in level)
@@ -253,7 +261,9 @@ def walk(ctx: Context) -> model.CollectorResult:
             ctx.options.workers,
         )
         for folder, read in zip(level, reads, strict=True):
-            child_folders, child_projects, partial = read.data
+            child_folders, child_projects, partial, succeeded = read.data
+            if succeeded:
+                any_read_ok = True
             partial.merge_into(result)
             for doc in child_projects:
                 project = _project(doc)
@@ -265,7 +275,7 @@ def walk(ctx: Context) -> model.CollectorResult:
                 if not name or name in seen_folders:
                     continue
                 if folder.depth + 1 > ctx.options.max_depth:
-                    result.notes.append(
+                    result.warning(
                         f"Stopped at {folder.name}: --max-depth "
                         f"{ctx.options.max_depth} reached."
                     )
@@ -279,7 +289,9 @@ def walk(ctx: Context) -> model.CollectorResult:
                     )
                 )
         level = next_level
-    _add_explicit_projects(ctx, result, seen_projects)
+    if _add_explicit_projects(ctx, result, seen_projects):
+        any_read_ok = True
+    result.read_succeeded = any_read_ok
     result.data = {
         "roots": list(ctx.options.roots),
         "folders": [
@@ -306,7 +318,8 @@ def walk(ctx: Context) -> model.CollectorResult:
 
 def _add_explicit_projects(
     ctx: Context, result: model.CollectorResult, seen: set[str]
-) -> None:
+) -> bool:
+    succeeded = False
     for project_id in ctx.options.projects:
         if project_id in seen:
             ctx.projects = [
@@ -329,8 +342,10 @@ def _add_explicit_projects(
                 api.CloudError("not found"),
             )
             continue
+        succeeded = True
         seen.add(project.project_id)
         ctx.projects.append(project)
+    return succeeded
 
 
 def load_services(ctx: Context, result: model.CollectorResult) -> None:
@@ -351,4 +366,6 @@ def load_services(ctx: Context, result: model.CollectorResult) -> None:
     reads = fan_out(ctx.projects, task, ctx.options.workers)
     for project, read in zip(ctx.projects, reads, strict=True):
         read.merge_into(result)
+        if read.data is not None:
+            result.read_succeeded = True
         ctx.services[project.project_id] = read.data

@@ -88,13 +88,17 @@ def _checked(name: str) -> str:
 
 def _denied_from_body(body: Any, fallback: str) -> api.CloudError:
     """Converts a REST 401 or 403 body into a facade error."""
-    error = (body or {}).get("error", {}) if isinstance(body, dict) else {}
-    for detail in error.get("details", []) or []:
+    raw_error = body.get("error") if isinstance(body, dict) else None
+    error = raw_error if isinstance(raw_error, dict) else {}
+    for detail in error.get("details") or []:
+        if not isinstance(detail, dict):
+            continue
         if detail.get("reason") == "SERVICE_DISABLED":
-            metadata = detail.get("metadata", {})
+            metadata = detail.get("metadata") or {}
+            consumer = metadata.get("consumer") or "unknown"
             return api.ApiDisabledError(
-                metadata.get("service", "unknown"),
-                metadata.get("consumer", "unknown").removeprefix("projects/"),
+                str(metadata.get("service") or "unknown"),
+                str(consumer).removeprefix("projects/"),
             )
     return api.AccessDeniedError(error.get("message") or fallback)
 
@@ -130,6 +134,8 @@ def _grpc[T](method: Callable[..., T]) -> Callable[..., T]:
     def wrapper(*args: Any, **kwargs: Any) -> T:
         try:
             return method(*args, **kwargs)
+        except auth_exceptions.RefreshError as error:
+            raise api.CredentialsError(str(error)) from error
         except api_exceptions.GoogleAPICallError as error:
             raise _grpc_error(error) from error
 
@@ -362,14 +368,18 @@ class LiveAuditApi:
         url: str,
         params: Mapping[str, Any] | None = None,
         body: Any = None,
+        *,
+        allow_not_found: bool = False,
     ) -> Any:
         try:
             response = self._session.request(
                 method, url, params=params, json=body, timeout=_TIMEOUT_SECONDS
             )
+        except auth_exceptions.RefreshError as error:
+            raise api.CredentialsError(str(error)) from error
         except requests.RequestException as error:
             raise api.CloudError(f"{type(error).__name__} for {url}") from error
-        if response.status_code == _HTTP_NOT_FOUND:
+        if allow_not_found and response.status_code == _HTTP_NOT_FOUND:
             return None
         try:
             payload = response.json()
@@ -380,14 +390,26 @@ class LiveAuditApi:
         if not response.ok:
             message = ""
             if isinstance(payload, dict):
-                message = str((payload.get("error") or {}).get("message", ""))
+                raw_error = payload.get("error")
+                if isinstance(raw_error, dict):
+                    message = str(raw_error.get("message", ""))
+                elif raw_error is not None:
+                    message = str(raw_error)
             raise api.CloudError(
                 f"HTTP {response.status_code} from {url}: {message[:200]}"
             )
         return payload if payload is not None else {}
 
-    def _get(self, url: str, params: Mapping[str, Any] | None = None) -> Any:
-        return self._request("GET", url, params=params)
+    def _get(
+        self,
+        url: str,
+        params: Mapping[str, Any] | None = None,
+        *,
+        allow_not_found: bool = False,
+    ) -> Any:
+        return self._request(
+            "GET", url, params=params, allow_not_found=allow_not_found
+        )
 
     def _pages(
         self,
@@ -400,8 +422,6 @@ class LiveAuditApi:
         query = dict(params or {})
         for _ in range(_MAX_PAGES):
             data = self._get(url, query)
-            if data is None:
-                break
             items.extend(data.get(key) or [])
             token = data.get("nextPageToken")
             if not token or (limit is not None and len(items) >= limit):
@@ -414,13 +434,45 @@ class LiveAuditApi:
             )
         return items if limit is None else items[:limit]
 
+    def _grpc_collect(
+        self,
+        pager: Any,
+        items_attr: str,
+        label: str,
+        *,
+        page_size: int = _PAGE_SIZE,
+    ) -> list[Any]:
+        if hasattr(pager, "pages"):
+            items: list[Any] = []
+            for page_index, page in enumerate(pager.pages, start=1):
+                items.extend(getattr(page, items_attr, ()))
+                if page_index >= _MAX_PAGES:
+                    if getattr(page, "next_page_token", ""):
+                        self._record_warning(
+                            f"gRPC pagination stopped after {_MAX_PAGES} pages "
+                            f"from {label}; results may be incomplete."
+                        )
+                    break
+            return items
+        max_items = _MAX_PAGES * page_size
+        items = []
+        for item in pager:
+            if len(items) >= max_items:
+                self._record_warning(
+                    f"gRPC pagination stopped after {_MAX_PAGES} pages "
+                    f"from {label}; results may be incomplete."
+                )
+                break
+            items.append(item)
+        return items
+
     # Resource Manager.
 
     def get_folder(self, name: str) -> audit_api.Json | None:
         """See `AuditApi.get_folder`."""
         if self._use_grpc:
             return self._grpc_get_folder(_checked(name))
-        return self._get(f"{_CRM}/{_checked(name)}")
+        return self._get(f"{_CRM}/{_checked(name)}", allow_not_found=True)
 
     @_grpc
     def _grpc_get_folder(self, name: str) -> audit_api.Json | None:
@@ -443,7 +495,13 @@ class LiveAuditApi:
     @_grpc
     def _grpc_list_folders(self, parent: str) -> list[audit_api.Json]:
         client = self._client("folders", resourcemanager_v3.FoldersClient)
-        return [_to_json(f) for f in client.list_folders(parent=parent)]
+        pager = client.list_folders(parent=parent)
+        return [
+            _to_json(f)
+            for f in self._grpc_collect(
+                pager, "folders", f"folders.list({parent})"
+            )
+        ]
 
     def list_projects(self, parent: str) -> list[audit_api.Json]:
         """See `AuditApi.list_projects`."""
@@ -458,14 +516,20 @@ class LiveAuditApi:
     @_grpc
     def _grpc_list_projects(self, parent: str) -> list[audit_api.Json]:
         client = self._client("projects", resourcemanager_v3.ProjectsClient)
-        return [_to_json(p) for p in client.list_projects(parent=parent)]
+        pager = client.list_projects(parent=parent)
+        return [
+            _to_json(p)
+            for p in self._grpc_collect(
+                pager, "projects", f"projects.list({parent})"
+            )
+        ]
 
     def get_project(self, project: str) -> audit_api.Json | None:
         """See `AuditApi.get_project`."""
         name = f"projects/{_checked(project)}"
         if self._use_grpc:
             return self._grpc_get_project(name)
-        return self._get(f"{_CRM}/{name}")
+        return self._get(f"{_CRM}/{name}", allow_not_found=True)
 
     @_grpc
     def _grpc_get_project(self, name: str) -> audit_api.Json | None:
@@ -484,7 +548,12 @@ class LiveAuditApi:
         name = f"{_checked(resource)}/policies/{_checked(constraint)}"
         if self._use_grpc:
             return self._grpc_effective_policy(name)
-        return self._get(f"{_ORGPOLICY}/{name}:getEffectivePolicy") or {}
+        return (
+            self._get(
+                f"{_ORGPOLICY}/{name}:getEffectivePolicy", allow_not_found=True
+            )
+            or {}
+        )
 
     @_grpc
     def _grpc_effective_policy(self, name: str) -> audit_api.Json:
@@ -501,7 +570,7 @@ class LiveAuditApi:
         name = f"{_checked(resource)}/policies/{_checked(constraint)}"
         if self._use_grpc:
             return self._grpc_own_policy(name)
-        return self._get(f"{_ORGPOLICY}/{name}")
+        return self._get(f"{_ORGPOLICY}/{name}", allow_not_found=True)
 
     @_grpc
     def _grpc_own_policy(self, name: str) -> audit_api.Json | None:
@@ -524,7 +593,9 @@ class LiveAuditApi:
             {"filter": "state:ENABLED", "pageSize": 200},
         )
         return sorted(
-            str((s.get("config") or {}).get("name", "")) for s in services
+            str(name)
+            for s in services
+            if (name := (s.get("config") or {}).get("name"))
         )
 
     @_grpc
@@ -539,7 +610,14 @@ class LiveAuditApi:
                 "page_size": 200,
             }
         )
-        return sorted(service.config.name for service in pager)
+        services = self._grpc_collect(
+            pager, "services", f"services.list({parent})", page_size=200
+        )
+        return sorted(
+            str(name)
+            for service in services
+            if (name := getattr(getattr(service, "config", None), "name", ""))
+        )
 
     # Assured Workloads, which serves each location on its own host.
 
@@ -575,7 +653,10 @@ class LiveAuditApi:
         return self._pages(
             f"{host}/{_checked(workload)}/violations",
             "violations",
-            {"pageSize": min(limit, _PAGE_SIZE)},
+            {
+                "filter": "state=UNRESOLVED OR state=EXCEPTION",
+                "pageSize": min(limit, _PAGE_SIZE),
+            },
             limit=limit,
         )
 
@@ -601,7 +682,7 @@ class LiveAuditApi:
 
     def get_deny_policy(self, name: str) -> audit_api.Json | None:
         """See `AuditApi.get_deny_policy`."""
-        return self._get(f"{_IAM_V2}/{_checked(name)}")
+        return self._get(f"{_IAM_V2}/{_checked(name)}", allow_not_found=True)
 
     # Cloud Logging.
 
@@ -626,8 +707,6 @@ class LiveAuditApi:
         entries: list[audit_api.Json] = []
         for _ in range(_MAX_PAGES):
             data = self._request("POST", f"{_LOGGING}/entries:list", body=body)
-            if data is None:
-                break
             entries.extend(data.get("entries") or [])
             token = data.get("nextPageToken")
             if not token or len(entries) >= limit:

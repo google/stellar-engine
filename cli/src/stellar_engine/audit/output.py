@@ -29,6 +29,7 @@ import stat
 from typing import Any
 
 from rich import console as rich_console
+from rich import markup as rich_markup
 from rich import table as rich_table
 
 from stellar_engine.audit import redact
@@ -76,10 +77,10 @@ def render_table(
     for name, section in document["collectors"].items():
         style = _STATUS_STYLE.get(section["status"], "")
         status.add_row(
-            name,
+            rich_markup.escape(name),
             f"[{style}]{section['status']}[/{style}]"
             if style
-            else section["status"],
+            else rich_markup.escape(str(section["status"])),
             str(sum(1 for f in document["findings"] if f["collector"] == name)),
             str(len(section["errors"])),
         )
@@ -94,25 +95,41 @@ def render_table(
             style = _SEVERITY_STYLE[finding["severity"]]
             findings.add_row(
                 f"[{style}]{finding['severity']}[/{style}]",
-                finding["rule"],
-                finding["resource"],
-                finding["message"],
+                rich_markup.escape(str(finding["rule"])),
+                rich_markup.escape(str(finding["resource"])),
+                rich_markup.escape(str(finding["message"])),
             )
         console.print(findings)
     for name, section in document["collectors"].items():
+        safe_name = rich_markup.escape(name)
         for line in section["errors"]:
-            console.print(f"[red]error[/red] {name}: {line}", markup=True)
+            console.print(
+                f"[red]error[/red] {safe_name}: {rich_markup.escape(line)}",
+                markup=True,
+            )
+        for line in section.get("warnings", []):
+            console.print(
+                f"[yellow]warning[/yellow] {safe_name}: "
+                f"{rich_markup.escape(line)}",
+                markup=True,
+            )
         for line in section["notes"]:
             if line.startswith("Warning:"):
                 console.print(
-                    f"[yellow]warning[/yellow] {name}: {line}", markup=True
+                    f"[yellow]warning[/yellow] {safe_name}: "
+                    f"{rich_markup.escape(line)}",
+                    markup=True,
                 )
             else:
-                console.print(f"[dim]note[/dim] {name}: {line}", markup=True)
+                console.print(
+                    f"[dim]note[/dim] {safe_name}: {rich_markup.escape(line)}",
+                    markup=True,
+                )
     summary = document["summary"]
     console.print(
         f"{summary['high']} high, {summary['medium']} medium, "
-        f"{summary['low']} low, {summary['errors']} errors."
+        f"{summary['low']} low, {summary.get('warnings', 0)} warnings, "
+        f"{summary['errors']} errors."
     )
 
 
@@ -131,6 +148,7 @@ def render_markdown(document: dict[str, Any]) -> str:
             f"- Findings: {summary['high']} high, {summary['medium']} medium, "
             f"{summary['low']} low"
         ),
+        f"- Warnings: {summary.get('warnings', 0)}",
         f"- Read errors: {summary['errors']}",
         f"- Exit code: {document['exit_code']}",
         "",
@@ -165,6 +183,13 @@ def render_markdown(document: dict[str, Any]) -> str:
     ]
     if errors:
         lines.extend(["", "## Read errors", "", *errors])
+    warnings = [
+        f"- {name}: {line}"
+        for name, section in document["collectors"].items()
+        for line in section.get("warnings", [])
+    ]
+    if warnings:
+        lines.extend(["", "## Warnings", "", *warnings])
     notes = [
         f"- {name}: {line}"
         for name, section in document["collectors"].items()

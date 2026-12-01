@@ -98,3 +98,22 @@ def test_apply_redacts_keys_and_nested_lists():
     (key,) = redacted
     assert key.startswith("user-")
     assert redacted[key] == [{"note": redact.REDACTED}]
+
+
+def test_group_prefix_requires_left_boundary():
+    redactor = redact.Redactor(emails=True, key=KEY)
+    text = redactor.text(
+        "subgroup:alice@example.com foo/group/bob@example.com "
+        "group:admins@example.com deleted:group:old@example.com "
+        "principalSet://goog/group/ops@example.com"
+    )
+    assert "alice@example.com" not in text
+    assert "bob@example.com" not in text
+    assert "group:admins@example.com" in text
+    assert "deleted:group:old@example.com" in text
+    assert "principalSet://goog/group/ops@example.com" in text
+    redactor.verify(text)
+    with pytest.raises(redact.RedactionError, match="email"):
+        redactor.verify("subgroup:alice@example.com")
+    with pytest.raises(redact.RedactionError, match="email"):
+        redactor.verify("foo/group/alice@example.com")

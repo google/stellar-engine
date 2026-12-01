@@ -53,7 +53,8 @@ _SECRET_PATTERNS = (
     re.compile(r"\beyJ[A-Za-z0-9_\-]+\.eyJ[A-Za-z0-9_\-]+\.[A-Za-z0-9_\-]+"),
 )
 _EMAIL = re.compile(
-    r"(?P<prefix>group:|/group/|deleted:group:)?"
+    r"(?P<prefix>(?:(?<![A-Za-z0-9._%+-])(?:deleted:)?group:|"
+    r"(?<=principalSet://goog)/group/))?"
     r"(?P<local>[A-Za-z0-9._%+\-]+)@(?P<domain>[A-Za-z0-9\-]+(?:\.[A-Za-z0-9\-]+)+)"
 )
 _HASHED_LOCAL = re.compile(r"^user-[0-9a-f]{12}$")

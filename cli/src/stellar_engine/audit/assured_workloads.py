@@ -28,6 +28,7 @@ from stellar_engine.gcp import api
 
 NAME = "assured-workloads"
 RULE_VIOLATION = "aw.violation.unresolved"
+RULE_VIOLATION_EXCEPTION = "aw.violation.exception"
 RULE_UPDATE = "aw.update.available"
 _OPS_DOC = "docs/assured-workloads-operations.md"
 
@@ -35,22 +36,22 @@ _OPS_DOC = "docs/assured-workloads-operations.md"
 def _workload_summary(doc: audit_api.Json, location: str) -> dict:
     status = doc.get("complianceStatus") or {}
     return {
-        "name": doc.get("name", ""),
-        "display_name": doc.get("displayName", ""),
+        "name": str(doc.get("name") or ""),
+        "display_name": str(doc.get("displayName") or ""),
         "location": location,
-        "compliance_regime": doc.get("complianceRegime", ""),
-        "partner": doc.get("partner", ""),
+        "compliance_regime": str(doc.get("complianceRegime") or ""),
+        "partner": str(doc.get("partner") or ""),
         "resources": [
             {
-                "resource_id": str(r.get("resourceId", "")),
-                "resource_type": r.get("resourceType", ""),
+                "resource_id": str(r.get("resourceId") or ""),
+                "resource_type": str(r.get("resourceType") or ""),
             }
             for r in doc.get("resources") or []
         ],
         "resource_settings": [
             {
-                "resource_type": s.get("resourceType", ""),
-                "display_name": s.get("displayName", ""),
+                "resource_type": str(s.get("resourceType") or ""),
+                "display_name": str(s.get("displayName") or ""),
             }
             for s in doc.get("resourceSettings") or []
         ],
@@ -72,26 +73,31 @@ def _workload_summary(doc: audit_api.Json, location: str) -> dict:
 
 def _violation_summary(doc: audit_api.Json) -> dict:
     return {
-        "name": doc.get("name", ""),
-        "state": doc.get("state", ""),
-        "category": doc.get("category", ""),
-        "violation_type": doc.get("violationType", ""),
-        "constraint": doc.get("orgPolicyConstraint", ""),
-        "non_compliant_org_policy": doc.get("nonCompliantOrgPolicy", ""),
-        "resource_name": doc.get("resourceName", ""),
-        "resource_type": doc.get("resourceType", ""),
-        "parent_violation": doc.get("associatedOrgPolicyViolationId", ""),
+        "name": str(doc.get("name") or ""),
+        "state": str(doc.get("state") or ""),
+        "category": str(doc.get("category") or ""),
+        "violation_type": str(doc.get("violationType") or ""),
+        "constraint": str(doc.get("orgPolicyConstraint") or ""),
+        "non_compliant_org_policy": str(doc.get("nonCompliantOrgPolicy") or ""),
+        "resource_name": str(doc.get("resourceName") or ""),
+        "resource_type": str(doc.get("resourceType") or ""),
+        "parent_violation": str(
+            doc.get("associatedOrgPolicyViolationId") or ""
+        ),
         "acknowledged": bool(doc.get("acknowledged")),
-        "begin_time": doc.get("beginTime", ""),
+        "begin_time": str(doc.get("beginTime") or ""),
     }
 
 
 def _violation_findings(
     workload: str, violations: list[dict]
 ) -> list[model.Finding]:
-    groups: dict[tuple[str, str], list[dict]] = collections.defaultdict(list)
+    groups: dict[tuple[str, str, str], list[dict]] = collections.defaultdict(
+        list
+    )
     for violation in violations:
-        if violation["state"] != "UNRESOLVED":
+        state = violation["state"]
+        if state not in ("UNRESOLVED", "EXCEPTION"):
             continue
         subject = (
             violation["non_compliant_org_policy"]
@@ -99,9 +105,29 @@ def _violation_findings(
             or violation["resource_type"]
             or "unknown"
         )
-        groups[(violation["category"] or "unknown", subject)].append(violation)
+        groups[(state, violation["category"] or "unknown", subject)].append(
+            violation
+        )
     findings = []
-    for (category, subject), group in sorted(groups.items()):
+    for (state, category, subject), group in sorted(groups.items()):
+        if state == "EXCEPTION":
+            findings.append(
+                model.Finding(
+                    rule=RULE_VIOLATION_EXCEPTION,
+                    severity=model.Severity.LOW,
+                    resource=workload,
+                    message=(
+                        f"{len(group)} excepted {category} violations on "
+                        f"{subject} (state EXCEPTION)."
+                    ),
+                    remediation=(
+                        "Review active Assured Workloads violation exceptions "
+                        "to confirm they remain justified and time-bounded; "
+                        f"see {_OPS_DOC}."
+                    ),
+                )
+            )
+            continue
         unacknowledged = [v for v in group if not v["acknowledged"]]
         findings.append(
             model.Finding(
@@ -130,13 +156,15 @@ def _update_summary(doc: audit_api.Json) -> dict:
     suggested = details.get("suggestedPolicy") or {}
     applied = details.get("appliedPolicy") or {}
     return {
-        "name": doc.get("name", ""),
-        "state": doc.get("state", ""),
-        "create_time": doc.get("createTime", ""),
-        "constraint": suggested.get("constraint")
-        or applied.get("constraint")
-        or "",
-        "resource": suggested.get("resource") or applied.get("resource") or "",
+        "name": str(doc.get("name") or ""),
+        "state": str(doc.get("state") or ""),
+        "create_time": str(doc.get("createTime") or ""),
+        "constraint": str(
+            suggested.get("constraint") or applied.get("constraint") or ""
+        ),
+        "resource": str(
+            suggested.get("resource") or applied.get("resource") or ""
+        ),
     }
 
 

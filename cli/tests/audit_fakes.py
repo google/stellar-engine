@@ -380,6 +380,7 @@ class FakeAuditApi:
         ] = ["principalSet://goog/group/admins@example.com"]
         perimeter = self.state["perimeters"]["accessPolicies/9"][0]
         perimeter["useExplicitDryRunSpec"] = False
+        perimeter["status"]["resources"] = ["projects/3000", "projects/3001"]
         perimeter["status"]["ingressPolicies"] = []
         self.state["triggers"][(TENANT_PROJECT, "global")] = []
         for provider in self.state["providers"][POOL]:

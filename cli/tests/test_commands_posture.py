@@ -402,3 +402,48 @@ def test_audit_without_env_records_default_location_notes(
         "global, us-east4" in note
         for note in document["collectors"]["inventory"]["notes"]
     )
+
+
+def test_refresh_error_during_run_exits_two(cli_runner, fake_audit):
+    fake_audit.errors["list_workloads"] = api.CredentialsError(
+        "Reauthentication is needed."
+    )
+    outcome = cli_runner.invoke(cli.app, [*BASE, "--format", "json"])
+    assert outcome.exit_code == 2
+    assert "Reauthentication" in outcome.output
+
+
+def test_constraint_accepts_and_normalizes_constraints_prefix(
+    cli_runner, fake_audit
+):
+    fake_audit.clean()
+    outcome = cli_runner.invoke(
+        cli.app,
+        [
+            *BASE,
+            "--collector",
+            "org-policy",
+            "--constraint",
+            "constraints/gcp.restrictServiceUsage",
+            "--format",
+            "json",
+        ],
+    )
+    assert outcome.exit_code == 0, outcome.output
+    document = json.loads(outcome.stdout)
+    assert document["scope"]["constraints"] == ["gcp.restrictServiceUsage"]
+
+
+def test_empty_stellar_prefix_does_not_fail_on_mismatched_current(
+    cli_runner, fake_audit, isolated_home, monkeypatch
+):
+    fake_audit.clean()
+    _write_answers(isolated_home, prefix="abc", org_id="111111111111")
+    paths.Home(isolated_home).set_current("abc")
+    monkeypatch.setenv("STELLAR_PREFIX", "")
+    outcome = cli_runner.invoke(
+        cli.app, [*BASE, "--collector", "vpc-sc", "--format", "json"]
+    )
+    assert outcome.exit_code == 0, outcome.output
+    document = json.loads(outcome.stdout)
+    assert document["scope"]["org_id"] == audit_fakes.ORG_ID

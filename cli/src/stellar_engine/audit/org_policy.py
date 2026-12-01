@@ -35,6 +35,25 @@ _SUPPORTED_SERVICES_URL = (
     "https://cloud.google.com/organization-policy/reference/"
     "services-that-support-restricting-service-usage"
 )
+# Services documented in docs/guardrails-rubric-and-test-plan.md as not
+# governed by constraints/gcp.restrictServiceUsage.
+DEFAULT_UNGOVERNED_SERVICES: frozenset[str] = frozenset(
+    {
+        "billingbudgets.googleapis.com",
+        "cloudasset.googleapis.com",
+        "cloudbilling.googleapis.com",
+        "cloudquotas.googleapis.com",
+        "cloudresourcemanager.googleapis.com",
+        "essentialcontacts.googleapis.com",
+        "iam.googleapis.com",
+        "iamcredentials.googleapis.com",
+        "logging.googleapis.com",
+        "monitoring.googleapis.com",
+        "servicenetworking.googleapis.com",
+        "serviceusage.googleapis.com",
+        "sts.googleapis.com",
+    }
+)
 
 
 @dataclasses.dataclass(frozen=True)
@@ -150,7 +169,12 @@ def _read_node(
             entry["sets_own_restrict_service_usage"] = own is not None
     if project_id is not None and rsu is not None:
         _compare_services(ctx, resource, project_id, rsu, entry, partial)
-    partial.data = entry
+    if (
+        constraints
+        or "sets_own_restrict_service_usage" in entry
+        or "enabled_services" in entry
+    ):
+        partial.data = entry
     return partial
 
 
@@ -175,7 +199,7 @@ def _compare_services(
             "conditional rules, so the comparison was skipped."
         )
         return
-    ignored = set(ctx.options.ignore_services)
+    ignored = DEFAULT_UNGOVERNED_SERVICES | set(ctx.options.ignore_services)
     disallowed = sorted(
         service
         for service in enabled

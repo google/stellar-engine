@@ -107,12 +107,18 @@ class CollectorResult:
     errors: list[str] = dataclasses.field(default_factory=list)
     warnings: list[str] = dataclasses.field(default_factory=list)
     notes: list[str] = dataclasses.field(default_factory=list)
+    read_succeeded: bool | None = None
 
     @property
     def status(self) -> Status:
         """Derives the status from errors, warnings, and data."""
         if self.errors:
-            return Status.PARTIAL if _has_content(self.data) else Status.ERROR
+            has_data = (
+                self.read_succeeded
+                if self.read_succeeded is not None
+                else _has_content(self.data)
+            )
+            return Status.PARTIAL if has_data else Status.ERROR
         if self.warnings:
             return Status.WARNING
         return Status.OK
@@ -201,10 +207,13 @@ class Report:
         return EXIT_CLEAN
 
     def summary(self) -> dict[str, int]:
-        """Returns finding counts by severity plus the error count."""
+        """Returns finding counts by severity plus warning and error counts."""
         counts = {severity.value: 0 for severity in Severity}
         for finding in self.findings:
             counts[finding.severity.value] += 1
+        counts["warnings"] = sum(
+            len(result.warnings) for result in self.results
+        )
         counts["errors"] = sum(len(result.errors) for result in self.results)
         return counts
 
@@ -247,7 +256,8 @@ class Report:
                 result.name: {
                     "status": result.status.value,
                     "errors": list(result.errors),
-                    "notes": [*result.warnings, *result.notes],
+                    "warnings": list(result.warnings),
+                    "notes": list(result.notes),
                     "data": result.data,
                 }
                 for result in self.results

@@ -97,6 +97,8 @@
           'Queried Assured Workloads locations: us, us-east4; pass --aw-location to check other locations.',
         ]),
         'status': 'ok',
+        'warnings': list([
+        ]),
       }),
       'hierarchy': dict({
         'data': dict({
@@ -143,6 +145,8 @@
         'notes': list([
         ]),
         'status': 'ok',
+        'warnings': list([
+        ]),
       }),
       'iam-deny': dict({
         'data': dict({
@@ -249,6 +253,8 @@
           "user-3f589d4905a2@example.com made 2 logging.googleapis.com changes on platform-iac; not directly excepted on policies/cloudresourcemanager.googleapis.com%2Forganizations%2F123456789012/denypolicies/platform-logging (conditional: resource.matchTag('x', 'y')). Verify membership in principalSet://goog/group/admins@example.com.",
         ]),
         'status': 'ok',
+        'warnings': list([
+        ]),
       }),
       'inventory': dict({
         'data': dict({
@@ -331,6 +337,8 @@
           'Queried Cloud Build trigger locations: global, us-east4; pass --build-location to check other regions.',
         ]),
         'status': 'ok',
+        'warnings': list([
+        ]),
       }),
       'org-policy': dict({
         'data': dict({
@@ -507,7 +515,6 @@
               }),
               'enabled_not_allowed': list([
                 'bigquery.googleapis.com',
-                'iam.googleapis.com',
               ]),
               'enabled_services': 6,
               'resource': 'projects/tenant-a-prj',
@@ -520,6 +527,8 @@
         'notes': list([
         ]),
         'status': 'ok',
+        'warnings': list([
+        ]),
       }),
       'vpc-sc': dict({
         'data': dict({
@@ -636,6 +645,8 @@
         'notes': list([
         ]),
         'status': 'ok',
+        'warnings': list([
+        ]),
       }),
     }),
     'exit_code': 1,
@@ -666,10 +677,18 @@
       }),
       dict({
         'collector': 'org-policy',
-        'message': '2 enabled services are not allowed by the effective gcp.restrictServiceUsage policy: bigquery.googleapis.com, iam.googleapis.com.',
+        'message': '1 enabled services are not allowed by the effective gcp.restrictServiceUsage policy: bigquery.googleapis.com.',
         'remediation': 'Disable each service or add it to the allowlist; only services on the supported list are governed, see https://cloud.google.com/organization-policy/reference/services-that-support-restricting-service-usage. Pass --ignore-service for a service that the constraint does not govern.',
         'resource': 'projects/tenant-a-prj',
         'rule': 'org_policy.restrict_service_usage.enabled_not_allowed',
+        'severity': 'medium',
+      }),
+      dict({
+        'collector': 'vpc-sc',
+        'message': '1 project(s) are outside enforced VPC Service Controls perimeters: platform-iac.',
+        'remediation': 'Add each regulated project to an enforced service perimeter or confirm it is intentionally excluded.',
+        'resource': 'organizations/123456789012',
+        'rule': 'vpc_sc.project.outside_perimeter',
         'severity': 'medium',
       }),
       dict({
@@ -757,7 +776,8 @@
       'errors': 0,
       'high': 2,
       'low': 4,
-      'medium': 4,
+      'medium': 5,
+      'warnings': 0,
     }),
   })
 # ---
@@ -769,7 +789,8 @@
   - Organization: 123456789012
   - Roots: organizations/123456789012
   - Collectors: assured-workloads, org-policy, iam-deny, vpc-sc, inventory
-  - Findings: 2 high, 4 medium, 4 low
+  - Findings: 2 high, 5 medium, 4 low
+  - Warnings: 0
   - Read errors: 0
   - Exit code: 1
   
@@ -791,7 +812,8 @@
   | high | `aw.violation.unresolved` | `organizations/123456789012/locations/us/workloads/wl-1` | 2 unresolved ORG_POLICY violations on folders/200/policies/gcp.restrictServiceUsage (1 unacknowledged). |
   | high | `vpc_sc.rule.wildcard` | `accessPolicies/9/servicePerimeters/tenants` | The enforced ingress rule 1 allows any identity, any source, any resource. |
   | medium | `aw.update.available` | `organizations/123456789012/locations/us/workloads/wl-1/updates/u1` | Assured Workloads suggests an update to constraints/gcp.restrictServiceUsage on folders/100. |
-  | medium | `org_policy.restrict_service_usage.enabled_not_allowed` | `projects/tenant-a-prj` | 2 enabled services are not allowed by the effective gcp.restrictServiceUsage policy: bigquery.googleapis.com, iam.googleapis.com. |
+  | medium | `org_policy.restrict_service_usage.enabled_not_allowed` | `projects/tenant-a-prj` | 1 enabled services are not allowed by the effective gcp.restrictServiceUsage policy: bigquery.googleapis.com. |
+  | medium | `vpc_sc.project.outside_perimeter` | `organizations/123456789012` | 1 project(s) are outside enforced VPC Service Controls perimeters: platform-iac. |
   | medium | `vpc_sc.violations.enforced` | `projects/platform-iac/locations/us-east4/buckets/_Default/views/_Default` | Enforced perimeters denied 1 requests in the last 7 days. |
   | medium | `wif.provider.no_attribute_condition` | `projects/3001/locations/global/workloadIdentityPools/ci/providers/github` | The provider has no attribute condition, so every identity that the issuer signs tokens for can get a federated token. |
   | low | `cloudbuild.trigger.default_service_account` | `projects/tenant-a-prj/locations/global/triggers/t1` | The trigger sets no service account, so builds run as the project default build identity. |

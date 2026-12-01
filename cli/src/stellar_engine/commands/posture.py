@@ -50,7 +50,7 @@ from stellar_engine.gcp import live
 _NUMERIC = re.compile(r"^[0-9]{1,20}$")
 _PROJECT = re.compile(r"^[a-z][a-z0-9-]{4,28}[a-z0-9]$")
 _LOCATION = re.compile(r"^[a-z0-9-]{1,40}$")
-_CONSTRAINT = re.compile(r"^[A-Za-z][A-Za-z0-9_.]{2,200}$")
+_CONSTRAINT = re.compile(r"^(?:constraints/)?[A-Za-z][A-Za-z0-9_.]{2,200}$")
 _SERVICE = re.compile(r"^[a-z0-9.-]{3,200}$")
 _GCLOUD_TIMEOUT_SECONDS = 5
 
@@ -140,7 +140,7 @@ def _load_audit_answers(
     repo_flag: pathlib.Path | None,
     org_flag: str | None,
 ) -> models.Answers | None:
-    home_obj = _resolve_home(home_flag, repo_flag, require=env_name is not None)
+    home_obj = _resolve_home(home_flag, repo_flag, require=bool(env_name))
     if home_obj is None:
         return None
     selected = env_name or home_obj.current()
@@ -149,7 +149,7 @@ def _load_audit_answers(
     with common.ExitOn(ValueError):
         env_paths = home_obj.env(selected)
     if not env_paths.answers.is_file():
-        if env_name is not None:
+        if env_name:
             common.fail(
                 f"No answers for {selected} at {env_paths.answers}. Run "
                 f"`stellar init --prefix {selected}` first."
@@ -158,7 +158,7 @@ def _load_audit_answers(
     with common.ExitOn(answers_lib.AnswersError):
         answers = answers_lib.load(env_paths.answers)
     if org_flag and answers.organization.id != org_flag:
-        if env_name is not None:
+        if env_name:
             common.fail(
                 f"--org {org_flag} does not match organization "
                 f"{answers.organization.id} in {env_paths.answers}."
@@ -400,7 +400,12 @@ def audit(
         projects=_validated(project, _PROJECT, "--project"),
         aw_locations=_validated(aw_location, _LOCATION, "--aw-location")
         or default_aw,
-        constraints=_validated(constraint, _CONSTRAINT, "--constraint")
+        constraints=tuple(
+            dict.fromkeys(
+                c.removeprefix("constraints/")
+                for c in _validated(constraint, _CONSTRAINT, "--constraint")
+            )
+        )
         or context.DEFAULT_CONSTRAINTS,
         build_locations=_validated(
             build_location, _LOCATION, "--build-location"
@@ -422,11 +427,12 @@ def audit(
     with common.ExitOn(api.CredentialsError, code=model.EXIT_ERRORS):
         _ = cloud.credentials
     err_console = common.console(stderr=True)
-    if output_format is Format.JSON:
-        report = runner.run(cloud, options, list(selected))
-    else:
-        with err_console.status("Collecting audit evidence..."):
+    with common.ExitOn(api.CredentialsError, code=model.EXIT_ERRORS):
+        if output_format is Format.JSON:
             report = runner.run(cloud, options, list(selected))
+        else:
+            with err_console.status("Collecting audit evidence..."):
+                report = runner.run(cloud, options, list(selected))
     redactor = redact.Redactor(
         emails=redact_emails
         if redact_emails is not None

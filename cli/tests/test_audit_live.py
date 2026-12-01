@@ -697,3 +697,168 @@ def test_effective_policy_not_found_parity():
 
     grpc_cloud = _grpc(orgpolicy=_MissingOrgPolicy())
     assert grpc_cloud.effective_policy("folders/1", "gcp.x") == {}
+
+
+def test_denied_from_body_handles_non_dict_error_and_null_consumer():
+    url = "https://accesscontextmanager.googleapis.com/v1/accessPolicies"
+    for body in (
+        {"error": "access_denied"},
+        {"error": None},
+        {"error": {"details": ["bad-detail"]}},
+    ):
+        cloud, _ = _rest({url: [_Response(403, body)]})
+        with pytest.raises(api.AccessDeniedError, match="HTTP 403"):
+            cloud.list_access_policies("9")
+
+    null_consumer = {
+        "error": {
+            "details": [
+                "not-a-dict",
+                {
+                    "reason": "SERVICE_DISABLED",
+                    "metadata": {"service": None, "consumer": None},
+                },
+            ]
+        }
+    }
+    cloud, _ = _rest({url: [_Response(403, null_consumer)]})
+    with pytest.raises(api.ApiDisabledError) as caught:
+        cloud.list_access_policies("9")
+    assert caught.value.service == "unknown"
+    assert caught.value.project == "unknown"
+
+
+def test_refresh_error_translates_to_credentials_error():
+    cloud, session = _rest({})
+    session.raise_error = auth_exceptions.RefreshError("token revoked")
+    with pytest.raises(api.CredentialsError, match="token revoked"):
+        cloud.list_folders("organizations/9")
+
+    grpc_cloud = _grpc(
+        folders=_Folders(error=auth_exceptions.RefreshError("adc expired"))
+    )
+    with pytest.raises(api.CredentialsError, match="adc expired"):
+        grpc_cloud.list_folders("organizations/9")
+
+
+def test_rest_404_raises_on_list_and_log_entries():
+    folders_url = "https://cloudresourcemanager.googleapis.com/v3/folders"
+    logs_url = "https://logging.googleapis.com/v2/entries:list"
+    cloud, _ = _rest(
+        {
+            folders_url: [_Response(404, {"error": {"message": "missing"}})],
+            logs_url: [_Response(404, {"error": {"message": "bad view"}})],
+        }
+    )
+    with pytest.raises(api.CloudError, match="HTTP 404"):
+        cloud.list_folders("organizations/9")
+    with pytest.raises(api.CloudError, match="HTTP 404"):
+        cloud.list_log_entries(["projects/p-123"], "f", limit=10)
+
+
+def test_grpc_pagination_truncation_records_warning(monkeypatch):
+    monkeypatch.setattr(audit_live, "_MAX_PAGES", 1)
+
+    @dataclasses.dataclass
+    class _Page:
+        folders: list = dataclasses.field(default_factory=list)
+        projects: list = dataclasses.field(default_factory=list)
+        services: list = dataclasses.field(default_factory=list)
+        next_page_token: str = ""
+
+    class _PagedResult:
+        def __init__(self, pages):
+            self.pages = iter(pages)
+
+    class _PagedFolders:
+        def list_folders(self, parent):
+            return _PagedResult(
+                [
+                    _Page(
+                        folders=[
+                            resourcemanager_v3.Folder(
+                                name="folders/1", display_name="a"
+                            )
+                        ],
+                        next_page_token="tok2",
+                    ),
+                    _Page(
+                        folders=[
+                            resourcemanager_v3.Folder(
+                                name="folders/2", display_name="b"
+                            )
+                        ]
+                    ),
+                ]
+            )
+
+    class _PagedProjects:
+        def list_projects(self, parent):
+            return _PagedResult(
+                [
+                    _Page(
+                        projects=[
+                            resourcemanager_v3.Project(
+                                name="projects/1", project_id="p-1"
+                            )
+                        ],
+                        next_page_token="tok2",
+                    )
+                ]
+            )
+
+    @dataclasses.dataclass
+    class _Cfg:
+        name: str
+
+    @dataclasses.dataclass
+    class _Svc:
+        config: _Cfg
+
+    class _PagedServices:
+        def list_services(self, request):
+            return _PagedResult(
+                [
+                    _Page(
+                        services=[_Svc(_Cfg("storage.googleapis.com"))],
+                        next_page_token="tok2",
+                    )
+                ]
+            )
+
+    cloud = _grpc(
+        folders=_PagedFolders(),
+        projects=_PagedProjects(),
+        serviceusage=_PagedServices(),
+    )
+    assert len(cloud.list_folders("organizations/9")) == 1
+    assert len(cloud.list_projects("folders/1")) == 1
+    assert cloud.enabled_services("p-1") == ["storage.googleapis.com"]
+    warnings = cloud.consume_warnings()
+    assert len(warnings) == 3
+    assert all("1 pages" in w for w in warnings)
+
+
+def test_enabled_services_filters_empty_and_missing_names():
+    url = "https://serviceusage.googleapis.com/v1/projects/p-123/services"
+    body = {
+        "services": [
+            {"config": {"name": "storage.googleapis.com"}},
+            {"config": {"name": ""}},
+            {"config": {}},
+            {},
+        ]
+    }
+    cloud, _ = _rest({url: [_Response(200, body)]})
+    assert cloud.enabled_services("p-123") == ["storage.googleapis.com"]
+
+
+def test_list_violations_sends_active_state_filter():
+    workload = "organizations/9/locations/us/workloads/w1"
+    url = f"https://us-assuredworkloads.googleapis.com/v1/{workload}/violations"
+    cloud, session = _rest({url: [_Response(200, {"violations": []})]})
+    cloud.list_violations(workload, 50)
+    assert (
+        session.requests[0][2]["filter"]
+        == "state=UNRESOLVED OR state=EXCEPTION"
+    )

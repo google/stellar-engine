@@ -36,9 +36,14 @@ NAME = "vpc-sc"
 RULE_WILDCARD = "vpc_sc.rule.wildcard"
 RULE_DRY_RUN = "vpc_sc.dry_run.differs"
 RULE_NO_SERVICES = "vpc_sc.perimeter.no_restricted_services"
+RULE_OUTSIDE_PERIMETER = "vpc_sc.project.outside_perimeter"
 RULE_VIOLATIONS = "vpc_sc.violations.enforced"
 RULE_DRY_RUN_VIOLATIONS = "vpc_sc.violations.dry_run"
-_ANY_IDENTITY = "ANY_IDENTITY"
+_WILDCARD_IDENTITY_TYPES = {
+    "ANY_IDENTITY": "any identity",
+    "ANY_USER_ACCOUNT": "any user account",
+    "ANY_SERVICE_ACCOUNT": "any service account",
+}
 _AUDIT_TYPE = (
     "type.googleapis.com/google.cloud.audit.VpcServiceControlAuditMetadata"
 )
@@ -50,9 +55,16 @@ def _wildcards(rule: audit_api.Json, direction: str) -> list[str]:
     source = rule.get(f"{direction}From") or {}
     target = rule.get(f"{direction}To") or {}
     parts = []
-    if source.get("identityType") == _ANY_IDENTITY:
-        parts.append("any identity")
-    if any(s.get("accessLevel") == "*" for s in source.get("sources") or []):
+    identity_label = _WILDCARD_IDENTITY_TYPES.get(
+        str(source.get("identityType") or "")
+    )
+    if identity_label:
+        parts.append(identity_label)
+    if any(
+        s.get("accessLevel") == "*" or s.get("resource") == "*"
+        for s in source.get("sources") or []
+        if isinstance(s, dict)
+    ):
         parts.append("any source")
     if "*" in (target.get("resources") or []):
         parts.append("any resource")
@@ -65,9 +77,10 @@ def _wildcards(rule: audit_api.Json, direction: str) -> list[str]:
 
 def _canonical(value: Any) -> Any:
     if isinstance(value, dict):
+        cleaned = {key: _canonical(val) for key, val in sorted(value.items())}
         return {
-            key: _canonical(val)
-            for key, val in sorted(value.items())
+            key: val
+            for key, val in cleaned.items()
             if val not in (None, [], {})
         }
     if isinstance(value, list):
@@ -171,8 +184,13 @@ def _rule_findings(
             parts = _wildcards(rule, direction)
             if not parts:
                 continue
-            broad = "any identity" in parts and (
-                "any source" in parts or "any resource" in parts
+            any_identity = any(
+                part in _WILDCARD_IDENTITY_TYPES.values() for part in parts
+            )
+            broad = any_identity and (
+                "any source" in parts
+                or "any resource" in parts
+                or "any external resource" in parts
             )
             severity = (
                 model.Severity.HIGH
@@ -356,7 +374,7 @@ def _read_buckets(ctx: context.Context, result: model.CollectorResult) -> list:
             if name.endswith(f"/buckets/{iam_deny.DEFAULT_BUCKET}"):
                 location = iam_deny.bucket_location(name)
         if not location:
-            result.notes.append(
+            result.warning(
                 f"{parent}: no _Default log bucket was found; VPC Service "
                 "Controls violation query falls back to the project scope and "
                 "misses entries routed only to a custom log bucket."
@@ -415,13 +433,29 @@ def collect(ctx: context.Context) -> model.CollectorResult:
             }
         )
     result.data = {"access_policies": summaries}
-    if summaries and not result.errors and ctx.projects:
+    if not result.errors and ctx.projects:
         outside = sorted(
             p.project_id
             for p in ctx.projects
             if f"projects/{p.number}" not in protected
         )
         result.data["projects_outside_enforced_perimeters"] = outside
+        if outside:
+            result.findings.append(
+                model.Finding(
+                    rule=RULE_OUTSIDE_PERIMETER,
+                    severity=model.Severity.MEDIUM,
+                    resource=f"organizations/{ctx.options.org_id}",
+                    message=(
+                        f"{len(outside)} project(s) are outside enforced VPC "
+                        f"Service Controls perimeters: {', '.join(outside)}."
+                    ),
+                    remediation=(
+                        "Add each regulated project to an enforced service "
+                        "perimeter or confirm it is intentionally excluded."
+                    ),
+                )
+            )
     if ctx.options.log_days > 0:
         _violations(ctx, _read_buckets(ctx, result), result)
     return result

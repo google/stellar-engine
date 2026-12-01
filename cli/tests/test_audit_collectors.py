@@ -67,7 +67,8 @@ def test_walk_from_folder_roots_and_depth_limit():
     ctx, hierarchy = _ctx(fake, folders=("100",), max_depth=0)
     assert [f.name for f in ctx.folders] == [audit_fakes.TENANTS]
     assert ctx.projects == []
-    assert "--max-depth 0" in hierarchy.notes[0]
+    assert "--max-depth 0" in hierarchy.warnings[0]
+    assert hierarchy.status is model.Status.WARNING
     assert ("get_folder", audit_fakes.TENANTS) in fake.calls
 
 
@@ -151,13 +152,25 @@ def test_org_policy_flags_enabled_services_not_allowed():
     assert _rules(result) == [org_policy.RULE_DISALLOWED]
     finding = result.findings[0]
     assert finding.resource == f"projects/{audit_fakes.TENANT_PROJECT}"
-    assert "bigquery.googleapis.com, iam.googleapis.com" in finding.message
+    assert "bigquery.googleapis.com" in finding.message
+    assert "iam.googleapis.com" not in finding.message
     entries = {e["resource"]: e for e in result.data["resources"]}
     assert entries[audit_fakes.TENANT_A]["sets_own_restrict_service_usage"]
     assert not entries[audit_fakes.TENANTS]["sets_own_restrict_service_usage"]
     assert entries[audit_fakes.TENANTS]["effective"]["gcp.resourceLocations"][
         "allowed_values"
     ] == ["in:us-locations"]
+
+
+def test_org_policy_excludes_all_default_ungoverned_services():
+    assert len(org_policy.DEFAULT_UNGOVERNED_SERVICES) == 13
+    fake = audit_fakes.FakeAuditApi()
+    fake.state["services"][audit_fakes.TENANT_PROJECT] = sorted(
+        org_policy.DEFAULT_UNGOVERNED_SERVICES
+    )
+    ctx, _ = _ctx(fake)
+    result = org_policy.collect(ctx)
+    assert result.findings == []
 
 
 def test_org_policy_ignore_service():
@@ -521,10 +534,17 @@ def test_vpc_sc_wildcards_dry_run_and_outside_projects():
     ctx, _ = _ctx(audit_fakes.FakeAuditApi())
     result = vpc_sc.collect(ctx)
     by_rule = {f.rule: f for f in result.findings}
-    assert set(by_rule) == {vpc_sc.RULE_WILDCARD, vpc_sc.RULE_DRY_RUN}
+    assert set(by_rule) == {
+        vpc_sc.RULE_WILDCARD,
+        vpc_sc.RULE_DRY_RUN,
+        vpc_sc.RULE_OUTSIDE_PERIMETER,
+    }
     wildcard = by_rule[vpc_sc.RULE_WILDCARD]
     assert wildcard.severity is model.Severity.HIGH
     assert "any identity, any source, any resource" in wildcard.message
+    outside = by_rule[vpc_sc.RULE_OUTSIDE_PERIMETER]
+    assert outside.severity is model.Severity.MEDIUM
+    assert audit_fakes.PLATFORM_PROJECT in outside.message
     perimeter = result.data["access_policies"][0]["perimeters"][0]
     assert perimeter["dry_run_diff"] == {
         "restricted_services": {
@@ -724,7 +744,7 @@ def test_vpc_sc_access_policy_error_is_error_status():
     assert result.status is model.Status.ERROR
 
 
-def test_vpc_sc_missing_default_bucket_records_note():
+def test_vpc_sc_missing_default_bucket_records_warning():
     fake = audit_fakes.FakeAuditApi()
     fake.state["buckets"][f"projects/{audit_fakes.PLATFORM_PROJECT}"] = [
         {
@@ -736,7 +756,8 @@ def test_vpc_sc_missing_default_bucket_records_note():
     ]
     ctx, _ = _ctx(fake, projects=(audit_fakes.PLATFORM_PROJECT,), log_days=3)
     result = vpc_sc.collect(ctx)
-    assert any("_Default" in note for note in result.notes)
+    assert result.status is model.Status.WARNING
+    assert any("_Default" in warning for warning in result.warnings)
 
 
 def test_log_and_violation_truncation_warn_for_strict():
@@ -870,3 +891,225 @@ def test_runner_parallel_matches_serial():
 
 def _fixed():
     return datetime.datetime(2026, 12, 1, tzinfo=datetime.UTC)
+
+
+def test_assured_workloads_null_name_and_exception_violations():
+    fake = audit_fakes.FakeAuditApi()
+    fake.state["workloads"]["us"].append({"name": None, "displayName": None})
+    fake.state["violations"][audit_fakes.WORKLOAD].append(
+        {
+            "name": f"{audit_fakes.WORKLOAD}/violations/v4",
+            "state": "EXCEPTION",
+            "category": "ORG_POLICY",
+            "nonCompliantOrgPolicy": (
+                f"{audit_fakes.TENANT_A}/policies/{audit_fakes.RSU}"
+            ),
+        }
+    )
+    ctx = context.Context(api=fake, options=_options(aw_locations=("us",)))
+    result = assured_workloads.collect(ctx)
+    excepted = [
+        f
+        for f in result.findings
+        if f.rule == assured_workloads.RULE_VIOLATION_EXCEPTION
+    ]
+    assert len(excepted) == 1
+    assert excepted[0].severity is model.Severity.LOW
+    assert "state EXCEPTION" in excepted[0].message
+    assert any(w["name"] == "" for w in result.data["workloads"])
+
+
+def test_iam_deny_service_agent_unknown_container_fails_closed():
+    rule = iam_deny.DenyRule(
+        policy="p",
+        denied_principals=("principalSet://goog/public:all",),
+        exception_principals=(
+            "principalSet://cloudresourcemanager.googleapis.com/"
+            "organizations/123456789012/type/ServiceAgent",
+        ),
+        denied_permissions=("logging.googleapis.com/sinks.delete",),
+        condition="",
+    )
+    # External project 9999 is absent from project_ancestors -> fail closed.
+    assert not rule.excepts(
+        "service-9999@gcp-sa-logging.iam.gserviceaccount.com",
+        project_ancestors={"projects/3001": {"organizations/123456789012"}},
+    )
+    # Known project 3001 under org 123456789012 -> matches.
+    assert rule.excepts(
+        "service-3001@gcp-sa-logging.iam.gserviceaccount.com",
+        project_ancestors={"projects/3001": {"organizations/123456789012"}},
+    )
+    # Unknown/unscoped container -> fail closed.
+    assert not rule.excepts(
+        "service-3001@gcp-sa-logging.iam.gserviceaccount.com",
+        project_ancestors=None,
+    )
+
+
+def test_iam_deny_checks_denied_principals_method_sa_and_aggregates():
+    fake = audit_fakes.FakeAuditApi()
+    fake.state["deny"][audit_fakes.DENY_ORG]["rules"] = [
+        {
+            "denyRule": {
+                "deniedPrincipals": [
+                    "principal://goog/subject/mallory@example.com",
+                    "principal://iam.googleapis.com/projects/-/serviceAccounts/"
+                    "ci@platform-iac.iam.gserviceaccount.com",
+                ],
+                "exceptionPrincipals": [
+                    "principalSet://goog/group/admins@example.com",
+                ],
+                "deniedPermissions": ["logging.googleapis.com/sinks.delete"],
+            }
+        }
+    ]
+    fake.state["buckets"][f"projects/{audit_fakes.TENANT_PROJECT}"] = [
+        {
+            "name": (
+                f"projects/{audit_fakes.TENANT_PROJECT}/locations/global/"
+                "buckets/_Required"
+            )
+        }
+    ]
+    fake.state["activity"] = [
+        # Non-targeted principal -> ignored.
+        {
+            "logName": f"projects/{audit_fakes.PLATFORM_PROJECT}/logs/a",
+            "protoPayload": {
+                "serviceName": "logging.googleapis.com",
+                "methodName": "google.logging.v2.ConfigServiceV2.DeleteSink",
+                "authenticationInfo": {"principalEmail": "other@example.com"},
+            },
+        },
+        # Targeted principal, routine non-denied method -> ignored.
+        {
+            "logName": f"projects/{audit_fakes.PLATFORM_PROJECT}/logs/a",
+            "protoPayload": {
+                "serviceName": "logging.googleapis.com",
+                "methodName": "google.logging.v2.ConfigServiceV2.CreateSink",
+                "authenticationInfo": {
+                    "principalEmail": "ci@platform-iac.iam.gserviceaccount.com"
+                },
+            },
+        },
+        # Unexcepted service account on two projects -> Finding (not note)
+        # with aggregated count = 3.
+        {
+            "logName": f"projects/{audit_fakes.PLATFORM_PROJECT}/logs/a",
+            "protoPayload": {
+                "serviceName": "logging.googleapis.com",
+                "methodName": "google.logging.v2.ConfigServiceV2.DeleteSink",
+                "authenticationInfo": {
+                    "principalEmail": "ci@platform-iac.iam.gserviceaccount.com"
+                },
+            },
+        },
+        {
+            "logName": f"projects/{audit_fakes.TENANT_PROJECT}/logs/a",
+            "protoPayload": {
+                "serviceName": "logging.googleapis.com",
+                "methodName": "google.logging.v2.ConfigServiceV2.DeleteSink",
+                "authenticationInfo": {
+                    "principalEmail": "ci@platform-iac.iam.gserviceaccount.com"
+                },
+            },
+        },
+        {
+            "logName": f"projects/{audit_fakes.TENANT_PROJECT}/logs/a",
+            "protoPayload": {
+                "serviceName": "logging.googleapis.com",
+                "methodName": "google.logging.v2.ConfigServiceV2.DeleteSink",
+                "authenticationInfo": {
+                    "principalEmail": "ci@platform-iac.iam.gserviceaccount.com"
+                },
+            },
+        },
+    ]
+    ctx, _ = _ctx(
+        fake,
+        projects=(audit_fakes.PLATFORM_PROJECT, audit_fakes.TENANT_PROJECT),
+        log_days=7,
+    )
+    result = iam_deny.collect(ctx)
+    actors = [f for f in result.findings if f.rule == iam_deny.RULE_ACTOR]
+    assert len(actors) == 1
+    assert "ci@platform-iac.iam.gserviceaccount.com made 3 logging" in (
+        actors[0].message
+    )
+    assert "principalSet://goog/group/admins@example.com" in actors[0].message
+
+
+def test_vpc_sc_wildcards_canonical_and_empty_access_policies():
+    fake = audit_fakes.FakeAuditApi().clean()
+    perimeter = fake.state["perimeters"]["accessPolicies/9"][0]
+    perimeter["useExplicitDryRunSpec"] = True
+    perimeter["status"]["egressPolicies"] = [
+        {
+            "egressFrom": {
+                "identityType": "ANY_IDENTITY",
+                "sources": [{"resource": "*"}],
+            },
+            "egressTo": {"externalResources": ["*"]},
+        },
+        {
+            "egressFrom": {"identityType": "ANY_USER_ACCOUNT"},
+            "egressTo": {"resources": ["projects/9999"]},
+        },
+        {
+            "egressFrom": {"identityType": "ANY_SERVICE_ACCOUNT"},
+            "egressTo": {"resources": ["projects/9999"]},
+        },
+    ]
+    # Nested empty dict/list should canonicalize equal to {}.
+    perimeter["status"]["ingressPolicies"] = [{"egressFrom": {"sources": []}}]
+    perimeter["spec"] = {
+        **perimeter["status"],
+        "ingressPolicies": [{}],
+    }
+    ctx, _ = _ctx(fake)
+    result = vpc_sc.collect(ctx)
+    wildcards = [f for f in result.findings if f.rule == vpc_sc.RULE_WILDCARD]
+    enforced_egress = [
+        f for f in wildcards if "enforced egress rule" in f.message
+    ]
+    assert enforced_egress[0].severity is model.Severity.HIGH
+    assert "any source" in enforced_egress[0].message
+    assert "any external resource" in enforced_egress[0].message
+    assert "any user account" in enforced_egress[1].message
+    assert "any service account" in enforced_egress[2].message
+    assert vpc_sc.RULE_DRY_RUN not in _rules(result)
+
+    # Empty access policies still emit RULE_OUTSIDE_PERIMETER finding.
+    empty_acm = audit_fakes.FakeAuditApi().clean()
+    empty_acm.state["access_policies"] = []
+    ctx_empty, _ = _ctx(empty_acm)
+    empty_result = vpc_sc.collect(ctx_empty)
+    assert vpc_sc.RULE_OUTSIDE_PERIMETER in _rules(empty_result)
+    assert sorted(
+        empty_result.data["projects_outside_enforced_perimeters"]
+    ) == [audit_fakes.PLATFORM_PROJECT, audit_fakes.TENANT_PROJECT]
+
+
+def test_total_failure_reports_error_status_not_partial():
+    # Hierarchy 100% failure (org root).
+    broken_org = audit_fakes.FakeAuditApi()
+    broken_org.errors["list_folders"] = api.AccessDeniedError("no folders")
+    broken_org.errors["list_projects"] = api.AccessDeniedError("no projects")
+    _, hierarchy = _ctx(broken_org)
+    assert hierarchy.status is model.Status.ERROR
+
+    # Hierarchy 100% failure (explicit folder root).
+    broken_folder = audit_fakes.FakeAuditApi()
+    broken_folder.errors["get_folder"] = api.AccessDeniedError("no folder")
+    _, folder_hierarchy = _ctx(broken_folder, folders=("100",))
+    assert folder_hierarchy.status is model.Status.ERROR
+
+    # Org policy 100% failure.
+    broken_op = audit_fakes.FakeAuditApi()
+    broken_op.errors["effective_policy"] = api.AccessDeniedError("no op")
+    broken_op.errors["own_policy"] = api.AccessDeniedError("no own op")
+    ctx_op, _ = _ctx(broken_op)
+    op_result = org_policy.collect(ctx_op)
+    assert op_result.status is model.Status.ERROR
+    assert op_result.data == {"resources": []}

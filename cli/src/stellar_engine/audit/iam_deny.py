@@ -121,25 +121,79 @@ def _service_agent_matches(
     project_ancestors: Mapping[str, set[str]] | None,
 ) -> bool:
     is_sa, agent_container = _service_agent_container(email)
-    if not is_sa:
+    if not is_sa or agent_container is None:
         return False
     set_container = principal.removeprefix(_SERVICE_AGENT_PREFIX).removesuffix(
         _SERVICE_AGENT_SUFFIX
     )
-    if agent_container is not None and set_container == agent_container:
+    if set_container == agent_container:
         return True
-    if agent_container is None or set_container.startswith("projects/"):
-        return agent_container is None and set_container.startswith(
-            "organizations/"
-        )
+    if set_container.startswith("projects/"):
+        return False
     if project_ancestors is not None and agent_container in project_ancestors:
         return set_container in project_ancestors[agent_container]
-    prefixes = (
-        ("organizations/", "folders/")
-        if project_ancestors is None
-        else ("organizations/",)
+    return False
+
+
+def _principal_matches(
+    principal: str,
+    email: str,
+    project_ancestors: Mapping[str, set[str]] | None,
+) -> bool:
+    if principal.startswith("deleted:"):
+        return False
+    target = email.lower()
+    _, _, actor_domain = target.partition("@")
+    lowered = principal.lower()
+    if lowered == _PUBLIC.lower():
+        return True
+    if lowered == f"{_SUBJECT_PREFIX}{target}":
+        return True
+    if principal.startswith(_SA_PREFIX):
+        parts = principal.split("/")
+        if (
+            len(parts) == 7  # noqa: PLR2004
+            and parts[5] == "serviceAccounts"
+            and parts[6].lower() == target
+        ):
+            return True
+    if principal.startswith(_DOMAIN_PREFIX):
+        domain = principal.removeprefix(_DOMAIN_PREFIX).lower()
+        if domain and actor_domain == domain:
+            return True
+    return bool(
+        principal.startswith(_SERVICE_AGENT_PREFIX)
+        and principal.endswith(_SERVICE_AGENT_SUFFIX)
+        and _service_agent_matches(target, principal, project_ancestors)
     )
-    return set_container.startswith(prefixes)
+
+
+def _permission_matches_method(
+    permission: str, service: str, method_name: str
+) -> bool:
+    perm_service, sep, perm_rest = permission.partition("/")
+    if not sep or perm_service != service:
+        return False
+    if not method_name or perm_rest == "*":
+        return True
+    method_lower = method_name.lower()
+    rest_lower = perm_rest.lower()
+    if method_lower == rest_lower or method_lower.endswith(f".{rest_lower}"):
+        return True
+    perm_res, _, perm_verb = rest_lower.rpartition(".")
+    short = method_lower.rsplit(".", 1)[-1]
+    stem = perm_res.rstrip("s")
+    if perm_verb == "*":
+        return bool(stem and stem in short)
+    if not perm_verb or not short.startswith(perm_verb):
+        return False
+    remainder = short.removeprefix(perm_verb)
+    return (
+        not remainder
+        or not perm_res
+        or (bool(stem) and stem in remainder)
+        or remainder in perm_res
+    )
 
 
 @dataclasses.dataclass(frozen=True)
@@ -176,39 +230,34 @@ class DenyRule:
             p for p in self.active_exceptions if p.startswith(_GROUP_PREFIX)
         )
 
+    def denies_principal(
+        self,
+        email: str,
+        project_ancestors: Mapping[str, set[str]] | None = None,
+    ) -> bool:
+        """Returns whether a principal email is targeted by deniedPrincipals."""
+        return any(
+            _principal_matches(principal, email, project_ancestors)
+            for principal in self.denied_principals
+        )
+
+    def matches_method(self, service: str, method_name: str) -> bool:
+        """Returns whether any denied permission covers `(service, method)`."""
+        return any(
+            _permission_matches_method(permission, service, method_name)
+            for permission in self.denied_permissions
+        )
+
     def excepts(
         self,
         email: str,
         project_ancestors: Mapping[str, set[str]] | None = None,
     ) -> bool:
         """Returns whether a principal email is directly excepted."""
-        target = email.lower()
-        _, _, actor_domain = target.partition("@")
-        for principal in self.active_exceptions:
-            lowered = principal.lower()
-            if lowered == _PUBLIC:
-                return True
-            if lowered == f"{_SUBJECT_PREFIX}{target}":
-                return True
-            if principal.startswith(_SA_PREFIX):
-                parts = principal.split("/")
-                if (
-                    len(parts) == 7  # noqa: PLR2004
-                    and parts[5] == "serviceAccounts"
-                    and parts[6].lower() == target
-                ):
-                    return True
-            if principal.startswith(_DOMAIN_PREFIX):
-                domain = principal.removeprefix(_DOMAIN_PREFIX).lower()
-                if domain and actor_domain == domain:
-                    return True
-            if (
-                principal.startswith(_SERVICE_AGENT_PREFIX)
-                and principal.endswith(_SERVICE_AGENT_SUFFIX)
-                and _service_agent_matches(target, principal, project_ancestors)
-            ):
-                return True
-        return False
+        return any(
+            _principal_matches(principal, email, project_ancestors)
+            for principal in self.active_exceptions
+        )
 
 
 def attachment_points(ctx: context.Context) -> list[str]:
@@ -432,6 +481,59 @@ def _entry_project(
     return None
 
 
+def _emit_actor_results(
+    log_days: int,
+    pending_notes: Mapping[
+        tuple[str, str, str, str, tuple[str, ...], str], int
+    ],
+    pending_findings: Mapping[tuple[str, str, str], dict[str, object]],
+    result: model.CollectorResult,
+) -> None:
+    for (
+        email,
+        service,
+        target,
+        policy,
+        groups,
+        condition,
+    ), count in sorted(pending_notes.items()):
+        cond_suffix = f" (conditional: {condition})" if condition else ""
+        result.notes.append(
+            f"{email} made {count} {service} changes on {target}; "
+            f"not directly excepted on {policy}{cond_suffix}. "
+            f"Verify membership in {', '.join(groups)}."
+        )
+    for (email, service, policy), record in sorted(pending_findings.items()):
+        total = int(record["count"])  # type: ignore[arg-type]
+        condition = str(record["condition"])
+        groups_obj = record["groups"]
+        groups_tuple = groups_obj if isinstance(groups_obj, tuple) else ()
+        cond_clause = f" Rule applies when {condition}." if condition else ""
+        group_clause = (
+            f" Verify membership in {', '.join(groups_tuple)}."
+            if groups_tuple
+            else ""
+        )
+        result.findings.append(
+            model.Finding(
+                rule=RULE_ACTOR,
+                severity=model.Severity.MEDIUM,
+                resource=policy,
+                message=(
+                    f"{email} made {total} {service} configuration changes "
+                    f"in the last {log_days} days and is not "
+                    "a direct exception of a deny rule that blocks that "
+                    f"service.{cond_clause}{group_clause}"
+                ),
+                remediation=(
+                    "Add the principal or its group to "
+                    "exception_principals, or confirm it reaches the "
+                    "change through a group that is already excepted."
+                ),
+            )
+        )
+
+
 def _actor_findings(
     ctx: context.Context,
     buckets: list[dict],
@@ -469,7 +571,7 @@ def _actor_findings(
         if bucket["parent"].startswith("projects/")
     ]
     actors: dict[tuple[str, str], int] = collections.Counter()
-    scoped_actors: dict[tuple[str | None, str, str], int] = (
+    scoped_actors: dict[tuple[str | None, str, str, str], int] = (
         collections.Counter()
     )
     for entry in entries:
@@ -478,10 +580,11 @@ def _actor_findings(
             "principalEmail", ""
         )
         service = payload.get("serviceName", "")
+        method = str(payload.get("methodName") or "")
         if email and service:
             actors[(email, service)] += 1
             project_id = _entry_project(entry, queried_projects)
-            scoped_actors[(project_id, email, service)] += 1
+            scoped_actors[(project_id, email, service, method)] += 1
     result.data["admin_activity"] = {
         "views": names,
         "entries": len(entries),
@@ -497,9 +600,11 @@ def _actor_findings(
         all_queried_ancestors.update(
             by_id.get(project_id, {f"projects/{project_id}", org_node})
         )
-    seen_findings: set[tuple[str, str, str]] = set()
-    seen_notes: set[str] = set()
-    for (project_id, email, service), count in sorted(
+    pending_notes: dict[
+        tuple[str, str, str, str, tuple[str, ...], str], int
+    ] = collections.Counter()
+    pending_findings: dict[tuple[str, str, str], dict[str, object]] = {}
+    for (project_id, email, service, method), count in sorted(
         scoped_actors.items(), key=lambda item: (item[0][0] or "", *item[0][1:])
     ):
         applicable_points = (
@@ -510,57 +615,43 @@ def _actor_findings(
         blocking = [
             rule
             for rule in rules
-            if service in rule.services
+            if rule.matches_method(service, method)
+            and rule.denies_principal(email, project_ancestors=by_container)
             and (
                 not rule.attachment_point
                 or rule.attachment_point in applicable_points
             )
         ]
+        is_service_account = email.lower().endswith(".gserviceaccount.com")
         for rule in blocking:
             if rule.excepts(email, project_ancestors=by_container):
                 continue
             groups = rule.group_exceptions
-            cond_suffix = (
-                f" (conditional: {rule.condition})" if rule.condition else ""
-            )
-            if groups:
+            if groups and not is_service_account:
                 target = project_id or "queried projects"
-                note = (
-                    f"{email} made {count} {service} changes on {target}; "
-                    f"not directly excepted on {rule.policy}{cond_suffix}. "
-                    f"Verify membership in {', '.join(groups)}."
+                note_key = (
+                    email,
+                    service,
+                    target,
+                    rule.policy,
+                    groups,
+                    rule.condition,
                 )
-                if note not in seen_notes:
-                    seen_notes.add(note)
-                    result.notes.append(note)
+                pending_notes[note_key] += count
                 continue
             finding_key = (email, service, rule.policy)
-            if finding_key in seen_findings:
-                continue
-            seen_findings.add(finding_key)
-            cond_clause = (
-                f" Rule applies when {rule.condition}."
-                if rule.condition
-                else ""
+            record = pending_findings.setdefault(
+                finding_key,
+                {
+                    "count": 0,
+                    "condition": rule.condition,
+                    "groups": groups,
+                },
             )
-            result.findings.append(
-                model.Finding(
-                    rule=RULE_ACTOR,
-                    severity=model.Severity.MEDIUM,
-                    resource=rule.policy,
-                    message=(
-                        f"{email} made {count} {service} configuration changes "
-                        f"in the last {ctx.options.log_days} days and is not "
-                        "a direct exception of a deny rule that blocks that "
-                        f"service.{cond_clause}"
-                    ),
-                    remediation=(
-                        "Add the principal or its group to "
-                        "exception_principals, or confirm it reaches the "
-                        "change through a group that is already excepted."
-                    ),
-                )
-            )
+            record["count"] = int(record["count"]) + count  # type: ignore[arg-type]
+    _emit_actor_results(
+        ctx.options.log_days, pending_notes, pending_findings, result
+    )
 
 
 def collect(ctx: context.Context) -> model.CollectorResult:
