@@ -546,12 +546,12 @@ run "per_rule_toggles_and_sa_impersonation_lockdown_with_cicd" {
   }
 
   assert {
-    condition     = contains(local._tfstate_bucket_exceptions, "principal://iam.googleapis.com/projects/-/serviceAccounts/test-prod-bootstrap-1@test-prod-iac-core-0.iam.gserviceaccount.com")
+    condition     = contains(local._tfstate_bucket_exceptions, "principal://iam.googleapis.com/projects/-/serviceAccounts/prod-bootstrap-cicd-1@test-prod-iac-core-0.iam.gserviceaccount.com")
     error_message = "Configured CI/CD apply SA must be exempted on state/output buckets."
   }
 
   assert {
-    condition     = contains(local._tfstate_bucket_exceptions, "principal://iam.googleapis.com/projects/-/serviceAccounts/test-prod-bootstrap-1r@test-prod-iac-core-0.iam.gserviceaccount.com")
+    condition     = contains(local._tfstate_bucket_exceptions, "principal://iam.googleapis.com/projects/-/serviceAccounts/prod-bootstrap-cicd-1r@test-prod-iac-core-0.iam.gserviceaccount.com")
     error_message = "Configured CI/CD plan SA must be exempted on state/output buckets."
   }
 
