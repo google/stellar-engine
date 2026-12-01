@@ -170,6 +170,181 @@ output "vpc_id" {
             )
             self.assertIn("| [id](outputs.tf#L1) | Output ID. | ✓ |", rendered)
 
+    def test_variable_inline_comments_and_quotes(self):
+        with tempfile.TemporaryDirectory() as tmpdir:
+            vars_path = os.path.join(tmpdir, "variables.tf")
+            with open(vars_path, "w", encoding="utf-8") as f:
+                f.write(
+                    'variable "image" { # container image override\n'
+                    "  # tfdoc:variable:source fast/stages-aw/0-bootstrap\n"
+                    '  description = "Keep #1 and https://example.com."\n'
+                    "  type        = string # image name\n"
+                    '  default     = "ENTERPRISE" # requires autoscaling\n'
+                    "}\n"
+                    'variable "notes" {\n'
+                    '  description = "Multiline script."\n'
+                    "  type        = string\n"
+                    "  default     = <<-END // heredoc opener note\n"
+                    "    echo ok # keep heredoc comment\n"
+                    "  END\n"
+                    "}\n"
+                )
+            stripped = tfdoc._strip_inline_comments(
+                "default = <<-END // strip\n# keep heredoc comment\nEND\n"
+            )
+            self.assertIn("# keep heredoc comment", stripped)
+            self.assertNotIn("// strip", stripped)
+
+            parsed = list(tfdoc.parse_variables(tmpdir))
+            self.assertEqual(len(parsed), 2)
+            image = parsed[0]
+            self.assertEqual(image.name, "image")
+            self.assertEqual(image.line, 1)
+            self.assertEqual(
+                image.description, "Keep #1 and https://example.com."
+            )
+            self.assertEqual(image.type, "string")
+            self.assertEqual(image.default, '"ENTERPRISE"')
+            self.assertEqual(image.source, "fast/stages-aw/0-bootstrap")
+            self.assertFalse(image.required)
+
+            notes = parsed[1]
+            self.assertEqual(notes.line, 7)
+            self.assertIn("echo ok # keep heredoc comment", notes.default)
+
+    def test_variable_blank_line_before_default_or_nullable(self):
+        with tempfile.TemporaryDirectory() as tmpdir:
+            vars_path = os.path.join(tmpdir, "variables.tf")
+            with open(vars_path, "w", encoding="utf-8") as f:
+                f.write(
+                    'variable "feature_settings" {\n'
+                    '  description = "Feature settings."\n'
+                    "  type = object({\n"
+                    "    enabled = optional(bool, true)\n"
+                    "  })\n"
+                    "\n"
+                    "  nullable = true\n"
+                    "  default  = {}\n"
+                    "}\n"
+                    'variable "cleanup_policies" {\n'
+                    '  description = "Cleanup policies."\n'
+                    "  type = map(object({\n"
+                    "    action = string\n"
+                    "  }))\n"
+                    "\n"
+                    "  default = null\n"
+                    "}\n"
+                )
+            parsed = {v.name: v for v in tfdoc.parse_variables(tmpdir)}
+            fs = parsed["feature_settings"]
+            self.assertEqual(
+                fs.type, "object({\n    enabled = optional(bool, true)\n  })"
+            )
+            self.assertFalse(fs.required)
+            self.assertEqual(fs.default, "{}")
+
+            cp = parsed["cleanup_policies"]
+            self.assertEqual(
+                cp.type, "map(object({\n    action = string\n  }))"
+            )
+            self.assertFalse(cp.required)
+            self.assertEqual(cp.default, "null")
+
+    def test_output_depends_on_after_description(self):
+        with tempfile.TemporaryDirectory() as tmpdir:
+            outs_path = os.path.join(tmpdir, "outputs.tf")
+            with open(outs_path, "w", encoding="utf-8") as f:
+                f.write(
+                    'output "endpoint" {\n'
+                    '  description = "Endpoint IP."\n'
+                    "  depends_on = [\n"
+                    "    google_compute_forwarding_rule.default\n"
+                    "  ]\n"
+                    "  value = google_compute_address.default.address\n"
+                    "}\n"
+                )
+            parsed = list(tfdoc.parse_outputs(tmpdir))
+            self.assertEqual(len(parsed), 1)
+            self.assertEqual(parsed[0].name, "endpoint")
+            self.assertEqual(parsed[0].description, "Endpoint IP.")
+
+    def test_escaped_hcl_interpolation_literals_in_strings(self):
+        hcl = (
+            'variable "escaped" {\n'
+            '  description = "Keep $${#foo} and $$${#bar} and %%{#baz}."'
+            " # strip desc comment\n"
+            "  type        = string # strip type comment\n"
+            '  default     = "Use $${var" # strip after unclosed literal\n'
+            "}\n"
+            'variable "after_escaped" {\n'
+            '  description = "Next variable." // strip next comment\n'
+            "  type        = string # strip second type comment\n"
+            '  default     = "%%%{#directive}"\n'
+            "}\n"
+        )
+        with tempfile.TemporaryDirectory() as tmpdir:
+            vars_path = os.path.join(tmpdir, "variables.tf")
+            with open(vars_path, "w", encoding="utf-8") as f:
+                f.write(hcl)
+            parsed = list(tfdoc.parse_variables(tmpdir))
+
+        self.assertEqual(len(parsed), 2)
+        self.assertEqual(
+            parsed[0].description,
+            "Keep $${#foo} and $$${#bar} and %%{#baz}.",
+        )
+        self.assertEqual(parsed[0].type, "string")
+        self.assertEqual(parsed[0].default, '"Use $${var"')
+        self.assertEqual(parsed[1].description, "Next variable.")
+        self.assertEqual(parsed[1].type, "string")
+        self.assertEqual(parsed[1].default, '"%%%{#directive}"')
+
+    def test_marker_extraction_ignores_code_spans_and_keeps_backticks(self):
+        readme = (
+            "# Guide\n\n"
+            "Example markers:\n"
+            "```markdown\n"
+            "<!-- TFDOC OPTS files:0 show_extra:0 -->\n"
+            "<!-- BEGIN TOC -->\n"
+            "- [Fake](#fake)\n"
+            "<!-- END TOC -->\n"
+            "<!-- BEGIN TFDOC -->\n"
+            "fake table\n"
+            "<!-- END TFDOC -->\n"
+            "```\n\n"
+            "<!-- TFDOC OPTS files:1 show_extra:1 -->\n"
+            "<!-- BEGIN TOC -->\n"
+            "- [Overview `v1`](#overview-v1)\n"
+            "<!-- END TOC -->\n\n"
+            "## Overview `v1`\n\n"
+            "<!-- BEGIN TFDOC -->\n"
+            "| name | `code` |\n"
+            "<!-- END TFDOC -->\n"
+        )
+        self.assertEqual(
+            tfdoc.get_tfref_opts(readme),
+            {"files": True, "show_extra": True},
+        )
+        toc_parts = tfdoc.get_toc_parts(readme)
+        self.assertIsNotNone(toc_parts)
+        self.assertEqual(toc_parts["toc"], "- [Overview `v1`](#overview-v1)")
+        doc_parts = tfdoc.get_tfref_parts(readme)
+        self.assertIsNotNone(doc_parts)
+        self.assertEqual(doc_parts["doc"], "| name | `code` |")
+
+    def test_create_toc_preserves_github_double_hyphen_slugs(self):
+        readme = (
+            "# Multi-enclave\n\n"
+            "## 5. Enclave bootstrap\n\n"
+            "### Required Layer 0a / out-of-band handoff grants\n"
+        )
+        self.assertEqual(
+            tfdoc.create_toc(readme),
+            "- [5. Enclave bootstrap](#5-enclave-bootstrap)\n"
+            "  - [Required Layer 0a / out-of-band handoff grants]"
+            "(#required-layer-0a--out-of-band-handoff-grants)",
+        )
+
 
 if __name__ == "__main__":
     unittest.main()
