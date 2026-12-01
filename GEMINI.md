@@ -76,20 +76,27 @@ requirement to open one pull request per issue, file, or blueprint.
 
 1. Consolidate related fixes, documentation updates, or compliance changes
    targeting the same landing zone stage, module family, blueprint group, or
-   workstream into one cohesive pull request. List every resolved issue on its
-   own `Fixes #<id>` line in the pull request description.
+   workstream into one cohesive pull request, keeping the combined diff small
+   enough to review clearly. List every resolved issue on its own `Fixes #<id>`
+   line in the pull request description.
 2. Do not split one workstream into per-issue, per-file, or per-blueprint
    micro-pull requests. Avoid stacked pull request chains when one consolidated
    branch is simpler to review, test, and revert.
-3. Split work across separate pull requests only when distinct rollback risk
-   justifies it. Examples include separating a breaking interface migration or
-   large structural refactor from unrelated features, or isolating an unrelated
-   subsystem.
-4. Check open pull requests before creating a new branch so new changes do not
+3. Split work across separate pull requests when combined diff size harms
+   reviewability or when distinct rollback risk justifies it. Examples include
+   separating a breaking interface migration or large structural refactor from
+   unrelated features, or isolating an unrelated subsystem.
+4. Start with a GitHub issue or short plan before opening a pull request for
+   large design changes or unfamiliar subsystems. Keep pull request descriptions
+   concise and intent-first rather than pasting prompt logs or line-by-line diff
+   narration.
+5. Check open pull requests before creating a new branch so new changes do not
    duplicate in-flight work or stack merge conflicts onto active stages or
    blueprints.
-5. Review, consolidate, and locally test all assistant-generated edits before
-   opening a pull request. Never use autonomous agent loops to open bursts of
+6. Self-review the full diff, verify that tests exercise meaningful behavior,
+   and run checks locally before opening a pull request. Never list AI tools as
+   commit authors or co-authors, leave human discussion responses to the
+   contributor, and never use autonomous agent loops to open bursts of
    concurrent pull requests or speculative cleanup changes without coordinating
    with maintainers first.
 
