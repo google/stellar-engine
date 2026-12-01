@@ -197,6 +197,7 @@ locals {
     local._platform_apply_sa_principals,
     local._platform_readonly_sa_principals,
     local._platform_cicd_sa_principals,
+    local.guardrail_pipeline_deny_exception_principals,
     local._platform_operator_exceptions,
     var.iam_deny_guardrails.state_bucket_exception_principals,
     [local._automation_service_agent_set]
@@ -205,6 +206,7 @@ locals {
     local._platform_apply_sa_principals,
     local._platform_readonly_sa_principals,
     local._platform_cicd_sa_principals,
+    local.guardrail_pipeline_deny_exception_principals,
     local._platform_operator_exceptions,
     var.iam_deny_guardrails.sa_impersonation_exception_principals,
     [local._platform_deny_service_agent_set]
@@ -284,6 +286,10 @@ locals {
   )
   # roles/iam.denyAdmin and roles/iam.denyReviewer are organization-scoped only
   # in GCP; never bind them on folders or projects.
+  org_deny_roles = {
+    admin    = "roles/iam.denyAdmin"
+    reviewer = "roles/iam.denyReviewer"
+  }
   _provision_org_deny_roles = (
     var.deploy_org_resources.iam &&
     var.iam_deny_guardrails.enabled &&
@@ -302,6 +308,7 @@ locals {
           : null
         ),
       ]),
+      local.guardrail_pipeline_deny_admin_members,
       var.iam_deny_guardrails.additional_deny_admin_members
     )))
   )
@@ -313,6 +320,7 @@ locals {
         module.automation-tf-bootstrap-r-sa.iam_email,
         module.automation-tf-resman-r-sa.iam_email,
       ],
+      local.guardrail_pipeline_deny_reviewer_members,
       var.iam_deny_guardrails.additional_deny_reviewer_members
     )))
   )

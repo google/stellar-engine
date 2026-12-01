@@ -29,6 +29,7 @@ Stage 0 enables organization-level Google Cloud capabilities that require broad 
   - [Federated identity providers](#federated-identity-providers)
   - [CI/CD repositories](#cicd-repositories)
   - [Platform tags and IAM Deny guardrails](#platform-tags-and-iam-deny-guardrails)
+  - [Guardrail pipeline identity](#guardrail-pipeline-identity)
   - [Feature toggles](#feature-toggles)
   - [Organization-level resources](#organization-level-resources)
 - [Variables](#variables)
@@ -436,6 +437,48 @@ iam_deny_guardrails = {
 }
 ```
 
+### Guardrail pipeline identity
+
+Set `guardrail_pipeline.enabled = true` to run organization policies, custom constraints, IAM Deny policies, and Secure Tags from a separate pipeline under dedicated identities instead of the broad `bootstrap-0` service account. The feature is opt-in: the default `enabled = false` creates no resources and leaves the Stage 0 plan unchanged.
+
+When enabled, Stage 0 creates the following in `iac-core-0`:
+
+- The `<prefix>-<env>-policy-0` apply and `<prefix>-<env>-policy-0r` read-only plan service accounts through `modules/iam-service-account`, each with `roles/serviceusage.serviceUsageConsumer` on `iac-core-0`.
+- The `<prefix>-<env>-iac-core-policy-0` state bucket, encrypted with the Stage 0 GCS CMEK key, versioned, and locked down like the other Stage 0 state buckets: legacy object convenience roles are cleared, `policy-0` holds `roles/storage.objectAdmin`, and `policy-0r` holds `roles/storage.objectViewer` and `roles/storage.legacyBucketReader`.
+- The `0-policy-providers.tf` and `0-policy-r-providers.tf` provider files in the outputs bucket (and `outputs_location` when set), with a GCS backend on the new bucket. The `guardrail_pipeline` output lists the service accounts, bucket, and provider file names.
+
+Organization grants follow least privilege and apply only while `deploy_org_resources.iam = true`:
+
+| Service account | Organization roles |
+|---|---|
+| `policy-0` | `roles/orgpolicy.policyAdmin` (includes custom constraint management), `roles/resourcemanager.organizationViewer`, `roles/resourcemanager.tagAdmin` and `roles/resourcemanager.tagUser` when `manage_tags = true`, `roles/iam.denyAdmin` when `manage_iam_deny = true` |
+| `policy-0r` | `roles/orgpolicy.policyViewer`, `roles/resourcemanager.organizationViewer`, `roles/resourcemanager.tagViewer` when `manage_tags = true`, `roles/iam.denyReviewer` when `manage_iam_deny = true` |
+
+- Stage 0 binds `roles/iam.denyAdmin` and `roles/iam.denyReviewer` only together with the existing organization deny roles, which requires `iam_deny_guardrails.enabled = true` and `iam_deny_guardrails.provision_org_iam_roles = true`.
+- In folder mode (`deploy_org_resources.iam = false`), Stage 0 still creates the service accounts and bucket but grants no organization roles, because `roles/orgpolicy.policyAdmin`, `roles/iam.denyAdmin`, and `roles/iam.denyReviewer` cannot be bound on folders. An organization administrator grants the roles listed in `output.guardrail_pipeline.org_role_prerequisites` out of band before the pipeline runs.
+- This feature does not remove or narrow any `bootstrap-0` permission. Migrate guardrail resources to the new pipeline first, then narrow `bootstrap-0` in a later change.
+- Stage 0 does not write the policy service accounts to `automation.service_accounts` in `0-bootstrap.auto.tfvars.json`, so the 3-security `sa_lockdown.sh` and `validation.sh` scripts do not cover them. After the lockdown, disable them with `gcloud iam service-accounts disable` when the guardrail pipeline does not run, and enable them again before the next run.
+
+Stage 0 also hardens the new identities against the existing automation principals:
+
+- The policy service accounts join the `gcp-devops` impersonation and `resman-0` service account admin exclusions on `iac-core-0`.
+- The policy state bucket joins the buckets excluded from the conditional `roles/storage.admin` grant of `resman-0`.
+- With `iam_deny_guardrails.enabled = true`, the policy state bucket receives the `iac-bucket-lockdown=protected` tag, and the policy service accounts join the state bucket and service account impersonation deny exceptions. They are not exempt from the platform logging, SIEM Pub/Sub, or Secret Manager rules.
+
+Set `cicd_repository` to generate a CI/CD workflow for the guardrail repository through an existing `github` or `gitlab` entry in `federated_identity_providers`. Stage 0 then creates the `policy-1` and `policy-1r` CI/CD service accounts and writes `workflows/policy-workflow.yaml`, following the same plan and apply split as `cicd_repositories`: `policy-1` impersonates `policy-0` only from `branch`, while `policy-1r` impersonates `policy-0r` from any ref of the repository. Restrict the federated provider with an `attribute_condition` on the repository owner, and on GitLab add `assertion.ref_protected == "true"` when every pipeline run must come from a protected branch. When `platform_sa_impersonation_lockdown = true`, add the Workload Identity Federation principal set of the guardrail repository to `iam_deny_guardrails.sa_impersonation_exception_principals`, as for the other Stage 0 repositories.
+
+```hcl
+guardrail_pipeline = {
+  enabled = true
+  cicd_repository = {
+    branch            = "main"
+    identity_provider = "github-public-sample"
+    name              = "my-gh-org/fast-guardrails"
+    type              = "github"
+  }
+}
+```
+
 ### Feature toggles
 
 Feature toggles in `fast_features` are experimental (except `envs`, which the Detailed Deployment Guide and `scripts/deploy.sh` set to `true`) and control optional hierarchy branches provisioned by Stage 1:
@@ -463,8 +506,8 @@ Use `deploy_org_resources` when sharing a Google Cloud organization across multi
 | [alert_email](variables.tf#L17) | Email to receive log alerts. | <code>string</code> | ✓ |  |
 | [billing_account](variables.tf#L46) | Billing account id. If billing account is not part of the same org set `is_org_level` to `false`. To disable handling of billing IAM roles set `no_iam` to `true`. | <code>object&#40;&#123;&#8230;&#125;&#41;</code> | ✓ |  |
 | [bootstrap_project](variables.tf#L94) | Bootstrap project ID. | <code>string</code> | ✓ |  |
-| [organization](variables.tf#L644) | Organization details. | <code>object&#40;&#123;&#8230;&#125;&#41;</code> | ✓ |  |
-| [prefix](variables.tf#L659) | Prefix used for resources that need unique names. Use 7 characters or less. | <code>string</code> | ✓ |  |
+| [organization](variables.tf#L690) | Organization details. | <code>object&#40;&#123;&#8230;&#125;&#41;</code> | ✓ |  |
+| [prefix](variables.tf#L705) | Prefix used for resources that need unique names. Use 7 characters or less. | <code>string</code> | ✓ |  |
 | [assured_workloads](variables.tf#L22) | Configuration for Assured Workloads. | <code>object&#40;&#123;&#8230;&#125;&#41;</code> |  | <code>&#123;&#8230;&#125;</code> |
 | [billing_budget_amount](variables.tf#L56) | Optional Budget configuration for the AW folder. Includes amount and optional threshold rules (defaults to 0.5, 0.75, 0.9). If null, no budget will be created. | <code>object&#40;&#123;&#8230;&#125;&#41;</code> |  | <code>null</code> |
 | [billing_kms_key](variables.tf#L65) | Optional Cloud KMS CryptoKey ID for the billing export BigQuery dataset. Defaults to the Stage 0 logging KMS key in regions.primary. | <code>string</code> |  | <code>null</code> |
@@ -482,24 +525,25 @@ Use `deploy_org_resources` when sharing a Google Cloud organization across multi
 | [federated_identity_providers](variables.tf#L276) | Workload Identity Federation providers. | <code>map&#40;object&#40;&#123;&#8230;&#125;&#41;&#41;</code> |  | <code>&#123;&#125;</code> |
 | [force_destroy](variables.tf#L310) | Toggles force_destroy for GCS buckets. | <code>bool</code> |  | <code>false</code> |
 | [groups](variables.tf#L316) | Group names or IAM-format principals to grant organization-level permissions. If just the name is provided, the 'group:' principal and organization domain are interpolated. | <code>object&#40;&#123;&#8230;&#125;&#41;</code> |  | <code>&#123;&#125;</code> |
-| [iam](variables.tf#L332) | Organization-level custom IAM settings in role => [principal] format. | <code>map&#40;list&#40;string&#41;&#41;</code> |  | <code>&#123;&#125;</code> |
-| [iam_bindings_additive](variables.tf#L339) | Organization-level custom additive IAM bindings. Keys are arbitrary. | <code>map&#40;object&#40;&#123;&#8230;&#125;&#41;&#41;</code> |  | <code>&#123;&#125;</code> |
-| [iam_by_principals](variables.tf#L354) | Authoritative IAM binding in {PRINCIPAL => [ROLES]} format. Principals need to be statically defined to avoid cycle errors. Merged internally with the `iam` variable. | <code>map&#40;list&#40;string&#41;&#41;</code> |  | <code>&#123;&#125;</code> |
-| [iam_deny_guardrails](variables.tf#L361) | Opt-in platform Secure Tag taxonomy and IAM v2 Deny guardrails protecting Stage 0 logging, SIEM Pub/Sub, Secret Manager, state buckets, and platform service accounts. Requires roles/iam.denyAdmin for apply and roles/iam.denyReviewer for read-only plan bound at the organization scope rather than on folders or projects, plus roles/resourcemanager.tagAdmin and roles/resourcemanager.tagUser for tag management. | <code>object&#40;&#123;&#8230;&#125;&#41;</code> |  | <code>&#123;&#125;</code> |
-| [kms_protection_level](variables.tf#L494) | KMS protection level. | <code>string</code> |  | <code>null</code> |
-| [locations](variables.tf#L505) | Optional locations for GCS, BigQuery, and logging buckets created here. | <code>object&#40;&#123;&#8230;&#125;&#41;</code> |  | <code>&#123;&#125;</code> |
-| [log_sinks](variables.tf#L521) | Org-level log sinks, in name => {type, filter, exclusions, subscriptions} format. Valid types: 'logging' (routes to Cloud Logging bucket with 365-day default retention), 'pubsub' (routes to Pub/Sub topic with 7-day default retention; requires an active consumer to avoid log loss), 'storage' (routes to GCS bucket), 'bigquery' (routes to BigQuery dataset). | <code>map&#40;object&#40;&#123;&#8230;&#125;&#41;&#41;</code> |  | <code>&#123;&#8230;&#125;</code> |
-| [logging_bucket_retention](variables.tf#L588) | Retention period (in days) for the Cloud Logging buckets created for organization log exports. | <code>number</code> |  | <code>365</code> |
-| [logging_kms_key](variables.tf#L594) | value of the KMS key used for logging. | <code>string</code> |  | <code>null</code> |
-| [monitoring_project](variables.tf#L600) | Optional central Cloud Monitoring scoping project configuration. Set to null to disable. | <code>object&#40;&#123;&#8230;&#125;&#41;</code> |  | <code>null</code> |
-| [org_policies_config](variables.tf#L626) | Organization policies customization. | <code>object&#40;&#123;&#8230;&#125;&#41;</code> |  | <code>&#123;&#125;</code> |
-| [outputs_location](variables.tf#L653) | Enable writing provider, tfvars and CI/CD workflow files to local filesystem. Leave null to disable. | <code>string</code> |  | <code>null</code> |
-| [project_deletion_policies](variables.tf#L668) | Deletion policy of each Stage 0 project. Use ABANDON for projects that you create outside Terraform and import, so terraform destroy leaves them in place. | <code>object&#40;&#123;&#8230;&#125;&#41;</code> |  | <code>&#123;&#125;</code> |
-| [project_parent_ids](variables.tf#L687) | Optional parents for projects created here in folders/nnnnnnn format. Null values will use the organization as parent. | <code>object&#40;&#123;&#8230;&#125;&#41;</code> |  | <code>&#123;&#125;</code> |
-| [regime_mapping](variables.tf#L699) | Mapping of compliance regime names to short codes. | <code>map&#40;string&#41;</code> |  | <code>&#123;&#8230;&#125;</code> |
-| [regions](variables.tf#L732) | Region definitions. Must be specified in terraform.tfvars. Example: us-east4 for FedRAMP High compliance. | <code>object&#40;&#123;&#8230;&#125;&#41;</code> |  | <code>&#123;&#8230;&#125;</code> |
-| [siem_export](variables.tf#L743) | Optional multi-tier, multi-region Pub/Sub SIEM log export configuration. Set to null to disable. | <code>object&#40;&#123;&#8230;&#125;&#41;</code> |  | <code>null</code> |
-| [workforce_identity_pool](variables.tf#L854) | Workforce Identity Federation pool configuration. | <code>object&#40;&#123;&#8230;&#125;&#41;</code> |  | <code>null</code> |
+| [guardrail_pipeline](variables.tf#L332) | Opt-in dedicated guardrail pipeline identity. When enabled, Stage 0 creates the policy-0 apply and policy-0r plan service accounts, a CMEK state bucket, and provider files for a separate org policy, custom constraint, IAM Deny, and Secure Tag pipeline. Organization-level grants apply only when deploy_org_resources.iam is true. Set cicd_repository to generate a CI/CD workflow through an existing github or gitlab federated_identity_providers entry. | <code>object&#40;&#123;&#8230;&#125;&#41;</code> |  | <code>&#123;&#125;</code> |
+| [iam](variables.tf#L378) | Organization-level custom IAM settings in role => [principal] format. | <code>map&#40;list&#40;string&#41;&#41;</code> |  | <code>&#123;&#125;</code> |
+| [iam_bindings_additive](variables.tf#L385) | Organization-level custom additive IAM bindings. Keys are arbitrary. | <code>map&#40;object&#40;&#123;&#8230;&#125;&#41;&#41;</code> |  | <code>&#123;&#125;</code> |
+| [iam_by_principals](variables.tf#L400) | Authoritative IAM binding in {PRINCIPAL => [ROLES]} format. Principals need to be statically defined to avoid cycle errors. Merged internally with the `iam` variable. | <code>map&#40;list&#40;string&#41;&#41;</code> |  | <code>&#123;&#125;</code> |
+| [iam_deny_guardrails](variables.tf#L407) | Opt-in platform Secure Tag taxonomy and IAM v2 Deny guardrails protecting Stage 0 logging, SIEM Pub/Sub, Secret Manager, state buckets, and platform service accounts. Requires roles/iam.denyAdmin for apply and roles/iam.denyReviewer for read-only plan bound at the organization scope rather than on folders or projects, plus roles/resourcemanager.tagAdmin and roles/resourcemanager.tagUser for tag management. | <code>object&#40;&#123;&#8230;&#125;&#41;</code> |  | <code>&#123;&#125;</code> |
+| [kms_protection_level](variables.tf#L540) | KMS protection level. | <code>string</code> |  | <code>null</code> |
+| [locations](variables.tf#L551) | Optional locations for GCS, BigQuery, and logging buckets created here. | <code>object&#40;&#123;&#8230;&#125;&#41;</code> |  | <code>&#123;&#125;</code> |
+| [log_sinks](variables.tf#L567) | Org-level log sinks, in name => {type, filter, exclusions, subscriptions} format. Valid types: 'logging' (routes to Cloud Logging bucket with 365-day default retention), 'pubsub' (routes to Pub/Sub topic with 7-day default retention; requires an active consumer to avoid log loss), 'storage' (routes to GCS bucket), 'bigquery' (routes to BigQuery dataset). | <code>map&#40;object&#40;&#123;&#8230;&#125;&#41;&#41;</code> |  | <code>&#123;&#8230;&#125;</code> |
+| [logging_bucket_retention](variables.tf#L634) | Retention period (in days) for the Cloud Logging buckets created for organization log exports. | <code>number</code> |  | <code>365</code> |
+| [logging_kms_key](variables.tf#L640) | value of the KMS key used for logging. | <code>string</code> |  | <code>null</code> |
+| [monitoring_project](variables.tf#L646) | Optional central Cloud Monitoring scoping project configuration. Set to null to disable. | <code>object&#40;&#123;&#8230;&#125;&#41;</code> |  | <code>null</code> |
+| [org_policies_config](variables.tf#L672) | Organization policies customization. | <code>object&#40;&#123;&#8230;&#125;&#41;</code> |  | <code>&#123;&#125;</code> |
+| [outputs_location](variables.tf#L699) | Enable writing provider, tfvars and CI/CD workflow files to local filesystem. Leave null to disable. | <code>string</code> |  | <code>null</code> |
+| [project_deletion_policies](variables.tf#L714) | Deletion policy of each Stage 0 project. Use ABANDON for projects that you create outside Terraform and import, so terraform destroy leaves them in place. | <code>object&#40;&#123;&#8230;&#125;&#41;</code> |  | <code>&#123;&#125;</code> |
+| [project_parent_ids](variables.tf#L733) | Optional parents for projects created here in folders/nnnnnnn format. Null values will use the organization as parent. | <code>object&#40;&#123;&#8230;&#125;&#41;</code> |  | <code>&#123;&#125;</code> |
+| [regime_mapping](variables.tf#L745) | Mapping of compliance regime names to short codes. | <code>map&#40;string&#41;</code> |  | <code>&#123;&#8230;&#125;</code> |
+| [regions](variables.tf#L778) | Region definitions. Must be specified in terraform.tfvars. Example: us-east4 for FedRAMP High compliance. | <code>object&#40;&#123;&#8230;&#125;&#41;</code> |  | <code>&#123;&#8230;&#125;</code> |
+| [siem_export](variables.tf#L789) | Optional multi-tier, multi-region Pub/Sub SIEM log export configuration. Set to null to disable. | <code>object&#40;&#123;&#8230;&#125;&#41;</code> |  | <code>null</code> |
+| [workforce_identity_pool](variables.tf#L900) | Workforce Identity Federation pool configuration. | <code>object&#40;&#123;&#8230;&#125;&#41;</code> |  | <code>null</code> |
 
 ## Outputs
 
@@ -512,16 +556,17 @@ Use `deploy_org_resources` when sharing a Google Cloud organization across multi
 | [cicd_repositories](outputs.tf#L174) | CI/CD repository configurations. |  |
 | [common_services_folder](outputs.tf#L186) | Common services folder where non-tenant related resources should be kept. |  |
 | [custom_roles](outputs.tf#L191) | Organization-level custom roles. |  |
-| [kms_protection_level](outputs.tf#L196) | KMS protection level. |  |
-| [monitoring](outputs.tf#L201) | Central Cloud Monitoring scoping project details, or null when disabled. |  |
-| [monitoring_project_id](outputs.tf#L206) | Central Cloud Monitoring scoping project ID, or null when disabled. |  |
-| [outputs_bucket](outputs.tf#L211) | GCS bucket where generated output files are stored. |  |
-| [platform_tags](outputs.tf#L216) | Platform Secure Tag key and value IDs when iam_deny_guardrails is enabled, or null when disabled. |  |
-| [project_ids](outputs.tf#L240) | Projects created by this stage. |  |
-| [providers](outputs.tf#L251) | Terraform provider files for this stage and dependent stages. | ✓ |
-| [service_accounts](outputs.tf#L258) | Automation service accounts created by this stage. |  |
-| [siem_export](outputs.tf#L266) | Tiered regional SIEM Pub/Sub topic and subscription IDs. |  |
-| [tfvars](outputs.tf#L286) | Terraform variable files for the following stages. | ✓ |
-| [workforce_identity_pool](outputs.tf#L292) | Workforce Identity Federation pool. |  |
-| [workload_identity_pool](outputs.tf#L301) | Workload Identity Federation pool and providers. |  |
+| [guardrail_pipeline](outputs.tf#L196) | Guardrail pipeline service accounts, state bucket, provider file names, and organization role prerequisites, or null when disabled. |  |
+| [kms_protection_level](outputs.tf#L201) | KMS protection level. |  |
+| [monitoring](outputs.tf#L206) | Central Cloud Monitoring scoping project details, or null when disabled. |  |
+| [monitoring_project_id](outputs.tf#L211) | Central Cloud Monitoring scoping project ID, or null when disabled. |  |
+| [outputs_bucket](outputs.tf#L216) | GCS bucket where generated output files are stored. |  |
+| [platform_tags](outputs.tf#L221) | Platform Secure Tag key and value IDs when iam_deny_guardrails is enabled, or null when disabled. |  |
+| [project_ids](outputs.tf#L245) | Projects created by this stage. |  |
+| [providers](outputs.tf#L256) | Terraform provider files for this stage and dependent stages. | ✓ |
+| [service_accounts](outputs.tf#L263) | Automation service accounts created by this stage. |  |
+| [siem_export](outputs.tf#L271) | Tiered regional SIEM Pub/Sub topic and subscription IDs. |  |
+| [tfvars](outputs.tf#L291) | Terraform variable files for the following stages. | ✓ |
+| [workforce_identity_pool](outputs.tf#L297) | Workforce Identity Federation pool. |  |
+| [workload_identity_pool](outputs.tf#L306) | Workload Identity Federation pool and providers. |  |
 <!-- END TFDOC -->

@@ -84,7 +84,7 @@ locals {
       billing_export = module.billing-export-project[0].number
     }
   )
-  _lockdown_gcs_buckets = !local._bind_bucket_lockdown_tags ? {} : {
+  _lockdown_gcs_buckets = !local._bind_bucket_lockdown_tags ? {} : merge({
     bootstrap = {
       id   = module.automation-tf-bootstrap-gcs.bucket.id
       name = module.automation-tf-bootstrap-gcs.name
@@ -97,7 +97,7 @@ locals {
       id   = module.automation-tf-resman-gcs.bucket.id
       name = module.automation-tf-resman-gcs.name
     }
-  }
+  }, local.guardrail_pipeline_lockdown_gcs_buckets)
 }
 
 resource "google_tags_tag_key" "platform_scope" {

@@ -29,6 +29,7 @@ locals {
   _iam_bindings = merge(
     local.iam_domain_bindings,
     local.iam_sa_bindings,
+    local.guardrail_pipeline_org_iam_sa_bindings,
     local.iam_user_bootstrap_bindings,
     {
       for k, v in local.iam_principal_bindings : k => {

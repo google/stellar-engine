@@ -36,7 +36,7 @@ locals {
     var.bootstrap_user != null ? "user:${var.bootstrap_user}" : null
   )
   _checklist_gcs_bucket = "${local.prefix}-iac-core-checklist-0"
-  _protected_stage0_sa_emails = compact([
+  _protected_stage0_sa_emails = compact(concat([
     module.automation-tf-bootstrap-sa.email,
     module.automation-tf-bootstrap-r-sa.email,
     module.automation-tf-resman-sa.email,
@@ -45,7 +45,7 @@ locals {
     try(module.automation-tf-cicd-r-sa["bootstrap"].email, null),
     try(module.automation-tf-cicd-sa["resman"].email, null),
     try(module.automation-tf-cicd-r-sa["resman"].email, null),
-  ])
+  ], local.guardrail_pipeline_sa_emails))
   _exclude_stage0_sa_expression = format(
     "!(%s)",
     join(" || ", [
@@ -53,19 +53,22 @@ locals {
       format("resource.name.endsWith('/serviceAccounts/%s')", email)
     ])
   )
+  _resman_storage_excluded_buckets = concat(
+    [local._bootstrap_gcs_bucket, local._checklist_gcs_bucket],
+    local.guardrail_pipeline_gcs_buckets
+  )
   _resman_storage_admin_expression = format(
     join(" ", [
       "resource.service != 'storage.googleapis.com' ||",
       "(resource.type != 'storage.googleapis.com/Object' &&",
-      "!(resource.name == 'projects/_/buckets/%s' ||",
-      "resource.name.startsWith('projects/_/buckets/%s/') ||",
-      "resource.name == 'projects/_/buckets/%s' ||",
-      "resource.name.startsWith('projects/_/buckets/%s/')))",
+      "!(%s))",
     ]),
-    local._bootstrap_gcs_bucket,
-    local._bootstrap_gcs_bucket,
-    local._checklist_gcs_bucket,
-    local._checklist_gcs_bucket
+    join(" || ", flatten([
+      for b in local._resman_storage_excluded_buckets : [
+        format("resource.name == 'projects/_/buckets/%s'", b),
+        format("resource.name.startsWith('projects/_/buckets/%s/')", b),
+      ]
+    ]))
   )
   # GCS binds projectViewer/Editor/Owner convenience values to the legacy
   # object roles on bucket creation, letting basic roles on iac-core-0 read

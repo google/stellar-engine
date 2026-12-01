@@ -329,6 +329,52 @@ variable "groups" {
   default  = {}
 }
 
+variable "guardrail_pipeline" {
+  description = "Opt-in dedicated guardrail pipeline identity. When enabled, Stage 0 creates the policy-0 apply and policy-0r plan service accounts, a CMEK state bucket, and provider files for a separate org policy, custom constraint, IAM Deny, and Secure Tag pipeline. Organization-level grants apply only when deploy_org_resources.iam is true. Set cicd_repository to generate a CI/CD workflow through an existing github or gitlab federated_identity_providers entry."
+  type = object({
+    enabled = optional(bool, false)
+    cicd_repository = optional(object({
+      name              = string
+      type              = string
+      branch            = optional(string)
+      identity_provider = string
+    }))
+    manage_iam_deny = optional(bool, true)
+    manage_tags     = optional(bool, true)
+  })
+  nullable = false
+  default  = {}
+  validation {
+    condition = (
+      var.guardrail_pipeline.enabled ||
+      var.guardrail_pipeline.cicd_repository == null
+    )
+    error_message = "guardrail_pipeline.cicd_repository requires guardrail_pipeline.enabled to be true."
+  }
+  validation {
+    condition = (
+      var.guardrail_pipeline.cicd_repository == null ||
+      contains(
+        ["github", "gitlab"],
+        try(var.guardrail_pipeline.cicd_repository.type, "")
+      )
+    )
+    error_message = "guardrail_pipeline.cicd_repository.type must be 'github' or 'gitlab'."
+  }
+  validation {
+    condition = (
+      var.guardrail_pipeline.cicd_repository == null ||
+      try(
+        var.federated_identity_providers[
+          var.guardrail_pipeline.cicd_repository.identity_provider
+        ].issuer == var.guardrail_pipeline.cicd_repository.type,
+        false
+      )
+    )
+    error_message = "guardrail_pipeline.cicd_repository.identity_provider must reference a federated_identity_providers entry whose issuer matches the repository type."
+  }
+}
+
 variable "iam" {
   description = "Organization-level custom IAM settings in role => [principal] format."
   type        = map(list(string))

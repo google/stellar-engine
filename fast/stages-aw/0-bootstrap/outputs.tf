@@ -17,7 +17,7 @@
 locals {
   _tpl_providers = "${path.module}/templates/providers.tf.tpl"
   # render CI/CD workflow templates
-  cicd_workflows = {
+  cicd_workflows = merge({
     for k, v in local.cicd_repositories : k => templatefile(
       "${path.module}/templates/workflow-${v.type}.yaml", {
         # If users give a list of custom audiences we set by default the first element.
@@ -41,8 +41,8 @@ locals {
         tf_var_files = local.cicd_workflow_var_files[k]
       }
     )
-  }
-  providers = {
+  }, local.guardrail_pipeline_cicd_workflows)
+  providers = merge({
     "0-bootstrap" = templatefile(local._tpl_providers, {
       backend_extra     = null
       bucket            = module.automation-tf-bootstrap-gcs.name
@@ -82,7 +82,7 @@ locals {
       sa                = module.automation-tf-resman-sa.email
       bootstrap_project = module.automation-project.project_id
     })
-  }
+  }, local.guardrail_pipeline_providers)
   tfvars = {
     alert_email = var.alert_email
     automation = {
@@ -191,6 +191,11 @@ output "common_services_folder" {
 output "custom_roles" {
   description = "Organization-level custom roles."
   value       = local.custom_roles
+}
+
+output "guardrail_pipeline" {
+  description = "Guardrail pipeline service accounts, state bucket, provider file names, and organization role prerequisites, or null when disabled."
+  value       = local.guardrail_pipeline
 }
 
 output "kms_protection_level" {
