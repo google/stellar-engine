@@ -247,11 +247,11 @@ python3 tools/check_plan_services.py plan.json \
   --warn-ungoverned
 ```
 
-You can also export a live folder policy from `gcloud` and pass it with the `--allowlist-yaml` flag:
+You can also export the effective live folder policy from `gcloud` with `--effective` so inherited parent folder allowlists are included, or pass a `dryRunSpec`-only export when evaluating a dry-run policy, using `--allowlist-yaml`:
 
 ```bash
 gcloud org-policies describe gcp.restrictServiceUsage \
-  --folder=123456789012 > allowlist.yaml
+  --effective --folder=123456789012 > allowlist.yaml
 python3 tools/check_plan_services.py plan.json \
   --allowlist-yaml allowlist.yaml \
   --format json
