@@ -16,35 +16,53 @@
 
 # tfdoc:file:description CI/CD resources for the networking branch.
 
-# source repository
+# secure source manager repository
 
 module "branch-network-cicd-repo" {
-  source = "../../../modules/source-repository"
+  source = "../../../modules/secure-source-manager-instance"
   for_each = (
-    try(local.cicd_repositories.networking.type, null) == "sourcerepo"
+    try(local.cicd_repositories.networking.type, null) == "ssm"
     ? { 0 = local.cicd_repositories.networking }
     : {}
   )
-  project_id = var.automation.project_id
-  name       = each.value.name
-  iam = {
-    "roles/source.admin"  = [module.branch-network-sa.iam_email]
-    "roles/source.reader" = [module.branch-network-sa-cicd[0].iam_email]
-  }
-  triggers = {
-    fast-02-networking = {
-      filename        = ".cloudbuild/workflow.yaml"
-      included_files  = ["**/*tf", ".cloudbuild/workflow.yaml"]
-      service_account = module.branch-network-sa-cicd[0].id
-      substitutions   = {}
-      template = {
-        project_id  = null
-        branch_name = each.value.branch == null ? null : "^${trim(each.value.branch, "^$")}$"
-        tag_name    = null
+  project_id      = var.automation.project_id
+  location        = local.ssm_instance.location
+  instance_id     = local.ssm_instance.id
+  instance_create = false
+  repositories = {
+    (each.value.name) = {
+      description     = "FAST Secure Source Manager repository for networking stage."
+      service_account = module.branch-network-sa-cicd[0].email
+      initial_config = {
+        default_branch = coalesce(each.value.branch, "main")
+      }
+      branch_rules = !local.ssm_instance.branch_protection.enabled ? {} : {
+        default = {
+          allow_stale_reviews       = false
+          include_pattern           = coalesce(each.value.branch, "main")
+          minimum_approvals_count   = local.ssm_instance.branch_protection.minimum_approvals_count
+          require_comments_resolved = local.ssm_instance.branch_protection.require_comments_resolved
+          require_linear_history    = local.ssm_instance.branch_protection.require_linear_history
+          require_pull_request      = true
+        }
+      }
+      iam = {
+        "roles/securesourcemanager.repoAdmin" = [
+          module.branch-network-sa.iam_email,
+          "serviceAccount:${var.automation.service_accounts.resman}",
+        ]
+        "roles/securesourcemanager.repoReader" = [
+          module.branch-network-r-sa.iam_email,
+          module.branch-network-sa-cicd[0].iam_email,
+          module.branch-network-r-sa-cicd[0].iam_email,
+        ]
       }
     }
   }
-  depends_on = [module.branch-network-sa-cicd]
+  depends_on = [
+    module.branch-network-sa-cicd,
+    module.branch-network-r-sa-cicd,
+  ]
 }
 
 # read-write (apply) SA used by CI/CD workflows to impersonate automation SA
@@ -57,14 +75,18 @@ module "branch-network-sa-cicd" {
     : {}
   )
   project_id   = var.automation.project_id
-  name         = "prod-resman-net-1"
+  name         = "resman-net-cicd-1"
+  prefix       = "prod"
   display_name = "Terraform CI/CD stage 2 networking service account."
-  prefix       = var.prefix
   iam = (
-    each.value.type == "sourcerepo"
-    # used directly from the cloud build trigger for source repos
+    each.value.type == "ssm"
+    # SSM repo SA: allow SSM service agent to mint tokens and allow self actAs for Cloud Build
     ? {
-      "roles/iam.serviceAccountUser" = local.automation_resman_sa_iam
+      "roles/iam.serviceAccountTokenCreator" = [local.ssm_service_agent_iam_email]
+      "roles/iam.serviceAccountUser" = [
+        "serviceAccount:prod-resman-net-cicd-1@${var.automation.project_id}.iam.gserviceaccount.com",
+        "serviceAccount:${var.automation.service_accounts.resman}",
+      ]
     }
     # impersonated via workload identity federation for external repos
     : {
@@ -83,7 +105,12 @@ module "branch-network-sa-cicd" {
     }
   )
   iam_project_roles = {
-    (var.automation.project_id) = ["roles/logging.logWriter"]
+    (var.automation.project_id) = each.value.type == "ssm" ? [
+      "roles/cloudbuild.builds.editor",
+      "roles/logging.logWriter",
+      "roles/securesourcemanager.instanceAccessor",
+      "roles/serviceusage.serviceUsageConsumer",
+    ] : ["roles/logging.logWriter"]
   }
   iam_storage_roles = {
     (var.automation.outputs_bucket) = ["roles/storage.objectViewer"]
@@ -100,13 +127,17 @@ module "branch-network-r-sa-cicd" {
     : {}
   )
   project_id   = var.automation.project_id
-  name         = "prod-resman-net-1r"
+  name         = "resman-net-cicd-1r"
+  prefix       = "prod"
   display_name = "Terraform CI/CD stage 2 networking service account (read-only)."
-  prefix       = var.prefix
   iam = (
-    each.value.type == "sourcerepo"
-    # build trigger for read-only SA is optionally defined by users
-    ? {}
+    each.value.type == "ssm"
+    # allow the SSM repo SA to launch PR plan builds as the read-only SA
+    ? {
+      "roles/iam.serviceAccountUser" = [
+        module.branch-network-sa-cicd[0].iam_email
+      ]
+    }
     # impersonated via workload identity federation for external repos
     : {
       "roles/iam.workloadIdentityUser" = [
@@ -119,7 +150,10 @@ module "branch-network-r-sa-cicd" {
     }
   )
   iam_project_roles = {
-    (var.automation.project_id) = ["roles/logging.logWriter"]
+    (var.automation.project_id) = each.value.type == "ssm" ? [
+      "roles/logging.logWriter",
+      "roles/securesourcemanager.instanceAccessor",
+    ] : ["roles/logging.logWriter"]
   }
   iam_storage_roles = {
     (var.automation.outputs_bucket) = ["roles/storage.objectViewer"]

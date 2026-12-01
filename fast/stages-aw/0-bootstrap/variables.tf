@@ -132,19 +132,28 @@ variable "cicd_repositories" {
       v == null || (
         try(v.identity_provider, null) != null
         ||
-        try(v.type, null) == "sourcerepo"
+        try(v.type, null) == "ssm"
       )
     ])
-    error_message = "Non-null repositories need a non-null provider unless type is 'sourcerepo'."
+    error_message = "Non-null repositories need a non-null provider unless type is 'ssm'."
   }
   validation {
     condition = alltrue([
       for k, v in coalesce(var.cicd_repositories, {}) :
       v == null || (
-        contains(["github", "gitlab", "sourcerepo"], coalesce(try(v.type, null), "null"))
+        contains(["github", "gitlab", "ssm"], coalesce(try(v.type, null), "null"))
       )
     ])
-    error_message = "Invalid repository type, supported types: 'github' 'gitlab' or 'sourcerepo'."
+    error_message = "Invalid repository type, supported types: 'github' 'gitlab' or 'ssm'."
+  }
+  validation {
+    condition = (
+      !contains(["IL4", "IL5"], var.assured_workloads.regime)
+      || !anytrue([
+        for k, v in coalesce(var.cicd_repositories, {}) : try(v.type, null) == "ssm"
+      ])
+    )
+    error_message = "Secure Source Manager ('ssm') is not supported in IL4 or IL5 compliance regimes. Use 'github' or 'gitlab' instead."
   }
   validation {
     condition = alltrue([
@@ -849,6 +858,24 @@ variable "siem_export" {
     )
     error_message = "SIEM export sink names ('siem-<tier>-<region>') must not collide with keys in log_sinks."
   }
+}
+
+variable "ssm_config" {
+  description = "Optional Secure Source Manager instance configuration. Defaults location to 'us-central1' (in the US, SSM supports 'us-central1' and 'us-east1') and default-branch protection opt-in via branch_protection.enabled."
+  type = object({
+    branch_protection = optional(object({
+      enabled                   = optional(bool, false)
+      minimum_approvals_count   = optional(number, 1)
+      require_comments_resolved = optional(bool, true)
+      require_linear_history    = optional(bool, false)
+    }), {})
+    ca_pool_id = optional(string)
+    is_private = optional(bool, false)
+    kms_key    = optional(string)
+    location   = optional(string, "us-central1")
+  })
+  nullable = false
+  default  = {}
 }
 
 variable "workforce_identity_pool" {

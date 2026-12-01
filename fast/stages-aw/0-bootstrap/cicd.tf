@@ -43,7 +43,7 @@ locals {
       v != null
       &&
       (
-        try(v.type, null) == "sourcerepo"
+        try(v.type, null) == "ssm"
         ||
         contains(
           keys(local.workload_identity_providers),
@@ -58,9 +58,16 @@ locals {
   }
   _cicd_sa_iam = {
     for k, v in local.cicd_repositories : k => (
-      v.type == "sourcerepo"
-      # used directly from the cloud build trigger for source repos
-      ? {}
+      v.type == "ssm"
+      # SSM repo SA: allow SSM service agent to mint tokens and allow self actAs for Cloud Build
+      ? {
+        "roles/iam.serviceAccountTokenCreator" = [
+          module.automation-project.service_agents["sourcemanager"].iam_email
+        ]
+        "roles/iam.serviceAccountUser" = [
+          "serviceAccount:${var.env}-${k}-cicd-1@${module.automation-project.project_id}.iam.gserviceaccount.com"
+        ]
+      }
       # impersonated via workload identity federation for external repos
       : {
         "roles/iam.workloadIdentityUser" = (
@@ -80,9 +87,13 @@ locals {
   }
   _cicd_r_sa_iam = {
     for k, v in local.cicd_repositories : k => (
-      v.type == "sourcerepo"
-      # build trigger for read-only SA is optionally defined by users
-      ? {}
+      v.type == "ssm"
+      # allow the SSM repo SA (<stage>-cicd-1) to launch PR plan builds as <stage>-cicd-1r
+      ? {
+        "roles/iam.serviceAccountUser" = [
+          module.automation-tf-cicd-sa[k].iam_email
+        ]
+      }
       # impersonated via workload identity federation for external repos
       : {
         "roles/iam.workloadIdentityUser" = [
@@ -108,43 +119,67 @@ locals {
       "0-globals.auto.tfvars.json"
     ]
   }
+  ssm_repositories = {
+    for k, v in local.cicd_repositories : k => v if v.type == "ssm"
+  }
+  ssm_instance_id = "${local.prefix}-ssm-instance"
 }
 
-# source repository
+# secure source manager instance and repository
 
 module "automation-tf-cicd-repo" {
-  source = "../../../modules/source-repository"
-  for_each = {
-    for k, v in local.cicd_repositories : k => v if v.type == "sourcerepo"
+  source      = "../../../modules/secure-source-manager-instance"
+  for_each    = length(local.ssm_repositories) > 0 ? { 0 = true } : {}
+  project_id  = module.automation-project.project_id
+  location    = var.ssm_config.location
+  instance_id = local.ssm_instance_id
+  kms_key     = var.ssm_config.kms_key
+  private_configs = {
+    is_private = var.ssm_config.is_private
+    ca_pool_id = var.ssm_config.ca_pool_id
   }
-  project_id = module.automation-project.project_id
-  name       = each.value.name
-  iam = {
-    "roles/source.admin" = [
-      each.key == "bootstrap"
-      ? module.automation-tf-bootstrap-sa.iam_email
-      : module.automation-tf-resman-sa.iam_email
-    ]
-    "roles/source.reader" = concat(
-      [module.automation-tf-cicd-sa[each.key].iam_email],
-      each.key == "bootstrap"
-      ? [module.automation-tf-bootstrap-r-sa.iam_email]
-      : [module.automation-tf-resman-r-sa.iam_email]
-    )
+  iam_bindings_additive = {
+    resman_repo_creator = {
+      member = module.automation-tf-resman-sa.iam_email
+      role   = "roles/securesourcemanager.instanceRepositoryCreator"
+    }
   }
-  triggers = {
-    "fast-0-${each.key}" = {
-      filename        = ".cloudbuild/workflow.yaml"
-      included_files  = ["**/*tf", ".cloudbuild/workflow.yaml"]
-      service_account = module.automation-tf-cicd-sa[each.key].id
-      substitutions   = {}
-      template = {
-        project_id  = null
-        branch_name = each.value.branch
-        tag_name    = null
+  repositories = {
+    for k, v in local.ssm_repositories : v.name => {
+      description     = "FAST Secure Source Manager repository for ${k} stage."
+      service_account = module.automation-tf-cicd-sa[k].email
+      initial_config = {
+        default_branch = coalesce(v.branch, "main")
+      }
+      branch_rules = !var.ssm_config.branch_protection.enabled ? {} : {
+        default = {
+          allow_stale_reviews       = false
+          include_pattern           = coalesce(v.branch, "main")
+          minimum_approvals_count   = var.ssm_config.branch_protection.minimum_approvals_count
+          require_comments_resolved = var.ssm_config.branch_protection.require_comments_resolved
+          require_linear_history    = var.ssm_config.branch_protection.require_linear_history
+          require_pull_request      = true
+        }
+      }
+      iam = {
+        "roles/securesourcemanager.repoAdmin" = [
+          k == "bootstrap"
+          ? module.automation-tf-bootstrap-sa.iam_email
+          : module.automation-tf-resman-sa.iam_email
+        ]
+        "roles/securesourcemanager.repoReader" = concat(
+          [
+            module.automation-tf-cicd-sa[k].iam_email,
+            module.automation-tf-cicd-r-sa[k].iam_email,
+          ],
+          k == "bootstrap"
+          ? [module.automation-tf-bootstrap-r-sa.iam_email]
+          : [module.automation-tf-resman-r-sa.iam_email]
+        )
       }
     }
   }
+  depends_on = [module.automation-tf-cicd-sa]
 }
 
 # SAs used by CI/CD workflows to impersonate automation SAs
@@ -153,12 +188,17 @@ module "automation-tf-cicd-sa" {
   source       = "../../../modules/iam-service-account"
   for_each     = local.cicd_repositories
   project_id   = module.automation-project.project_id
-  name         = "${each.key}-1"
+  name         = "${each.key}-cicd-1"
   display_name = "Terraform CI/CD ${each.key} service account."
-  prefix       = local.prefix
+  prefix       = var.env
   iam          = local._cicd_sa_iam[each.key]
   iam_project_roles = {
-    (module.automation-project.project_id) = ["roles/logging.logWriter"]
+    (module.automation-project.project_id) = each.value.type == "ssm" ? [
+      "roles/cloudbuild.builds.editor",
+      "roles/logging.logWriter",
+      "roles/securesourcemanager.instanceAccessor",
+      "roles/serviceusage.serviceUsageConsumer",
+    ] : ["roles/logging.logWriter"]
   }
   iam_storage_roles = {
     (module.automation-tf-output-gcs.name) = ["roles/storage.objectViewer"]
@@ -169,12 +209,15 @@ module "automation-tf-cicd-r-sa" {
   source       = "../../../modules/iam-service-account"
   for_each     = local.cicd_repositories
   project_id   = module.automation-project.project_id
-  name         = "${each.key}-1r"
+  name         = "${each.key}-cicd-1r"
   display_name = "Terraform CI/CD ${each.key} service account (read-only)."
-  prefix       = local.prefix
+  prefix       = var.env
   iam          = local._cicd_r_sa_iam[each.key]
   iam_project_roles = {
-    (module.automation-project.project_id) = ["roles/logging.logWriter"]
+    (module.automation-project.project_id) = compact([
+      "roles/logging.logWriter",
+      each.value.type == "ssm" ? "roles/securesourcemanager.instanceAccessor" : null,
+    ])
   }
   iam_storage_roles = {
     (module.automation-tf-output-gcs.name) = ["roles/storage.objectViewer"]

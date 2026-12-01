@@ -74,13 +74,13 @@ locals {
       authoritative = [
         "roles/cloudasset.owner",
         "roles/cloudsupport.techSupportEditor",
-        "roles/iam.securityReviewer",
         "roles/logging.admin",
         "roles/securitycenter.admin",
       ]
       additive = [
         "roles/accesscontextmanager.policyAdmin",
         "roles/iam.organizationRoleAdmin",
+        "roles/iam.securityReviewer",
         "roles/orgpolicy.policyAdmin"
       ]
     }

@@ -35,3 +35,10 @@ resource "google_storage_bucket_object" "workflows" {
   name     = "workflows/${replace(each.key, "_", "-")}-workflow.yaml"
   content  = sensitive(each.value)
 }
+
+resource "google_storage_bucket_object" "triggers" {
+  for_each = merge(local.cicd_triggers, local.team_cicd_triggers)
+  bucket   = var.automation.outputs_bucket
+  name     = "workflows/${replace(each.key, "_", "-")}-triggers.yaml"
+  content  = sensitive(each.value)
+}

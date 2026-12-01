@@ -16,76 +16,100 @@
 
 # tfdoc:file:description CI/CD resources for the GKE multitenant branch.
 
-# source repositories
+# secure source manager repositories
 
 module "branch-gke-dev-cicd-repo" {
-  source = "../../../modules/source-repository"
+  source = "../../../modules/secure-source-manager-instance"
   for_each = (
-    try(local.cicd_repositories.gke_dev.type, null) == "sourcerepo"
+    try(local.cicd_repositories.gke_dev.type, null) == "ssm"
     ? { 0 = local.cicd_repositories.gke_dev }
     : {}
   )
-  project_id = var.automation.project_id
-  name       = each.value.name
-  iam = {
-    "roles/source.admin" = compact([
-      try(module.branch-gke-dev-sa[0].iam_email, "")
-    ])
-    "roles/source.reader" = compact([
-      try(module.branch-gke-dev-sa-cicd[0].iam_email, "")
-    ])
-  }
-  triggers = {
-    fast-03-gke-dev = {
-      filename = ".cloudbuild/workflow.yaml"
-      included_files = [
-        "**/*json", "**/*tf", "**/*yaml", ".cloudbuild/workflow.yaml"
-      ]
-      service_account = module.branch-gke-dev-sa-cicd[0].id
-      substitutions   = {}
-      template = {
-        project_id  = null
-        branch_name = each.value.branch == null ? null : "^${trim(each.value.branch, "^$")}$"
-        tag_name    = null
+  project_id      = var.automation.project_id
+  location        = local.ssm_instance.location
+  instance_id     = local.ssm_instance.id
+  instance_create = false
+  repositories = {
+    (each.value.name) = {
+      description     = "FAST Secure Source Manager repository for GKE multitenant development stage."
+      service_account = module.branch-gke-dev-sa-cicd[0].email
+      initial_config = {
+        default_branch = coalesce(each.value.branch, "main")
+      }
+      branch_rules = !local.ssm_instance.branch_protection.enabled ? {} : {
+        default = {
+          allow_stale_reviews       = false
+          include_pattern           = coalesce(each.value.branch, "main")
+          minimum_approvals_count   = local.ssm_instance.branch_protection.minimum_approvals_count
+          require_comments_resolved = local.ssm_instance.branch_protection.require_comments_resolved
+          require_linear_history    = local.ssm_instance.branch_protection.require_linear_history
+          require_pull_request      = true
+        }
+      }
+      iam = {
+        "roles/securesourcemanager.repoAdmin" = compact([
+          try(module.branch-gke-dev-sa[0].iam_email, ""),
+          "serviceAccount:${var.automation.service_accounts.resman}",
+        ])
+        "roles/securesourcemanager.repoReader" = compact([
+          try(module.branch-gke-dev-r-sa[0].iam_email, ""),
+          try(module.branch-gke-dev-sa-cicd[0].iam_email, ""),
+          try(module.branch-gke-dev-r-sa-cicd[0].iam_email, ""),
+        ])
       }
     }
   }
-  depends_on = [module.branch-gke-dev-sa-cicd]
+  depends_on = [
+    module.branch-gke-dev-sa-cicd,
+    module.branch-gke-dev-r-sa-cicd,
+  ]
 }
 
 module "branch-gke-prod-cicd-repo" {
-  source = "../../../modules/source-repository"
+  source = "../../../modules/secure-source-manager-instance"
   for_each = (
-    try(local.cicd_repositories.gke_prod.type, null) == "sourcerepo"
+    try(local.cicd_repositories.gke_prod.type, null) == "ssm"
     ? { 0 = local.cicd_repositories.gke_prod }
     : {}
   )
-  project_id = var.automation.project_id
-  name       = each.value.name
-  iam = {
-    "roles/source.admin" = compact([
-      try(module.branch-gke-prod-sa[0].iam_email, "")
-    ])
-    "roles/source.reader" = compact([
-      try(module.branch-gke-prod-sa-cicd[0].iam_email, "")
-    ])
-  }
-  triggers = {
-    fast-03-gke-prod = {
-      filename = ".cloudbuild/workflow.yaml"
-      included_files = [
-        "**/*json", "**/*tf", "**/*yaml", ".cloudbuild/workflow.yaml"
-      ]
-      service_account = module.branch-gke-prod-sa-cicd[0].id
-      substitutions   = {}
-      template = {
-        project_id  = null
-        branch_name = each.value.branch == null ? null : "^${trim(each.value.branch, "^$")}$"
-        tag_name    = null
+  project_id      = var.automation.project_id
+  location        = local.ssm_instance.location
+  instance_id     = local.ssm_instance.id
+  instance_create = false
+  repositories = {
+    (each.value.name) = {
+      description     = "FAST Secure Source Manager repository for GKE multitenant production stage."
+      service_account = module.branch-gke-prod-sa-cicd[0].email
+      initial_config = {
+        default_branch = coalesce(each.value.branch, "main")
+      }
+      branch_rules = !local.ssm_instance.branch_protection.enabled ? {} : {
+        default = {
+          allow_stale_reviews       = false
+          include_pattern           = coalesce(each.value.branch, "main")
+          minimum_approvals_count   = local.ssm_instance.branch_protection.minimum_approvals_count
+          require_comments_resolved = local.ssm_instance.branch_protection.require_comments_resolved
+          require_linear_history    = local.ssm_instance.branch_protection.require_linear_history
+          require_pull_request      = true
+        }
+      }
+      iam = {
+        "roles/securesourcemanager.repoAdmin" = compact([
+          try(module.branch-gke-prod-sa[0].iam_email, ""),
+          "serviceAccount:${var.automation.service_accounts.resman}",
+        ])
+        "roles/securesourcemanager.repoReader" = compact([
+          try(module.branch-gke-prod-r-sa[0].iam_email, ""),
+          try(module.branch-gke-prod-sa-cicd[0].iam_email, ""),
+          try(module.branch-gke-prod-r-sa-cicd[0].iam_email, ""),
+        ])
       }
     }
   }
-  depends_on = [module.branch-gke-prod-sa-cicd]
+  depends_on = [
+    module.branch-gke-prod-sa-cicd,
+    module.branch-gke-prod-r-sa-cicd,
+  ]
 }
 
 # read-write (apply) SAs used by CI/CD workflows to impersonate automation SAs
@@ -98,14 +122,18 @@ module "branch-gke-dev-sa-cicd" {
     : {}
   )
   project_id   = var.automation.project_id
-  name         = "dev-resman-gke-1"
+  name         = "resman-gke-cicd-1"
+  prefix       = "dev"
   display_name = "Terraform CI/CD GKE development service account."
-  prefix       = var.prefix
   iam = (
-    each.value.type == "sourcerepo"
-    # used directly from the cloud build trigger for source repos
+    each.value.type == "ssm"
+    # SSM repo SA: allow SSM service agent to mint tokens and allow self actAs for Cloud Build
     ? {
-      "roles/iam.serviceAccountUser" = local.automation_resman_sa_iam
+      "roles/iam.serviceAccountTokenCreator" = [local.ssm_service_agent_iam_email]
+      "roles/iam.serviceAccountUser" = [
+        "serviceAccount:dev-resman-gke-cicd-1@${var.automation.project_id}.iam.gserviceaccount.com",
+        "serviceAccount:${var.automation.service_accounts.resman}",
+      ]
     }
     # impersonated via workload identity federation for external repos
     : {
@@ -124,7 +152,12 @@ module "branch-gke-dev-sa-cicd" {
     }
   )
   iam_project_roles = {
-    (var.automation.project_id) = ["roles/logging.logWriter"]
+    (var.automation.project_id) = each.value.type == "ssm" ? [
+      "roles/cloudbuild.builds.editor",
+      "roles/logging.logWriter",
+      "roles/securesourcemanager.instanceAccessor",
+      "roles/serviceusage.serviceUsageConsumer",
+    ] : ["roles/logging.logWriter"]
   }
   iam_storage_roles = {
     (var.automation.outputs_bucket) = ["roles/storage.objectViewer"]
@@ -139,14 +172,18 @@ module "branch-gke-prod-sa-cicd" {
     : {}
   )
   project_id   = var.automation.project_id
-  name         = "prod-resman-gke-1"
+  name         = "resman-gke-cicd-1"
+  prefix       = "prod"
   display_name = "Terraform CI/CD GKE production service account."
-  prefix       = var.prefix
   iam = (
-    each.value.type == "sourcerepo"
-    # used directly from the cloud build trigger for source repos
+    each.value.type == "ssm"
+    # SSM repo SA: allow SSM service agent to mint tokens and allow self actAs for Cloud Build
     ? {
-      "roles/iam.serviceAccountUser" = local.automation_resman_sa_iam
+      "roles/iam.serviceAccountTokenCreator" = [local.ssm_service_agent_iam_email]
+      "roles/iam.serviceAccountUser" = [
+        "serviceAccount:prod-resman-gke-cicd-1@${var.automation.project_id}.iam.gserviceaccount.com",
+        "serviceAccount:${var.automation.service_accounts.resman}",
+      ]
     }
     # impersonated via workload identity federation for external repos
     : {
@@ -165,7 +202,12 @@ module "branch-gke-prod-sa-cicd" {
     }
   )
   iam_project_roles = {
-    (var.automation.project_id) = ["roles/logging.logWriter"]
+    (var.automation.project_id) = each.value.type == "ssm" ? [
+      "roles/cloudbuild.builds.editor",
+      "roles/logging.logWriter",
+      "roles/securesourcemanager.instanceAccessor",
+      "roles/serviceusage.serviceUsageConsumer",
+    ] : ["roles/logging.logWriter"]
   }
   iam_storage_roles = {
     (var.automation.outputs_bucket) = ["roles/storage.objectViewer"]
@@ -182,13 +224,17 @@ module "branch-gke-dev-r-sa-cicd" {
     : {}
   )
   project_id   = var.automation.project_id
-  name         = "dev-resman-gke-1r"
+  name         = "resman-gke-cicd-1r"
+  prefix       = "dev"
   display_name = "Terraform CI/CD gke multitenant development service account (read-only)."
-  prefix       = var.prefix
   iam = (
-    each.value.type == "sourcerepo"
-    # build trigger for read-only SA is optionally defined by users
-    ? {}
+    each.value.type == "ssm"
+    # allow the SSM repo SA to launch PR plan builds as the read-only SA
+    ? {
+      "roles/iam.serviceAccountUser" = [
+        module.branch-gke-dev-sa-cicd[0].iam_email
+      ]
+    }
     # impersonated via workload identity federation for external repos
     : {
       "roles/iam.workloadIdentityUser" = [
@@ -201,7 +247,10 @@ module "branch-gke-dev-r-sa-cicd" {
     }
   )
   iam_project_roles = {
-    (var.automation.project_id) = ["roles/logging.logWriter"]
+    (var.automation.project_id) = each.value.type == "ssm" ? [
+      "roles/logging.logWriter",
+      "roles/securesourcemanager.instanceAccessor",
+    ] : ["roles/logging.logWriter"]
   }
   iam_storage_roles = {
     (var.automation.outputs_bucket) = ["roles/storage.objectViewer"]
@@ -216,13 +265,17 @@ module "branch-gke-prod-r-sa-cicd" {
     : {}
   )
   project_id   = var.automation.project_id
-  name         = "prod-resman-gke-1r"
+  name         = "resman-gke-cicd-1r"
+  prefix       = "prod"
   display_name = "Terraform CI/CD gke multitenant production service account (read-only)."
-  prefix       = var.prefix
   iam = (
-    each.value.type == "sourcerepo"
-    # build trigger for read-only SA is optionally defined by users
-    ? {}
+    each.value.type == "ssm"
+    # allow the SSM repo SA to launch PR plan builds as the read-only SA
+    ? {
+      "roles/iam.serviceAccountUser" = [
+        module.branch-gke-prod-sa-cicd[0].iam_email
+      ]
+    }
     # impersonated via workload identity federation for external repos
     : {
       "roles/iam.workloadIdentityUser" = [
@@ -235,7 +288,10 @@ module "branch-gke-prod-r-sa-cicd" {
     }
   )
   iam_project_roles = {
-    (var.automation.project_id) = ["roles/logging.logWriter"]
+    (var.automation.project_id) = each.value.type == "ssm" ? [
+      "roles/logging.logWriter",
+      "roles/securesourcemanager.instanceAccessor",
+    ] : ["roles/logging.logWriter"]
   }
   iam_storage_roles = {
     (var.automation.outputs_bucket) = ["roles/storage.objectViewer"]

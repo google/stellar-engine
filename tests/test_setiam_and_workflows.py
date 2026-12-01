@@ -49,10 +49,10 @@ _GITLAB_TEMPLATES = (
     _RESMAN_DIR / "templates/workflow-gitlab.yaml",
     _ASSETS_DIR / "templates/workflow-gitlab.yaml",
 )
-_SOURCEREPO_TEMPLATES = (
-    _BOOTSTRAP_DIR / "templates/workflow-sourcerepo.yaml",
-    _RESMAN_DIR / "templates/workflow-sourcerepo.yaml",
-    _ASSETS_DIR / "templates/workflow-sourcerepo.yaml",
+_SSM_TEMPLATES = (
+    _BOOTSTRAP_DIR / "templates/workflow-ssm.yaml",
+    _RESMAN_DIR / "templates/workflow-ssm.yaml",
+    _ASSETS_DIR / "templates/workflow-ssm.yaml",
 )
 
 _APPLY_SA = "apply@my-project.iam.gserviceaccount.com"
@@ -60,6 +60,7 @@ _PLAN_SA = "plan@my-project.iam.gserviceaccount.com"
 _APPLY_PROVIDERS = "1-resman-providers.tf"
 _PLAN_PROVIDERS = "1-resman-r-providers.tf"
 _EXPECTED_TF_VERSION = "1.13.3"
+_EXPECTED_SSM_TF_VERSION = "1.17.2"
 _UNRENDERED_VAR_RE = re.compile(r"(?<!\$)\$\{[^{}]+\}")
 
 
@@ -361,16 +362,12 @@ class TestCicdWorkflowHardening(unittest.TestCase):
         self.assertEqual(gl_contents[0], gl_contents[1])
         self.assertEqual(gl_contents[0], gl_contents[2])
 
-        sr_contents = [
-            p.read_text(encoding="utf-8") for p in _SOURCEREPO_TEMPLATES
-        ]
-        self.assertEqual(sr_contents[0], sr_contents[1])
-        self.assertEqual(sr_contents[0], sr_contents[2])
+        ssm_contents = [p.read_text(encoding="utf-8") for p in _SSM_TEMPLATES]
+        self.assertEqual(ssm_contents[0], ssm_contents[1])
+        self.assertEqual(ssm_contents[0], ssm_contents[2])
 
     def test_workflows_use_gcloud_storage_and_supported_tf_version(self):
-        for tpl_path in (
-            _GITHUB_TEMPLATES + _GITLAB_TEMPLATES + _SOURCEREPO_TEMPLATES
-        ):
+        for tpl_path in _GITHUB_TEMPLATES + _GITLAB_TEMPLATES + _SSM_TEMPLATES:
             with self.subTest(template=str(tpl_path.relative_to(_REPO_ROOT))):
                 content = tpl_path.read_text(encoding="utf-8")
                 self.assertNotIn("gcloud alpha storage", content)
@@ -378,8 +375,8 @@ class TestCicdWorkflowHardening(unittest.TestCase):
                 self.assertNotIn("gsutil", content)
                 self.assertIn("gcloud storage cp", content)
 
-        for tpl_path in _SOURCEREPO_TEMPLATES:
-            with self.subTest(sourcerepo=str(tpl_path.relative_to(_REPO_ROOT))):
+        for tpl_path in _SSM_TEMPLATES:
+            with self.subTest(ssm=str(tpl_path.relative_to(_REPO_ROOT))):
                 placeholder = (
                     "${tf_var_files == [] ? \"''\" : "
                     'join("\\n    ", tf_var_files)}'
@@ -395,7 +392,7 @@ class TestCicdWorkflowHardening(unittest.TestCase):
                 parsed = yaml.safe_load(rendered)
                 self.assertEqual(
                     parsed["substitutions"]["_TF_VERSION"],
-                    _EXPECTED_TF_VERSION,
+                    _EXPECTED_SSM_TF_VERSION,
                 )
 
     def test_stages_aw_declare_versions_tf(self):

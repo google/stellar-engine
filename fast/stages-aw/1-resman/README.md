@@ -168,6 +168,8 @@ Applying this configuration provisions the team resources required to delegate f
 
 Use `folder_iam.envs` to manage environment folder IAM bindings; the optional `admin` attribute in `envs_folders` is unused and kept only for compatibility. Use the `folder_iam` variable to manage authoritative IAM bindings on top-level folders. For finer-grained adjustments, edit the `iam`, `iam_bindings`, and `iam_bindings_additive` module inputs in the corresponding `branch-*.tf` file following the human-versus-machine principal pattern documented in the [Stage 0 customizations](../0-bootstrap/README.md#3-customizations) section.
 
+When using Secure Source Manager (`type = "ssm"`), Stage 1 repositories inherit `ssm_config.branch_protection` from Stage 0 (disabled by default so newly created empty repositories can accept their initial push; set `ssm_config.branch_protection.enabled = true` in Stage 0 and re-apply Stage 1 after seeding). Because `prod-resman-0` receives only `roles/securesourcemanager.repoCreator` at the project level (never project-wide `repoAdmin`, to isolate Stage 0's `fast-bootstrap` repository), SSM automatically grants `prod-resman-0` `repoAdmin` on each newly created Stage 1 repository; if a first-time `terraform apply` hits a transient `403` during SSM's up-to-2-minute IAM propagation window, re-run `terraform apply` once propagation completes.
+
 See [IAM.md](./IAM.md) for the full list of IAM roles managed by this stage.
 
 ### IAM Deny guardrails
@@ -197,45 +199,45 @@ Clone an existing `branch-*.tf` file and update its module names and folder iden
 |---|---|:---:|:---:|:---:|
 | [alert_email](variables.tf#L19) | Email to receive log alerts. | <code>string</code> | ✓ |  |
 | [automation](variables.tf#L35) | Automation resources created by the bootstrap stage. | <code>object&#40;&#123;&#8230;&#125;&#41;</code> | ✓ |  |
-| [billing_account](variables.tf#L61) | Billing account id. If billing account is not part of the same org set `is_org_level` to `false`. To disable handling of billing IAM roles set `no_iam` to `true`. | <code>object&#40;&#123;&#8230;&#125;&#41;</code> | ✓ |  |
-| [common_services_folder](variables.tf#L175) | Common services folder where non-tenant related resources should be kept. | <code>string</code> | ✓ |  |
-| [envs_folders](variables.tf#L208) | List of environments to be created for projects to go into. The optional admin attribute is unused and kept for compatibility; manage environment folder IAM via folder_iam.envs. | <code>map&#40;object&#40;&#123;&#8230;&#125;&#41;&#41;</code> | ✓ |  |
-| [organization](variables.tf#L343) | Organization details. | <code>object&#40;&#123;&#8230;&#125;&#41;</code> | ✓ |  |
-| [prefix](variables.tf#L359) | Prefix used for resources that need unique names. Use 7 characters or less. | <code>string</code> | ✓ |  |
-| [regime_mapping](variables.tf#L370) | Mapping of compliance regime names to short codes. | <code>map&#40;string&#41;</code> | ✓ |  |
-| [regions](variables.tf#L375) | Region definitions. Inherited from 0-bootstrap outputs. Must be specified in bootstrap terraform.tfvars. | <code>object&#40;&#123;&#8230;&#125;&#41;</code> | ✓ |  |
+| [billing_account](variables.tf#L71) | Billing account id. If billing account is not part of the same org set `is_org_level` to `false`. To disable handling of billing IAM roles set `no_iam` to `true`. | <code>object&#40;&#123;&#8230;&#125;&#41;</code> | ✓ |  |
+| [common_services_folder](variables.tf#L194) | Common services folder where non-tenant related resources should be kept. | <code>string</code> | ✓ |  |
+| [envs_folders](variables.tf#L227) | List of environments to be created for projects to go into. The optional admin attribute is unused and kept for compatibility; manage environment folder IAM via folder_iam.envs. | <code>map&#40;object&#40;&#123;&#8230;&#125;&#41;&#41;</code> | ✓ |  |
+| [organization](variables.tf#L362) | Organization details. | <code>object&#40;&#123;&#8230;&#125;&#41;</code> | ✓ |  |
+| [prefix](variables.tf#L378) | Prefix used for resources that need unique names. Use 7 characters or less. | <code>string</code> | ✓ |  |
+| [regime_mapping](variables.tf#L389) | Mapping of compliance regime names to short codes. | <code>map&#40;string&#41;</code> | ✓ |  |
+| [regions](variables.tf#L394) | Region definitions. Inherited from 0-bootstrap outputs. Must be specified in bootstrap terraform.tfvars. | <code>object&#40;&#123;&#8230;&#125;&#41;</code> | ✓ |  |
 | [assured_workloads](variables.tf#L24) | Configuration for Assured Workloads. | <code>object&#40;&#123;&#8230;&#125;&#41;</code> |  | <code>&#123;&#125;</code> |
-| [billing_override](variables.tf#L72) | Optional billing override configuration. If set, disables service account impersonation for project billing linkage and runs under the user account using the specified quota projects. | <code>object&#40;&#123;&#8230;&#125;&#41;</code> |  | <code>null</code> |
-| [cicd_repositories](variables.tf#L81) | CI/CD repository configuration. Identity providers reference keys in the `automation.federated_identity_providers` variable. Set to null to disable, or set individual repositories to null if not needed. | <code>object&#40;&#123;&#8230;&#125;&#41;</code> |  | <code>null</code> |
-| [custom_roles](variables.tf#L180) | Custom roles defined at the org level, in key => id format. | <code>object&#40;&#123;&#8230;&#125;&#41;</code> |  | <code>null</code> |
-| [deploy_org_resources](variables.tf#L192) | Granular control over the deployment of organization-level resources. | <code>object&#40;&#123;&#8230;&#125;&#41;</code> |  | <code>&#123;&#125;</code> |
-| [factories_config](variables.tf#L215) | Configuration for the resource factories or external data. | <code>object&#40;&#123;&#8230;&#125;&#41;</code> |  | <code>&#123;&#125;</code> |
-| [fast_features](variables.tf#L225) | Selective control for top-level FAST features. | <code>object&#40;&#123;&#8230;&#125;&#41;</code> |  | <code>&#123;&#125;</code> |
-| [folder_iam](variables.tf#L241) | Authoritative IAM for top-level folders. | <code>object&#40;&#123;&#8230;&#125;&#41;</code> |  | <code>&#123;&#125;</code> |
-| [force_destroy](variables.tf#L258) | Toggles force_destroy for GCS buckets. | <code>bool</code> |  | <code>false</code> |
-| [groups](variables.tf#L264) | Group names or IAM-format principals to grant organization-level permissions. If just the name is provided, the 'group:' principal and organization domain are interpolated. | <code>object&#40;&#123;&#8230;&#125;&#41;</code> |  | <code>&#123;&#125;</code> |
-| [iam_deny_guardrails](variables.tf#L279) | Opt-in IAM v2 Deny baseline guardrails applied to tenant folders. Requires roles/iam.denyAdmin for apply and roles/iam.denyReviewer for read-only plan bound at the organization scope rather than on folders or projects. | <code>object&#40;&#123;&#8230;&#125;&#41;</code> |  | <code>&#123;&#125;</code> |
-| [kms_protection_level](variables.tf#L335) | KMS protection level. | <code>string</code> |  | <code>null</code> |
-| [outputs_location](variables.tf#L353) | Enable writing provider, tfvars and CI/CD workflow files to local filesystem. Leave null to disable. | <code>string</code> |  | <code>null</code> |
-| [team_folders](variables.tf#L384) | Team folders to be created. Format is described in a code comment. | <code>map&#40;object&#40;&#123;&#8230;&#125;&#41;&#41;</code> |  | <code>null</code> |
-| [tenants](variables.tf#L400) | Lightweight tenant definitions. | <code>map&#40;object&#40;&#123;&#8230;&#125;&#41;&#41;</code> |  | <code>&#123;&#125;</code> |
-| [tenants_config](variables.tf#L429) | Lightweight tenants shared configuration. Roles will be assigned to tenant admin group and service accounts. | <code>object&#40;&#123;&#8230;&#125;&#41;</code> |  | <code>&#123;&#125;</code> |
+| [billing_override](variables.tf#L82) | Optional billing override configuration. If set, disables service account impersonation for project billing linkage and runs under the user account using the specified quota projects. | <code>object&#40;&#123;&#8230;&#125;&#41;</code> |  | <code>null</code> |
+| [cicd_repositories](variables.tf#L91) | CI/CD repository configuration. Identity providers reference keys in the `automation.federated_identity_providers` variable. Set to null to disable, or set individual repositories to null if not needed. | <code>object&#40;&#123;&#8230;&#125;&#41;</code> |  | <code>null</code> |
+| [custom_roles](variables.tf#L199) | Custom roles defined at the org level, in key => id format. | <code>object&#40;&#123;&#8230;&#125;&#41;</code> |  | <code>null</code> |
+| [deploy_org_resources](variables.tf#L211) | Granular control over the deployment of organization-level resources. | <code>object&#40;&#123;&#8230;&#125;&#41;</code> |  | <code>&#123;&#125;</code> |
+| [factories_config](variables.tf#L234) | Configuration for the resource factories or external data. | <code>object&#40;&#123;&#8230;&#125;&#41;</code> |  | <code>&#123;&#125;</code> |
+| [fast_features](variables.tf#L244) | Selective control for top-level FAST features. | <code>object&#40;&#123;&#8230;&#125;&#41;</code> |  | <code>&#123;&#125;</code> |
+| [folder_iam](variables.tf#L260) | Authoritative IAM for top-level folders. | <code>object&#40;&#123;&#8230;&#125;&#41;</code> |  | <code>&#123;&#125;</code> |
+| [force_destroy](variables.tf#L277) | Toggles force_destroy for GCS buckets. | <code>bool</code> |  | <code>false</code> |
+| [groups](variables.tf#L283) | Group names or IAM-format principals to grant organization-level permissions. If just the name is provided, the 'group:' principal and organization domain are interpolated. | <code>object&#40;&#123;&#8230;&#125;&#41;</code> |  | <code>&#123;&#125;</code> |
+| [iam_deny_guardrails](variables.tf#L298) | Opt-in IAM v2 Deny baseline guardrails applied to tenant folders. Requires roles/iam.denyAdmin for apply and roles/iam.denyReviewer for read-only plan bound at the organization scope rather than on folders or projects. | <code>object&#40;&#123;&#8230;&#125;&#41;</code> |  | <code>&#123;&#125;</code> |
+| [kms_protection_level](variables.tf#L354) | KMS protection level. | <code>string</code> |  | <code>null</code> |
+| [outputs_location](variables.tf#L372) | Enable writing provider, tfvars and CI/CD workflow files to local filesystem. Leave null to disable. | <code>string</code> |  | <code>null</code> |
+| [team_folders](variables.tf#L403) | Team folders to be created. Format is described in a code comment. | <code>map&#40;object&#40;&#123;&#8230;&#125;&#41;&#41;</code> |  | <code>null</code> |
+| [tenants](variables.tf#L448) | Lightweight tenant definitions. | <code>map&#40;object&#40;&#123;&#8230;&#125;&#41;&#41;</code> |  | <code>&#123;&#125;</code> |
+| [tenants_config](variables.tf#L477) | Lightweight tenants shared configuration. Roles will be assigned to tenant admin group and service accounts. | <code>object&#40;&#123;&#8230;&#125;&#41;</code> |  | <code>&#123;&#125;</code> |
 
 ## Outputs
 
 | name | description | sensitive |
 |---|---|:---:|
-| [cicd_repositories](outputs.tf#L399) | WIF configuration for CI/CD repositories. |  |
-| [dataplatform](outputs.tf#L413) | Data for the Data Platform stage. |  |
-| [envs](outputs.tf#L429) | Environments folders created for the tenants. |  |
-| [gcve](outputs.tf#L434) | Data for the GCVE stage. |  |
-| [gke_multitenant](outputs.tf#L455) | Data for the GKE multitenant stage. |  |
-| [networking](outputs.tf#L476) | Data for the networking stage. |  |
-| [project_factories](outputs.tf#L485) | Data for the project factories stage. |  |
-| [providers](outputs.tf#L500) | Terraform provider files for this stage and dependent stages. | ✓ |
-| [sandbox](outputs.tf#L507) | Data for the sandbox stage. |  |
-| [security](outputs.tf#L521) | Data for the security stage. |  |
-| [team_cicd_repositories](outputs.tf#L531) | WIF configuration for Team CI/CD repositories. |  |
-| [teams](outputs.tf#L545) | Data for the teams stage. |  |
-| [tfvars](outputs.tf#L557) | Terraform variable files for the following stages. | ✓ |
+| [cicd_repositories](outputs.tf#L419) | WIF configuration for CI/CD repositories. |  |
+| [dataplatform](outputs.tf#L433) | Data for the Data Platform stage. |  |
+| [envs](outputs.tf#L449) | Environments folders created for the tenants. |  |
+| [gcve](outputs.tf#L454) | Data for the GCVE stage. |  |
+| [gke_multitenant](outputs.tf#L475) | Data for the GKE multitenant stage. |  |
+| [networking](outputs.tf#L496) | Data for the networking stage. |  |
+| [project_factories](outputs.tf#L505) | Data for the project factories stage. |  |
+| [providers](outputs.tf#L520) | Terraform provider files for this stage and dependent stages. | ✓ |
+| [sandbox](outputs.tf#L527) | Data for the sandbox stage. |  |
+| [security](outputs.tf#L541) | Data for the security stage. |  |
+| [team_cicd_repositories](outputs.tf#L551) | WIF configuration for Team CI/CD repositories. |  |
+| [teams](outputs.tf#L565) | Data for the teams stage. |  |
+| [tfvars](outputs.tf#L577) | Terraform variable files for the following stages. | ✓ |
 <!-- END TFDOC -->

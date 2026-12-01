@@ -44,6 +44,7 @@ variables {
   billing_account = {
     id = "000000-AAAAAA-000000"
   }
+  cicd_repositories      = null
   common_services_folder = "folders/123456789012"
   envs_folders = {
     Prod = { admin = "gcp-organization-admins@example.com" }
@@ -167,5 +168,209 @@ run "plan_envs_folders_without_admin" {
   assert {
     condition     = toset(keys(module.branch-envs-folders)) == toset(["Prod", "Test"])
     error_message = "Expected envs_folders to plan cleanly when admin is omitted or null."
+  }
+}
+
+run "ssm_cicd_rejected_in_il5" {
+  command = plan
+
+  providers = {
+    google              = google
+    google-beta         = google-beta
+    google.billing      = google.billing
+    google-beta.billing = google-beta.billing
+  }
+
+  variables {
+    cicd_repositories = {
+      networking = {
+        name = "fast-networking"
+        type = "ssm"
+      }
+    }
+  }
+
+  expect_failures = [
+    var.cicd_repositories,
+  ]
+}
+
+run "ssm_team_cicd_rejected_in_il4" {
+  command = plan
+
+  providers = {
+    google              = google
+    google-beta         = google-beta
+    google.billing      = google.billing
+    google-beta.billing = google-beta.billing
+  }
+
+  variables {
+    assured_workloads = {
+      regime   = "IL4"
+      location = "us"
+      folder   = "folders/123456789012"
+    }
+    regime_mapping = {
+      IL4 = "il4"
+    }
+    team_folders = {
+      alpha = {
+        descriptive_name         = "Team Alpha"
+        iam_by_principals        = {}
+        impersonation_principals = []
+        cicd = {
+          name = "fast-team-alpha"
+          type = "ssm"
+        }
+      }
+    }
+  }
+
+  expect_failures = [
+    var.team_folders,
+  ]
+}
+
+run "ssm_cicd_in_fedramp_high" {
+  command = plan
+
+  providers = {
+    google              = google
+    google-beta         = google-beta
+    google.billing      = google.billing
+    google-beta.billing = google-beta.billing
+  }
+
+  variables {
+    assured_workloads = {
+      regime   = "FEDRAMP_HIGH"
+      location = "us"
+      folder   = "folders/123456789012"
+    }
+    regime_mapping = {
+      FEDRAMP_HIGH = "frh"
+    }
+    automation = {
+      outputs_bucket               = "test-outputs-bucket"
+      project_id                   = "test-automation"
+      project_number               = "123456789012"
+      federated_identity_pool      = null
+      federated_identity_providers = {}
+      ssm_instance = {
+        id       = "test-prod-ssm-instance"
+        location = "us-central1"
+      }
+      service_accounts = {
+        resman   = "resman@test-automation.iam.gserviceaccount.com"
+        resman-r = "resman-r@test-automation.iam.gserviceaccount.com"
+      }
+    }
+    cicd_repositories = {
+      networking = {
+        name   = "fast-networking"
+        type   = "ssm"
+        branch = "main"
+      }
+      security = {
+        name   = "fast-security"
+        type   = "ssm"
+        branch = "main"
+      }
+    }
+  }
+
+  assert {
+    condition = (
+      length(module.branch-network-cicd-repo) == 1
+      && length(module.branch-security-cicd-repo) == 1
+    )
+    error_message = "Expected SSM repository modules for networking and security in FEDRAMP_HIGH."
+  }
+
+  assert {
+    condition = (
+      module.branch-network-sa-cicd[0].email == "prod-resman-net-cicd-1@test-automation.iam.gserviceaccount.com"
+      && module.branch-network-r-sa-cicd[0].email == "prod-resman-net-cicd-1r@test-automation.iam.gserviceaccount.com"
+      && module.branch-security-sa-cicd[0].email == "prod-resman-sec-cicd-1@test-automation.iam.gserviceaccount.com"
+      && module.branch-security-r-sa-cicd[0].email == "prod-resman-sec-cicd-1r@test-automation.iam.gserviceaccount.com"
+    )
+    error_message = "Expected Stage 1 CI/CD service accounts to follow prod-resman-<branch>-cicd-1 / -1r naming without deployment prefix."
+  }
+
+  assert {
+    condition = (
+      contains(keys(google_storage_bucket_object.workflows), "networking")
+      && contains(keys(google_storage_bucket_object.workflows), "security")
+      && contains(keys(google_storage_bucket_object.triggers), "networking")
+      && contains(keys(google_storage_bucket_object.triggers), "security")
+      && strcontains(local.cicd_workflows["networking"], "sha256sum -c -")
+      && strcontains(local.cicd_workflows["networking"], "_TF_VERSION: 1.17.2")
+      && strcontains(local.cicd_triggers["networking"], "eventType: pull_request")
+      && strcontains(local.cicd_triggers["networking"], "includedGitRefs: \"^main$\"")
+    )
+    error_message = "Expected Cloud Build workflow and SSM trigger objects for networking and security."
+  }
+}
+
+run "ssm_team_triggers_and_workflow" {
+  command = plan
+
+  providers = {
+    google              = google
+    google-beta         = google-beta
+    google.billing      = google.billing
+    google-beta.billing = google-beta.billing
+  }
+
+  variables {
+    assured_workloads = {
+      regime   = "FEDRAMP_HIGH"
+      location = "us"
+      folder   = "folders/123456789012"
+    }
+    regime_mapping = {
+      FEDRAMP_HIGH = "frh"
+    }
+    fast_features = {
+      envs  = true
+      teams = true
+    }
+    automation = {
+      outputs_bucket               = "test-outputs-bucket"
+      project_id                   = "test-automation"
+      project_number               = "123456789012"
+      federated_identity_pool      = null
+      federated_identity_providers = {}
+      ssm_instance = {
+        id       = "test-prod-ssm-instance"
+        location = "us-central1"
+      }
+      service_accounts = {
+        resman   = "resman@test-automation.iam.gserviceaccount.com"
+        resman-r = "resman-r@test-automation.iam.gserviceaccount.com"
+      }
+    }
+    team_folders = {
+      alpha = {
+        descriptive_name         = "Team Alpha"
+        iam_by_principals        = {}
+        impersonation_principals = []
+        cicd = {
+          name   = "fast-team-alpha"
+          type   = "ssm"
+          branch = "release.1"
+        }
+      }
+    }
+  }
+
+  assert {
+    condition = (
+      strcontains(local.team_cicd_triggers["alpha"], "eventType: push")
+      && strcontains(local.team_cicd_triggers["alpha"], "includedGitRefs: \"^release.1$\"")
+      && strcontains(local.team_cicd_workflows["alpha"], "sha256sum -c -")
+    )
+    error_message = "Expected team SSM triggers and SHA-256 verified workflow."
   }
 }
