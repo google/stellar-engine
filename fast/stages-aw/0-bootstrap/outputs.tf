@@ -151,13 +151,11 @@ locals {
         project_number = module.monitoring-project[0].number
       }
     )
-    assured_workloads = merge(
-      var.assured_workloads,
-      {
-        "folder"   = local.assured_workload_folder
-        "location" = lower(var.assured_workloads.location)
-      }
-    )
+    assured_workloads = {
+      regime   = var.assured_workloads.regime
+      location = lower(var.assured_workloads.location)
+      folder   = local.assured_workload_folder
+    }
     common_services_folder = module.branch-common-services-folder.folder.name
     kms_protection_level   = local.kms_protection_level
     regions                = var.regions
