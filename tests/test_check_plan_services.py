@@ -938,6 +938,109 @@ class TestCheckPlanServices(unittest.TestCase):
         )
         self.assertEqual(parsed["violations"][0]["reason"], "unknown_service")
 
+    def test_gcloud_spec_unconditional_deny_all_fails_closed(self):
+        gcloud_yaml = self._write_text(
+            "gcloud_deny_all.yaml",
+            (
+                "name: folders/123456789012/policies/"
+                "gcp.restrictServiceUsage\n"
+                "spec:\n"
+                "  rules:\n"
+                "    - values:\n"
+                "        allowedValues:\n"
+                "          - in:compute.googleapis.com\n"
+                "    - denyAll: true\n"
+            ),
+        )
+        self.assertEqual(
+            check_plan_services.load_allowlist_yaml(gcloud_yaml),
+            set(),
+        )
+
+        plan = self._write_json(
+            "plan.json",
+            {
+                "format_version": "1.2",
+                "resource_changes": [
+                    _make_service_change(
+                        "google_project_service.compute",
+                        ["create"],
+                        service="compute.googleapis.com",
+                    )
+                ],
+            },
+        )
+        rc, out, err = _run_main(
+            [
+                str(plan),
+                "--allowlist-yaml",
+                str(gcloud_yaml),
+                "--format",
+                "json",
+            ]
+        )
+        self.assertEqual(rc, 1)
+        self.assertEqual(err, "")
+        parsed = json.loads(out)
+        self.assertEqual(parsed["status"], "fail")
+        self.assertEqual(parsed["violation_count"], 1)
+        self.assertEqual(
+            parsed["violations"][0]["service"], "compute.googleapis.com"
+        )
+        self.assertEqual(parsed["violations"][0]["reason"], "not_in_allowlist")
+
+    def test_gcloud_spec_conditional_deny_all_preserves_allowed_values(self):
+        gcloud_yaml = self._write_text(
+            "gcloud_conditional_deny_all.yaml",
+            (
+                "name: folders/123456789012/policies/"
+                "gcp.restrictServiceUsage\n"
+                "spec:\n"
+                "  rules:\n"
+                "    - values:\n"
+                "        allowedValues:\n"
+                "          - in:compute.googleapis.com\n"
+                "    - condition:\n"
+                "        expression: >-\n"
+                "          resource.matchTag('123456789012/env',\n"
+                "            'restricted')\n"
+                "        title: Restrict tagged projects\n"
+                "      denyAll: true\n"
+            ),
+        )
+        self.assertEqual(
+            check_plan_services.load_allowlist_yaml(gcloud_yaml),
+            {"compute.googleapis.com"},
+        )
+
+        plan = self._write_json(
+            "plan.json",
+            {
+                "format_version": "1.2",
+                "resource_changes": [
+                    _make_service_change(
+                        "google_project_service.compute",
+                        ["create"],
+                        service="compute.googleapis.com",
+                    )
+                ],
+            },
+        )
+        rc, out, err = _run_main(
+            [
+                str(plan),
+                "--allowlist-yaml",
+                str(gcloud_yaml),
+                "--format",
+                "json",
+            ]
+        )
+        self.assertEqual(rc, 0)
+        self.assertEqual(err, "")
+        parsed = json.loads(out)
+        self.assertEqual(parsed["status"], "pass")
+        self.assertEqual(parsed["violation_count"], 0)
+
 
 if __name__ == "__main__":
     unittest.main()

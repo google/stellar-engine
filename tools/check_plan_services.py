@@ -249,6 +249,7 @@ def _extract_gcloud_spec(
         return None
     allowed: set[str] = set()
     denied: set[str] = set()
+    deny_all = False
     for rule in spec["rules"]:
         if not isinstance(rule, dict):
             raise PlanGateError(
@@ -259,6 +260,8 @@ def _extract_gcloud_spec(
                 f"Policy in {source} sets allowAll=true instead of an "
                 "explicit service allowlist"
             )
+        if rule.get("denyAll") is True and "condition" not in rule:
+            deny_all = True
         values_block = rule.get("values")
         if values_block is None:
             continue
@@ -278,6 +281,8 @@ def _extract_gcloud_spec(
                 f"{source} (deniedValues)",
             )
         )
+    if deny_all:
+        return set(), denied
     return allowed, denied
 
 
