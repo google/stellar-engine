@@ -351,6 +351,11 @@ run "enabled_creates_org_tags_bindings_and_default_four_rule_policy" {
   }
 
   assert {
+    condition     = length(module.automation-tf-checklist-gcs) == 0
+    error_message = "Without checklist data, no checklist bucket or checklist tag binding must exist."
+  }
+
+  assert {
     condition = alltrue([
       for b in values(google_tags_location_tag_binding.iac_bucket_lockdown) : (
         b.location == "us-east4" &&
@@ -470,6 +475,141 @@ run "optional_projects_omitted_binds_only_automation_and_log_export" {
       "log_export",
     ])
     error_message = "When billing_export and monitoring projects are absent, only automation and log_export must be tagged."
+  }
+}
+
+run "checklist_bucket_gets_lockdown_tag_and_state_bucket_deny" {
+  command = plan
+
+  providers = {
+    google      = google
+    google-beta = google-beta
+    local       = local
+    null        = null
+    time        = time
+  }
+
+  override_resource {
+    target          = google_assured_workloads_workload.primary
+    override_during = plan
+    values = {
+      display_name = "StellarEngine-test"
+      resources = [
+        {
+          resource_id   = 555555555555
+          resource_type = "CONSUMER_FOLDER"
+        }
+      ]
+    }
+  }
+
+  override_resource {
+    target          = module.automation-project.google_project.project[0]
+    override_during = plan
+    values = {
+      number = "111111111111"
+    }
+  }
+
+  override_resource {
+    target          = google_tags_tag_value.iac_bucket_lockdown_protected[0]
+    override_during = plan
+    values = {
+      id = "tagValues/200000000020"
+    }
+  }
+
+  variables {
+    bootstrap_user = "admin@example.com"
+    factories_config = {
+      checklist_data = "tests/fixtures/checklist/data.tfvars.json"
+    }
+    iam_deny_guardrails = {
+      enabled = true
+    }
+  }
+
+  assert {
+    condition     = length(module.automation-tf-checklist-gcs) == 1
+    error_message = "checklist_data must create the checklist bucket."
+  }
+
+  assert {
+    condition = toset(keys(google_tags_location_tag_binding.iac_bucket_lockdown)) == toset([
+      "bootstrap",
+      "checklist",
+      "output",
+      "resman",
+    ])
+    error_message = "iac-bucket-lockdown=protected must also bind to the checklist bucket when it exists."
+  }
+
+  assert {
+    condition = (
+      google_tags_location_tag_binding.iac_bucket_lockdown["checklist"].parent == "//storage.googleapis.com/projects/_/buckets/${local._checklist_gcs_bucket}" &&
+      google_tags_location_tag_binding.iac_bucket_lockdown["checklist"].location == "us-east4" &&
+      google_tags_location_tag_binding.iac_bucket_lockdown["checklist"].tag_value == "tagValues/200000000020"
+    )
+    error_message = "Checklist bucket binding must target the checklist bucket name, regional location, and the iac-bucket-lockdown=protected value."
+  }
+
+  assert {
+    condition     = length(google_iam_deny_policy.platform_baseline_lockdown) == 1
+    error_message = "Enabled guardrails must create the consolidated IAM Deny policy."
+  }
+
+  assert {
+    condition = anytrue([
+      for r in local._platform_enabled_deny_rules : (
+        r.denial_condition.title == "tagged_iac_bucket_lockdown" &&
+        r.exception_principals == local._tfstate_bucket_exceptions
+      )
+    ])
+    error_message = "The state bucket deny rule must match the iac-bucket-lockdown tag and use the state bucket exceptions."
+  }
+
+  assert {
+    condition = alltrue([
+      for p in [
+        "principal://iam.googleapis.com/projects/-/serviceAccounts/test-prod-bootstrap-0@test-prod-iac-core-0.iam.gserviceaccount.com",
+        "principal://iam.googleapis.com/projects/-/serviceAccounts/test-prod-bootstrap-0r@test-prod-iac-core-0.iam.gserviceaccount.com",
+        "principal://goog/subject/admin@example.com",
+      ] : contains(local._tfstate_bucket_exceptions, p)
+    ])
+    error_message = "State bucket exceptions must keep checklist bucket access for bootstrap-0, bootstrap-0r, and bootstrap_user."
+  }
+}
+
+run "checklist_bucket_without_guardrails_adds_no_lockdown_tag" {
+  command = plan
+
+  providers = {
+    google      = google
+    google-beta = google-beta
+    local       = local
+    null        = null
+    time        = time
+  }
+
+  variables {
+    factories_config = {
+      checklist_data = "tests/fixtures/checklist/data.tfvars.json"
+    }
+  }
+
+  assert {
+    condition     = length(module.automation-tf-checklist-gcs) == 1
+    error_message = "checklist_data must create the checklist bucket."
+  }
+
+  assert {
+    condition     = length(google_tags_location_tag_binding.iac_bucket_lockdown) == 0
+    error_message = "Disabled guardrails must not bind the lockdown tag to the checklist bucket."
+  }
+
+  assert {
+    condition     = length(google_iam_deny_policy.platform_baseline_lockdown) == 0
+    error_message = "Disabled guardrails must not create any IAM Deny policy."
   }
 }
 

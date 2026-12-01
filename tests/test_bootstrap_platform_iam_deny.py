@@ -285,6 +285,24 @@ class TestBootstrapPlatformIamDeny(unittest.TestCase):
         self.assertIn("module.billing-export-project[0].number", tags_tf)
         self.assertIn("replace_triggered_by = [", tags_tf)
 
+    def test_checklist_bucket_lockdown_tag_is_conditional(self):
+        tags_tf = (_BOOTSTRAP_DIR / "tags.tf").read_text(encoding="utf-8")
+        self.assertRegex(
+            tags_tf,
+            r"!local\.uses_checklist \? \{\} : \{\s*checklist = \{\s*"
+            r"id\s*=\s*module\.automation-tf-checklist-gcs\[0\]\.bucket\.id",
+        )
+        self.assertIn("module.automation-tf-checklist-gcs,", tags_tf)
+        iam_deny_tf = (_BOOTSTRAP_DIR / "iam-deny.tf").read_text(
+            encoding="utf-8"
+        )
+        self.assertIn(
+            "google_storage_bucket_object.checklist_data,", iam_deny_tf
+        )
+        self.assertIn(
+            "google_storage_bucket_object.checklist_org_iam,", iam_deny_tf
+        )
+
     def test_readme_and_outputs_preserve_contracts(self):
         readme = (_BOOTSTRAP_DIR / "README.md").read_text(encoding="utf-8")
         self.assertIn("### Platform tags and IAM Deny guardrails", readme)

@@ -362,6 +362,8 @@ resource "google_iam_deny_policy" "platform_baseline_lockdown" {
   depends_on = [
     google_organization_iam_member.deny_admin,
     google_organization_iam_member.deny_reviewer,
+    google_storage_bucket_object.checklist_data,
+    google_storage_bucket_object.checklist_org_iam,
     google_storage_bucket_object.providers,
     google_storage_bucket_object.tfvars,
     google_storage_bucket_object.tfvars_globals,
