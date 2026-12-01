@@ -287,6 +287,13 @@ run "vmseries_custom_family_and_bastion_zone_prefers_c_when_present" {
   override_data {
     target = data.google_compute_zones.available
     values = {
+      names = ["us-east4-a", "us-east4-b"]
+    }
+  }
+
+  override_data {
+    target = data.google_compute_zones.bastion
+    values = {
       names = ["us-east4-a", "us-east4-b", "us-east4-c"]
     }
   }
@@ -348,6 +355,13 @@ run "bastion_zone_falls_back_to_first_available_zone_without_c" {
 
   override_data {
     target = data.google_compute_zones.available
+    values = {
+      names = ["us-west8-a", "us-west8-b"]
+    }
+  }
+
+  override_data {
+    target = data.google_compute_zones.bastion
     values = {
       names = ["us-west8-a", "us-west8-b"]
     }

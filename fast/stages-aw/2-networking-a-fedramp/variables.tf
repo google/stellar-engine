@@ -505,7 +505,7 @@ variable "prefix" {
 }
 
 variable "proxy_subnets" {
-  description = "VPC proxy-only subnet CIDRs keyed by environment. One entry per key of envs_folders (matching either lowercased or exact key) is required: every environment spoke gets a proxy-only subnet in regions.primary."
+  description = "VPC proxy-only subnet CIDRs keyed by environment. Every key of envs_folders requires an entry matching either the lowercased or exact key so each environment spoke receives a proxy-only subnet in regions.primary."
   type        = map(string)
   default     = {}
   nullable    = false

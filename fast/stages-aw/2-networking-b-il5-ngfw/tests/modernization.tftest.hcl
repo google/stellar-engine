@@ -286,6 +286,10 @@ run "defaults_preserve_peering_and_legacy_behavior" {
       !contains(
         keys(google_compute_region_instance_template.ngfw_template["primary"].metadata),
         "authcodes-md5"
+      ) &&
+      !contains(
+        keys(google_compute_region_instance_template.ngfw_template["primary"].metadata),
+        "authcodes-version"
       )
     )
     error_message = "Default deployment must keep n2d-standard-4 and omit BYOL/syslog resources and metadata."
@@ -294,6 +298,20 @@ run "defaults_preserve_peering_and_legacy_behavior" {
   assert {
     condition     = !endswith(google_storage_bucket_object.init_cfg["primary"].content, "\n")
     error_message = "init-cfg.txt must preserve exact origin/main bytes without trailing newline."
+  }
+
+  assert {
+    condition = (
+      google_storage_bucket_object.init_cfg["primary"].content == join("\n", [
+        "type=dhcp-client",
+        "op-command-modes=mgmt-interface-swap",
+        "dhcp-send-hostname=yes",
+        "dhcp-send-client-id=yes",
+        "dhcp-accept-server-hostname=yes",
+        "dhcp-accept-server-domain=yes",
+      ])
+    )
+    error_message = "Default init-cfg.txt must stay byte-identical to the pre-BYOL content."
   }
 }
 
@@ -1170,7 +1188,7 @@ run "ngfw_syslog_tls_ietf_with_ca_secret_and_machine_type" {
         "<entry name=\"syslog-collector-ca\">",
         "MIIBMockCertData==",
         "<algorithm>ECDSA</algorithm>",
-        "<entry name=\"syslog-collector-ca-profile\">",
+        "<interface-management-profile>ping-only</interface-management-profile>",
         "<entry name=\"il5-syslog\">",
         "<transport>SSL</transport>",
         "<port>6514</port>",
@@ -1320,13 +1338,42 @@ run "ngfw_syslog_bsd_fqdn_without_default_rule_forwarding" {
   }
 }
 
-run "ngfw_byol_license_writes_authcodes_init_cfg_and_metadata_md5" {
+run "ngfw_byol_license_writes_authcodes_and_version_marker" {
   command = plan
 
   override_data {
     target = data.google_secret_manager_regional_secret_version.ngfw_auth_code
     values = {
+      name        = "projects/test-net-vdss-host/locations/us-east4/secrets/ngfw-byol-authcode/versions/3"
+      create_time = "2026-01-02T03:04:05.000000Z"
       secret_data = "D1234567\n"
+    }
+  }
+
+  # Expose the GCS md5hash of the secret-bearing license/authcodes object
+  # (base64 MD5 of the payload) at plan time so the digest check below can
+  # prove no metadata value references it.
+  override_resource {
+    target          = google_storage_bucket_object.authcodes
+    override_during = plan
+    values = {
+      md5hash = "xCzq3gQuBsiwvH8k+OUN/w=="
+    }
+  }
+
+  override_resource {
+    target          = google_storage_bucket_object.init_cfg
+    override_during = plan
+    values = {
+      md5hash = "bW9jay1pbml0LWNmZy1tZDU="
+    }
+  }
+
+  override_resource {
+    target          = google_storage_bucket_object.bootstrap_xml
+    override_during = plan
+    values = {
+      md5hash = "bW9jay1ib290c3RyYXAteG1s"
     }
   }
 
@@ -1353,26 +1400,100 @@ run "ngfw_byol_license_writes_authcodes_init_cfg_and_metadata_md5" {
       length(google_storage_bucket_object.authcodes) == 1 &&
       google_storage_bucket_object.authcodes["primary"].name == "license/authcodes" &&
       nonsensitive(google_storage_bucket_object.authcodes["primary"].content) == "D1234567\n" &&
-      strcontains(
+      data.google_secret_manager_regional_secret_version.ngfw_auth_code[0].location == "us-east4" &&
+      data.google_secret_manager_regional_secret_version.ngfw_auth_code[0].version == "latest"
+    )
+    error_message = "ngfw_byol_license must write the auth code only to license/authcodes."
+  }
+
+  assert {
+    condition = (
+      nonsensitive(google_storage_bucket_object.init_cfg["primary"].content) == join("\n", [
+        "type=dhcp-client",
+        "op-command-modes=mgmt-interface-swap",
+        "dhcp-send-hostname=yes",
+        "dhcp-send-client-id=yes",
+        "dhcp-accept-server-hostname=yes",
+        "dhcp-accept-server-domain=yes",
+      ]) &&
+      !strcontains(
         nonsensitive(google_storage_bucket_object.init_cfg["primary"].content),
-        "\nauth-code=D1234567"
-      ) &&
-      !endswith(
-        nonsensitive(google_storage_bucket_object.init_cfg["primary"].content),
-        "\n"
-      ) &&
+        "D1234567"
+      )
+    )
+    error_message = "init-cfg.txt must not carry the BYOL auth code or an auth-code line."
+  }
+
+  assert {
+    condition = (
       contains(
         keys(google_compute_region_instance_template.ngfw_template["primary"].metadata),
         "init-cfg-md5"
       ) &&
-      contains(
+      !contains(
         keys(google_compute_region_instance_template.ngfw_template["primary"].metadata),
         "authcodes-md5"
       ) &&
-      data.google_secret_manager_regional_secret_version.ngfw_auth_code[0].location == "us-east4" &&
-      data.google_secret_manager_regional_secret_version.ngfw_auth_code[0].version == "latest"
+      google_compute_region_instance_template.ngfw_template["primary"].metadata["authcodes-version"] == sha256(join("\n", [
+        "projects/test-net-vdss-host/locations/us-east4/secrets/ngfw-byol-authcode/versions/3",
+        "2026-01-02T03:04:05.000000Z",
+      ])) &&
+      google_compute_region_instance_template.ngfw_template["primary"].metadata["authcodes-version"] == "44d0903926e8e8529132f7f48e4728d504bb7c1d2346f834327b77d98b7691f0"
     )
-    error_message = "ngfw_byol_license must write license/authcodes, append auth-code to init-cfg.txt, and expose md5 metadata keys."
+    error_message = "BYOL metadata must publish authcodes-version from the secret version identity and drop authcodes-md5."
+  }
+
+  assert {
+    # Hex and base64 (GCS md5hash) MD5 digests of the auth code payload.
+    condition = alltrue([
+      for k, v in google_compute_region_instance_template.ngfw_template["primary"].metadata :
+      !contains([
+        md5("D1234567"),
+        md5("D1234567\n"),
+        "6SjFkBobojNeP5FixrDPOA==",
+        "xCzq3gQuBsiwvH8k+OUN/w==",
+      ], v) if k != "ssh-keys"
+    ])
+    error_message = "Instance metadata must not publish any digest of the BYOL auth code."
+  }
+}
+
+run "ngfw_byol_new_secret_version_changes_marker" {
+  command = plan
+
+  override_data {
+    target = data.google_secret_manager_regional_secret_version.ngfw_auth_code
+    values = {
+      name        = "projects/test-net-vdss-host/locations/us-east4/secrets/ngfw-byol-authcode/versions/4"
+      create_time = "2026-02-03T04:05:06.000000Z"
+      secret_data = "D1234567\n"
+    }
+  }
+
+  providers = {
+    google              = google
+    google.billing      = google.billing
+    google-beta         = google-beta
+    google-beta.billing = google-beta.billing
+    external            = external
+    local               = local
+    random              = random
+    time                = time
+    tls                 = tls
+  }
+
+  variables {
+    ngfw_byol_license = {
+      secret_id = "ngfw-byol-authcode"
+    }
+  }
+
+  assert {
+    condition = (
+      google_compute_region_instance_template.ngfw_template["primary"].metadata["authcodes-version"] == "1c9a25c4a4f257208a209a8b7ed5f5c972bc55076429c9dea7f2eaff5a385cc4" &&
+      google_compute_region_instance_template.ngfw_template["primary"].metadata["authcodes-version"] != "44d0903926e8e8529132f7f48e4728d504bb7c1d2346f834327b77d98b7691f0"
+    )
+    error_message = "A new auth code secret version must change authcodes-version even when the payload is unchanged."
   }
 }
 

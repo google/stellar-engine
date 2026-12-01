@@ -221,13 +221,13 @@ class TestNgfwTemplateHardening(unittest.TestCase):
             _members(root, "./shared/ssl-decrypt/trusted-root-CA"),
             ["syslog-collector-ca"],
         )
-        self.assertIsNotNone(
+        self.assertIsNone(
             root.find(
                 "./shared/certificate-profile/"
-                "entry[@name='syslog-collector-ca-profile']/"
-                "CA/entry[@name='syslog-collector-ca']"
+                "entry[@name='syslog-collector-ca-profile']"
             )
         )
+        self.assertIsNone(root.find("./shared/certificate-profile"))
         server = root.find("./shared/log-settings/syslog/entry/server/entry")
         self.assertIsNotNone(server)
         for field in ("transport", "port", "format", "server", "facility"):
@@ -268,6 +268,23 @@ class TestNgfwTemplateHardening(unittest.TestCase):
         self.assertEqual(
             allow_rule.findtext("log-setting"), "Forward-To-Syslog"
         )
+
+    def test_trust_interface_uses_ping_only_management_profile(self):
+        root = _bootstrap_xml()
+        eth2_profile = root.findtext(
+            ".//network/interface/ethernet/entry[@name='ethernet1/2']/"
+            "layer3/interface-management-profile"
+        )
+        self.assertEqual(eth2_profile, "ping-only")
+        profiles = root.find(".//network/profiles/interface-management-profile")
+        self.assertIsNotNone(profiles)
+        self.assertIsNone(profiles.find("entry[@name='ssh-https-ping']"))
+        ping_only = profiles.find("entry[@name='ping-only']")
+        self.assertIsNotNone(ping_only)
+        self.assertEqual(ping_only.findtext("ping"), "yes")
+        for disallowed in ("ssh", "https", "http", "telnet"):
+            with self.subTest(service=disallowed):
+                self.assertIsNone(ping_only.find(disallowed))
 
 
 if __name__ == "__main__":

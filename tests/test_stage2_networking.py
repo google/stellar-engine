@@ -508,9 +508,14 @@ class TestStage2Networking(unittest.TestCase):
         )
 
         bastion_tf = (_IL5_NET_DIR / "bastion.tf").read_text(encoding="utf-8")
-        self.assertIn(
-            'data.google_compute_zones.available["primary"].names', bastion_tf
+        bastion_zones_match = re.search(
+            r'data "google_compute_zones" "bastion" \{.*?\n\}',
+            bastion_tf,
+            re.DOTALL,
         )
+        self.assertIsNotNone(bastion_zones_match)
+        self.assertNotRegex(bastion_zones_match.group(0), r"(?m)^\s*status\s*=")
+        self.assertIn("data.google_compute_zones.bastion.names", bastion_tf)
         self.assertIn("zone                 = local._bastion_zone", bastion_tf)
 
         psc_2a = (_FEDRAMP_NET_DIR / "psc-google-apis.tf").read_text(
@@ -563,6 +568,34 @@ class TestStage2Networking(unittest.TestCase):
         self.assertIn(
             "for k, v in module.env-spoke-projects : lower(k) => v.number",
             outputs_2b,
+        )
+
+    def test_il5_authcodes_depends_on_ngfw_template_and_iam_deny(self):
+        """Verify authcodes orders before ngfw_template and IAM deny."""
+        ngfw_tf = (_IL5_NET_DIR / "ngfw.tf").read_text(encoding="utf-8")
+        iam_deny_tf = (_IL5_NET_DIR / "iam-deny.tf").read_text(encoding="utf-8")
+        template_match = re.search(
+            r'resource "google_compute_region_instance_template" '
+            r'"ngfw_template" \{.*?\n\}',
+            ngfw_tf,
+            re.DOTALL,
+        )
+        self.assertIsNotNone(template_match)
+        self.assertRegex(
+            template_match.group(0),
+            r"depends_on\s*=\s*\[[^\]]*"
+            r"google_storage_bucket_object\.authcodes",
+        )
+        deny_match = re.search(
+            r'module "vdss-host-project-iam-deny" \{.*?\n\}',
+            iam_deny_tf,
+            re.DOTALL,
+        )
+        self.assertIsNotNone(deny_match)
+        self.assertRegex(
+            deny_match.group(0),
+            r"depends_on\s*=\s*\[[^\]]*"
+            r"google_storage_bucket_object\.authcodes",
         )
 
 

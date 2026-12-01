@@ -12,10 +12,19 @@
 # See the License for the specific language governing permissions and
 # limitations under the License.
 
+# Omit status = "UP" so transient zonal dips do not flap the bastion zone and
+# ForceNew management-bastion.
+data "google_compute_zones" "bastion" {
+  region  = var.regions["primary"]
+  project = module.vdss-host-project.project_id
+
+  depends_on = [module.vdss-host-project]
+}
+
 locals {
   _bastion_default_zone = "${var.regions["primary"]}-c"
   _bastion_zones = try(
-    data.google_compute_zones.available["primary"].names,
+    data.google_compute_zones.bastion.names,
     []
   )
   _bastion_zone = try(

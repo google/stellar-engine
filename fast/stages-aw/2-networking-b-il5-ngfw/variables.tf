@@ -492,9 +492,9 @@ variable "ngfw_byol_license" {
   description = "Regional Secret Manager reference for NGFW BYOL auth code."
   # Sources the Palo Alto VM-Series BYOL authorization code from a regional
   # Secret Manager secret instead of inline variables or checked-in files.
-  # Rendered license/authcodes and config/init-cfg.txt contents remain in
-  # Terraform state and the regional bootstrap bucket, so restrict access to
-  # both storage buckets strictly.
+  # The rendered license/authcodes contents remain in Terraform state and the
+  # regional bootstrap bucket, so restrict access to both storage buckets
+  # strictly.
   type = object({
     project_id = optional(string)
     location   = optional(string)
@@ -639,6 +639,145 @@ variable "ngfw_machine_type" {
     condition = can(regex("^[a-z][a-z0-9-]+$", var.ngfw_machine_type))
     error_message = (
       "ngfw_machine_type must be a valid Compute Engine machine type name."
+    )
+  }
+}
+
+variable "ngfw_mig_update_policy" {
+  description = "Update policy for the NGFW managed instance groups."
+  # Defaults keep the legacy PROACTIVE REPLACE rollout. Fixed surge and
+  # unavailable counts apply to each regional MIG, and a null
+  # max_surge_fixed resolves to the number of NGFW zones in the region.
+  # When type is PROACTIVE and most_disruptive_action ranks below REPLACE,
+  # terraform plan passes and writes the update_policy, then Compute Engine
+  # rejects the MIG update asynchronously if a change requires REPLACE.
+  type = object({
+    type                   = optional(string, "PROACTIVE")
+    minimal_action         = optional(string, "REPLACE")
+    most_disruptive_action = optional(string)
+    replacement_method     = optional(string)
+    min_ready_sec          = optional(number, 300)
+    max_surge_fixed        = optional(number)
+    max_unavailable_fixed  = optional(number, 0)
+  })
+  default  = {}
+  nullable = false
+  validation {
+    condition = contains(
+      ["PROACTIVE", "OPPORTUNISTIC"], var.ngfw_mig_update_policy.type
+    )
+    error_message = "type must be PROACTIVE or OPPORTUNISTIC."
+  }
+  validation {
+    condition = contains(
+      ["NONE", "REFRESH", "RESTART", "REPLACE"],
+      var.ngfw_mig_update_policy.minimal_action
+    )
+    error_message = (
+      "minimal_action must be NONE, REFRESH, RESTART, or REPLACE."
+    )
+  }
+  validation {
+    condition = (
+      var.ngfw_mig_update_policy.most_disruptive_action == null ||
+      contains(
+        ["NONE", "REFRESH", "RESTART", "REPLACE"],
+        var.ngfw_mig_update_policy.most_disruptive_action
+      )
+    )
+    error_message = (
+      "most_disruptive_action must be NONE, REFRESH, RESTART, or REPLACE."
+    )
+  }
+  validation {
+    # Compute Engine orders actions NONE < REFRESH < RESTART < REPLACE.
+    # Setting most_disruptive_action below REPLACE passes terraform plan and
+    # fails asynchronously at apply time if a template change needs REPLACE.
+    condition = (
+      var.ngfw_mig_update_policy.most_disruptive_action == null
+      ? true
+      : try(
+        index(
+          ["NONE", "REFRESH", "RESTART", "REPLACE"],
+          var.ngfw_mig_update_policy.most_disruptive_action
+          ) >= index(
+          ["NONE", "REFRESH", "RESTART", "REPLACE"],
+          var.ngfw_mig_update_policy.minimal_action
+        ),
+        false
+      )
+    )
+    error_message = (
+      "most_disruptive_action cannot rank below minimal_action."
+    )
+  }
+  validation {
+    condition = (
+      var.ngfw_mig_update_policy.replacement_method == null ||
+      contains(
+        ["SUBSTITUTE", "RECREATE"],
+        var.ngfw_mig_update_policy.replacement_method
+      )
+    )
+    error_message = "replacement_method must be SUBSTITUTE or RECREATE."
+  }
+  validation {
+    condition = try(
+      var.ngfw_mig_update_policy.min_ready_sec >= 0 &&
+      var.ngfw_mig_update_policy.min_ready_sec <= 3600 &&
+      floor(var.ngfw_mig_update_policy.min_ready_sec) ==
+      var.ngfw_mig_update_policy.min_ready_sec,
+      false
+    )
+    error_message = "min_ready_sec must be an integer between 0 and 3600."
+  }
+  validation {
+    condition = alltrue([
+      for v in [
+        var.ngfw_mig_update_policy.max_surge_fixed,
+        var.ngfw_mig_update_policy.max_unavailable_fixed,
+      ] : v == null ? true : (v >= 0 && floor(v) == v)
+    ])
+    error_message = (
+      "max_surge_fixed and max_unavailable_fixed must be integers >= 0."
+    )
+  }
+  validation {
+    # Regional MIGs split fixed counts across zones and reject values between
+    # 0 and the zone count. ngfw.tf slices two zones per region, so validate
+    # statically against 2 for immediate greenfield plan-time rejection.
+    condition = alltrue([
+      for v in [
+        var.ngfw_mig_update_policy.max_surge_fixed,
+        var.ngfw_mig_update_policy.max_unavailable_fixed,
+      ] : v == null ? true : (v == 0 || v >= 2)
+    ])
+    error_message = (
+      "Fixed surge and unavailable counts must be 0 or >= 2."
+    )
+  }
+  validation {
+    # The updater silently raises maxUnavailable to 1 when both resolve to
+    # 0, so reject the combination instead of relying on that override.
+    condition = !(
+      var.ngfw_mig_update_policy.max_surge_fixed == 0 &&
+      coalesce(var.ngfw_mig_update_policy.max_unavailable_fixed, 0) == 0
+    )
+    error_message = (
+      "max_surge_fixed and max_unavailable_fixed cannot both be 0."
+    )
+  }
+  validation {
+    # RECREATE frees each instance name before creating its replacement.
+    condition = (
+      var.ngfw_mig_update_policy.replacement_method != "RECREATE" ||
+      (
+        var.ngfw_mig_update_policy.max_surge_fixed == 0 &&
+        coalesce(var.ngfw_mig_update_policy.max_unavailable_fixed, 0) > 0
+      )
+    )
+    error_message = (
+      "RECREATE requires max_surge_fixed = 0 and max_unavailable_fixed > 0."
     )
   }
 }
@@ -906,7 +1045,7 @@ variable "prefix" {
 }
 
 variable "proxy_subnets" {
-  description = "VPC proxy-only subnet CIDRs keyed by environment. One entry per key of envs_folders (matching either lowercased or exact key) is required: every environment spoke gets a proxy-only subnet in regions.primary."
+  description = "VPC proxy-only subnet CIDRs keyed by environment. Every key of envs_folders requires an entry matching either the lowercased or exact key so each environment spoke receives a proxy-only subnet in regions.primary."
   type        = map(string)
   default     = {}
   nullable    = false
@@ -1098,7 +1237,7 @@ variable "transit_mode" {
 # `gcloud compute images list --filter="family ~ vmseries" --project paloaltonetworksgcp-public --no-standard-images`
 
 variable "vmseries_image" {
-  description = "Optional VM-Series image family; null uses image name only."
+  description = "Optional VM-Series image family; set to null to filter by vmseries_image_name only. Overriding vmseries_image without also setting vmseries_image_name = null keeps vmseries-flex-byol-1120 in the image filter and produces an empty match for newer PAN-OS families."
   # GCP image family in paloaltonetworksgcp-public, such as vmseries-112 or a
   # license-specific family. Set to null to filter by vmseries_image_name only.
   default  = "vmseries-112"
