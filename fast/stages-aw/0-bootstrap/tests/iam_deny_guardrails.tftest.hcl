@@ -737,7 +737,7 @@ run "enclave_mode_skips_org_resources_and_reuses_existing_tags" {
   }
 }
 
-run "enclave_mode_without_existing_tags_skips_bindings_cleanly" {
+run "enclave_mode_without_existing_tags_fails_precondition" {
   command = plan
 
   providers = {
@@ -757,19 +757,108 @@ run "enclave_mode_without_existing_tags_skips_bindings_cleanly" {
     }
   }
 
-  assert {
-    condition     = length(google_tags_tag_binding.platform_scope) == 0
-    error_message = "Enclave mode without existing_scope_platform_value_id must skip project tag bindings."
+  expect_failures = [
+    google_iam_deny_policy.platform_baseline_lockdown,
+  ]
+}
+
+run "enclave_mode_missing_scope_platform_tag_fails_precondition" {
+  command = plan
+
+  providers = {
+    google      = google
+    google-beta = google-beta
+    local       = local
+    null        = null
+    time        = time
+  }
+
+  variables {
+    deploy_org_resources = {
+      iam = false
+    }
+    iam_deny_guardrails = {
+      enabled = true
+      tags = {
+        existing_bucket_lockdown_value_id = "tagValues/900000000002"
+      }
+    }
+  }
+
+  expect_failures = [
+    google_iam_deny_policy.platform_baseline_lockdown,
+  ]
+}
+
+run "enclave_mode_missing_bucket_lockdown_tag_fails_precondition" {
+  command = plan
+
+  providers = {
+    google      = google
+    google-beta = google-beta
+    local       = local
+    null        = null
+    time        = time
+  }
+
+  variables {
+    deploy_org_resources = {
+      iam = false
+    }
+    iam_deny_guardrails = {
+      enabled = true
+      tags = {
+        existing_scope_platform_value_id = "tagValues/900000000001"
+      }
+    }
+  }
+
+  expect_failures = [
+    google_iam_deny_policy.platform_baseline_lockdown,
+  ]
+}
+
+run "enclave_mode_bucket_only_rule_succeeds_with_bucket_tag_only" {
+  command = plan
+
+  providers = {
+    google      = google
+    google-beta = google-beta
+    local       = local
+    null        = null
+    time        = time
+  }
+
+  variables {
+    deploy_org_resources = {
+      iam = false
+    }
+    iam_deny_guardrails = {
+      enabled                            = true
+      platform_logging_protection        = false
+      platform_siem_pubsub_protection    = false
+      platform_secret_protection         = false
+      platform_sa_impersonation_lockdown = false
+      tfstate_bucket_lockdown            = true
+      tags = {
+        existing_bucket_lockdown_value_id = "tagValues/900000000002"
+      }
+    }
   }
 
   assert {
-    condition     = length(google_tags_location_tag_binding.iac_bucket_lockdown) == 0
-    error_message = "Enclave mode without existing_bucket_lockdown_value_id must skip bucket tag bindings."
+    condition     = length(google_tags_tag_binding.platform_scope) == 0
+    error_message = "Disabling scope=platform rules must not require or create project tag bindings."
+  }
+
+  assert {
+    condition     = length(google_tags_location_tag_binding.iac_bucket_lockdown) == 3
+    error_message = "Enabling tfstate_bucket_lockdown with existing_bucket_lockdown_value_id must bind the bucket tag."
   }
 
   assert {
     condition     = length(google_iam_deny_policy.platform_baseline_lockdown) == 1
-    error_message = "Enclave mode without tag creation must still attach the folder-scoped IAM Deny policy."
+    error_message = "Bucket-only enclave IAM Deny policy must plan cleanly when existing_bucket_lockdown_value_id is provided."
   }
 }
 

@@ -388,6 +388,7 @@ locals {
     "resourcemanager.accessBoundaries",
   ]
   org_only_roles = [
+    "roles/accesscontextmanager.policyAdmin",
     "roles/assuredworkloads.admin",
     "roles/axt.admin",
     "roles/billing.admin",
@@ -396,12 +397,29 @@ locals {
     "roles/billing.user",
     "roles/billing.viewer",
     "roles/cloudsupport.admin",
+    "roles/compute.osLoginExternalUser",
+    "roles/iam.denyAdmin",
+    "roles/iam.denyReviewer",
     "roles/iam.organizationRoleAdmin",
     "roles/iam.organizationRoleViewer",
     "roles/iam.workforcePoolAdmin",
     "roles/orgpolicy.policyAdmin",
+    "roles/orgpolicy.policyViewer",
     "roles/resourcemanager.organizationAdmin",
   ]
+  _root_folder_iam_bindings_additive = (
+    var.deploy_org_resources.iam
+    ? {}
+    : merge(
+      {
+        for k, v in merge(
+          local.iam_bindings_additive,
+          var.iam_bindings_additive
+        ) : k => v if !contains(local.org_only_roles, v.role)
+      },
+      local._root_folder_custom_role_bindings
+    )
+  )
 }
 
 module "branch-common-services-folder" {
@@ -582,15 +600,7 @@ module "root-folder-config" {
       }
     ) : k => v if !contains(local.org_only_roles, k)
   }
-  iam_bindings_additive = var.deploy_org_resources.iam ? {} : merge(
-    {
-      for k, v in merge(
-        local.iam_bindings_additive,
-        var.iam_bindings_additive
-      ) : k => v if !contains(local.org_only_roles, v.role)
-    },
-    local._root_folder_custom_role_bindings
-  )
+  iam_bindings_additive = local._root_folder_iam_bindings_additive
   iam_bindings = var.deploy_org_resources.iam ? {} : {
     folder_iam_admin_conditional = {
       members = [module.automation-tf-resman-sa.iam_email]
