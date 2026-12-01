@@ -492,7 +492,15 @@ class TestTenantFactorySchema(unittest.TestCase):
             self.main_tf,
         )
         self.assertNotIn("force_destroy = var.force_destroy", self.main_tf)
-        self.assertNotIn("depends_on = [module.tenant-projects]", self.main_tf)
+        sa_module_match = re.search(
+            r'module "tenant-service-accounts"\s*\{[\s\S]*?\n\}',
+            self.main_tf,
+        )
+        self.assertIsNotNone(sa_module_match)
+        self.assertNotIn(
+            "depends_on = [module.tenant-projects]",
+            sa_module_match.group(0),
+        )
 
     def test_stage_files_contain_no_opsec_or_customer_terms(self):
         checked = 0
@@ -527,6 +535,68 @@ class TestTenantFactorySchema(unittest.TestCase):
             self.main_tf,
         )
         self.assertIn("_cmek_companion_apis", self.main_tf)
+
+    def test_stage_depends_on_and_per_instance_bq_sleep(self):
+        logging_tf = _read(_STAGE_DIR / "logging.tf")
+
+        bq_data_match = re.search(
+            r'data "google_bigquery_default_service_account" "tenant_bq"'
+            r"\s*\{[^}]*\}",
+            self.main_tf,
+        )
+        self.assertIsNotNone(bq_data_match)
+        self.assertIn(
+            "depends_on = [module.tenant-projects]", bq_data_match.group(0)
+        )
+
+        bq_sleep_match = re.search(
+            r'resource "time_sleep" "tenant_bq_sa_propagation"'
+            r"\s*\{[\s\S]*?\n\}",
+            self.main_tf,
+        )
+        self.assertIsNotNone(bq_sleep_match)
+        bq_sleep = bq_sleep_match.group(0)
+        self.assertIn(
+            "data.google_bigquery_default_service_account.tenant_bq"
+            "[each.key].email",
+            bq_sleep,
+        )
+        self.assertNotIn("depends_on", bq_sleep)
+
+        bq_cmek_match = re.search(
+            r'resource "google_kms_crypto_key_iam_member" '
+            r'"tenant_bigquery_cmek"\s*\{[\s\S]*?\n\}',
+            self.main_tf,
+        )
+        self.assertIsNotNone(bq_cmek_match)
+        bq_cmek = bq_cmek_match.group(0)
+        self.assertIn(
+            "time_sleep.tenant_bq_sa_propagation[",
+            bq_cmek,
+        )
+        self.assertIn('.triggers["sa_email"]', bq_cmek)
+        self.assertNotIn("depends_on", bq_cmek)
+
+        logging_data_match = re.search(
+            r'data "google_logging_project_settings" "tenant_logging"'
+            r"\s*\{[^}]*\}",
+            logging_tf,
+        )
+        self.assertIsNotNone(logging_data_match)
+        self.assertIn(
+            "depends_on = [module.tenant-projects]",
+            logging_data_match.group(0),
+        )
+
+        logging_project_match = re.search(
+            r'data "google_project" "tenant_logging"\s*\{[^}]*\}',
+            logging_tf,
+        )
+        self.assertIsNotNone(logging_project_match)
+        self.assertIn(
+            "depends_on = [module.tenant-projects]",
+            logging_project_match.group(0),
+        )
 
     def test_automation_sa_iam_allows_only_safe_impersonation_and_wif(self):
         valid = copy.deepcopy(self.manifest)
