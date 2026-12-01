@@ -1,7 +1,7 @@
 ## Description
-Please include a summary of the change and which issue is fixed. Please also include relevant motivation and context.
+Summarize the change, motivation, and context. Consolidate related issues from the same stage, module family, blueprint group, or workstream into one pull request instead of opening separate single-issue pull requests.
 
-Fixes # (GitHub issue id)
+Fixes # (add one line per resolved GitHub issue)
 
 ## Type of Change
 - [ ] Bug fix (non-breaking change which fixes an issue)

@@ -68,6 +68,31 @@ Follow these steps when you generate or modify code in this repository.
 5. Read the `README.md` file of any module under `modules/` before calling it
    to verify its inputs, outputs, and version constraints.
 
+## 5 Pull request scoping
+
+Keep pull request volume manageable for maintainers and CI while keeping every
+change reviewable and reversible. Do not interpret single-issue tracking as a
+requirement to open one pull request per issue, file, or blueprint.
+
+1. Consolidate related fixes, documentation updates, or compliance changes
+   targeting the same landing zone stage, module family, blueprint group, or
+   workstream into one cohesive pull request. List every resolved issue on its
+   own `Fixes #<id>` line in the pull request description.
+2. Do not split one workstream into per-issue, per-file, or per-blueprint
+   micro-pull requests. Avoid stacked pull request chains when one consolidated
+   branch is simpler to review, test, and revert.
+3. Split work across separate pull requests only when distinct rollback risk
+   justifies it. Examples include separating a breaking interface migration or
+   large structural refactor from unrelated features, or isolating an unrelated
+   subsystem.
+4. Check open pull requests before creating a new branch so new changes do not
+   duplicate in-flight work or stack merge conflicts onto active stages or
+   blueprints.
+5. Review, consolidate, and locally test all assistant-generated edits before
+   opening a pull request. Never use autonomous agent loops to open bursts of
+   concurrent pull requests or speculative cleanup changes without coordinating
+   with maintainers first.
+
 ## 6 Changelog and release notes
 
 * Follow every top-level `* ` entry in `CHANGELOG.md`, release pull requests, GitHub Releases, and annotated Git tags with an indented `  * ...` sub-bullet sentence in plain English that summarizes what changed and how it affects deployments, rather than leaving bare one-line commit titles.

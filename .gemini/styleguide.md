@@ -14,9 +14,10 @@ Stellar Engine provides Terraform landing zone stages under `fast/stages-aw/`, w
 
 ### 1.2 Change scope
 
-* Keep pull requests atomic, single-purpose, and independently testable so regressions can be isolated with `git bisect` and rolled back cleanly.
-* Never mix structural refactoring with behavioral feature additions or bug fixes in the same pull request, and flag diffs that bundle unrelated stages, modules, or blueprints.
-* Modify code, schemas, and documentation only to fix concrete functional defects or implement the requested capability.
+* Keep pull requests cohesive, reviewable, and independently testable so regressions stay easy to isolate with `git bisect` and roll back cleanly. Do not fragment one workstream into single-issue, per-file, or per-blueprint micro-pull requests.
+* Consolidate related fixes, documentation updates, or compliance changes targeting the same landing zone stage, module family, or blueprint group into one pull request. Link every resolved issue on its own `Fixes #<id>` line rather than opening deep stacked chains or bursts of concurrent pull requests.
+* Separate large structural refactors or breaking migrations from unrelated feature additions or bug fixes. Flag diffs that mix unrelated subsystems with conflicting rollback requirements.
+* Modify code, schemas, and documentation only to fix concrete functional defects or implement a justified capability. Require contributors to review, consolidate, and empirically verify AI-assisted edits locally rather than submitting uncoordinated agent bursts.
 * Reject unrequested default value bumps, cosmetic reformatting outside touched files, bulk `sensitive = true` or `0600` annotation churn, and changes that alter existing `for_each` resource key formats or force caller state migrations without an explicit `upgrade-note`.
 
 ## 2 Review signal
@@ -27,7 +28,7 @@ Evaluate diffs and static analysis findings from a skeptical maintainer perspect
 * Inspect the full file context before flagging missing imports, undefined symbols, or uninitialized locals so unchanged definitions outside the diff hunk do not produce false positives.
 * Reject defensive theater on local CLI utilities, linters, test runners, and maintainer scripts under `tools/` and `scripts/`, including SSRF or DNS resolution checks on local link checkers, `.is_relative_to()` path-traversal guards on local test runners, XML or SHA sanitizers on maintainer-triggered workflows, and pedantic regex or escaping churn when native library idioms suffice.
 * Flag any committed files, examples, or pull request descriptions that contain real GCP project IDs, numeric project numbers, organization IDs, billing account IDs, personal or corporate email addresses, internal shortlinks, internal issue tracker IDs, or live sandbox resource names, and require generic placeholders such as `my-project`, `123456789012`, `user:admin@example.com`, and `test-bucket`.
-* Verify that pull requests preserve the `.github/pull_request_template.md` checklist, link the resolved GitHub issue via `Fixes #<id>`, document empirical verification, and append a `Breaking Changes` section with an `upgrade-note` code fence whenever variable types, required inputs, or state keys change in a backward-incompatible way.
+* Verify that pull requests preserve the `.github/pull_request_template.md` checklist, link every resolved GitHub issue on its own `Fixes #<id>` line, document empirical verification, and append a `Breaking Changes` section with an `upgrade-note` code fence whenever variable types, required inputs, or state keys change in a backward-incompatible way.
 * Avoid purely stylistic or subjective comments when the code already conforms to `tools/lint.sh` and `tools/run_tests.sh`.
 
 ## 3 Terraform guidelines
