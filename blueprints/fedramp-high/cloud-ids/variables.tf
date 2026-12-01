@@ -12,6 +12,12 @@
 # See the License for the specific language governing permissions and
 # limitations under the License.
 
+variable "create_service_networking_connection" {
+  description = "Whether to create a new Service Networking private IP allocation and VPC peering connection for Cloud IDS. Leave false when Stage 2 already configures Private Services Access on the target VPC, such as 2-networking-a-fedramp with psa_ranges configured or 2-networking-b-il5-ngfw, or set true when deploying onto a VPC without an existing servicenetworking.googleapis.com peering connection."
+  type        = bool
+  default     = false
+}
+
 variable "ids_name" {
   description = "Name for IDS."
   type        = string
@@ -63,13 +69,14 @@ variable "severity" {
 }
 
 variable "subnetwork_list" {
-  description = "Subnet list to monitor with Cloud IDS."
+  description = "Additional subnetworks to monitor with Cloud IDS, merged additively with subnetwork_name. Set subnetwork_name to null when mirroring only subnetwork_list."
   type        = list(any)
   default     = null
 }
 
 variable "subnetwork_name" {
-  description = "The name of the existing subnetwork to use within the specified VPC network and region."
+  description = "Primary subnetwork to mirror within the specified VPC network and region, merged additively with subnetwork_list. Set to null when mirroring only subnetwork_list."
   type        = string
-  default     = "default-us-east4"
+  nullable    = true
+  default     = "prod-tenant-1-subnet"
 }

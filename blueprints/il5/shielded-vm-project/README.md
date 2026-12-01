@@ -38,7 +38,7 @@ This blueprint contains all the necessary Terraform modules to build and deploy 
 
 ## The Deployment Steps
 You should see this README and some terraform files.
-1. Review and follow the [Prerequisite for Dataflow](#prerequisite-for-dataflow).
+1. Review and follow the [Prerequisite for Shielded VM](#prerequisite-for-shielded-vm).
 2. Run ```cp terraform.tfvars.sample terraform.tfvars``` to copy the sample variables to your own tfvars file.
 3. Update the variables as necessary in your tfvars file.
 
@@ -68,7 +68,6 @@ terraform destroy
 
 ## Verification of a successful deployment
 The apply will take about 1 minute to complete. The Shielded VM be deployed in the main project. To see the Shielded VM, browse to the [Compute Engine Instances](https://console.cloud.google.com/compute/instances) page. Select the VM. Scroll down to the "Security and access" block to see the "Shielded VM" options. Each option (Secure Boot, vTPM and Integrity Monitoring) will be set to ```On```. Additionally, both the boot disk and additional disk should list ```Customer-managed``` under "Encryption". Clicking on either disk will bring you to the "Manage disk" page. Here you will see the Key name for your KMS key.
-
 <!-- BEGIN TFDOC -->
 ## Variables
 
@@ -77,7 +76,7 @@ The apply will take about 1 minute to complete. The Shielded VM be deployed in t
 | [allowed_firewall_ports](variables.tf#L17) | The list of the Allowed Ports. | <code>list&#40;any&#41;</code> | ✓ |  |
 | [compute_service_account_id](variables.tf#L23) | The Service Account for Compute Engine. | <code>string</code> | ✓ |  |
 | [core_project_id](variables.tf#L29) | Core Project ID. | <code>string</code> | ✓ |  |
-| [kms_key_name](variables.tf#L53) | The full self-link (projects/../locations/../cryptoKeys/..) of the existing KMS key to use for encryption. | <code>string</code> | ✓ |  |
+| [kms_key_name](variables.tf#L53) | Short name of the existing KMS crypto key (for example `my-key`) used for encryption, not the full resource path. It is looked up in the key ring named by `kms_keyring_name`. | <code>string</code> | ✓ |  |
 | [kms_keyring_name](variables.tf#L58) | Keyring attributes. | <code>string</code> | ✓ |  |
 | [main_project_id](variables.tf#L63) | Project ID. | <code>string</code> | ✓ |  |
 | [network_name](variables.tf#L68) | The name of the VPC. | <code>string</code> | ✓ |  |
@@ -86,7 +85,7 @@ The apply will take about 1 minute to complete. The Shielded VM be deployed in t
 | [subnetwork_name](variables.tf#L90) | The name of the subnet. | <code>string</code> | ✓ |  |
 | [disksize](variables.tf#L34) | Provide the Size of the size in GB. | <code>number</code> |  | <code>40</code> |
 | [instance_name](variables.tf#L40) | Provide the name of the Shielded Compute VM. | <code>string</code> |  | <code>&#34;shieled-vm-inst&#34;</code> |
-| [instance_type](variables.tf#L46) | The Machine Type for the Shielded Compute VM. | <code>string</code> |  | <code>&#34;e2-micro&#34;</code> |
+| [instance_type](variables.tf#L46) | The Machine Type for the Shielded Compute VM. | <code>string</code> |  | <code>&#34;n2d-standard-2&#34;</code> |
 | [region](variables.tf#L78) | Region of the Shielded Compute VM. | <code>string</code> |  | <code>&#34;us-east4&#34;</code> |
 | [zone](variables.tf#L95) | Zone of the Shielded Compute VM us-east4-c , us-east4-a, us-east4-b. | <code>string</code> |  | <code>&#34;us-east4-c&#34;</code> |
 

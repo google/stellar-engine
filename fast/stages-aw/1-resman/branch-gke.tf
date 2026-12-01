@@ -166,10 +166,14 @@ module "branch-gke-dev-gcs" {
   versioning     = true
   force_destroy  = var.force_destroy
   encryption_key = local.gcs_kms_key
-  iam = {
-    "roles/storage.objectAdmin"  = [module.branch-gke-dev-sa[0].iam_email]
-    "roles/storage.objectViewer" = [module.branch-gke-dev-r-sa[0].iam_email]
-  }
+  iam = merge(
+    local.state_bucket_legacy_object_roles,
+    local.state_bucket_managers,
+    {
+      "roles/storage.objectAdmin"  = [module.branch-gke-dev-sa[0].iam_email]
+      "roles/storage.objectViewer" = [module.branch-gke-dev-r-sa[0].iam_email]
+    }
+  )
 }
 
 module "branch-gke-prod-gcs" {
@@ -183,8 +187,16 @@ module "branch-gke-prod-gcs" {
   versioning     = true
   force_destroy  = var.force_destroy
   encryption_key = local.gcs_kms_key
-  iam = {
-    "roles/storage.objectAdmin"  = [module.branch-gke-prod-sa[0].iam_email]
-    "roles/storage.objectViewer" = [module.branch-gke-prod-r-sa[0].iam_email]
-  }
+  iam = merge(
+    local.state_bucket_legacy_object_roles,
+    local.state_bucket_managers,
+    {
+      "roles/storage.objectAdmin" = [
+        module.branch-gke-prod-sa[0].iam_email,
+      ]
+      "roles/storage.objectViewer" = [
+        module.branch-gke-prod-r-sa[0].iam_email,
+      ]
+    }
+  )
 }

@@ -85,7 +85,7 @@ variable "envs_folders" {
   # tfdoc:variable:source 1-resman
   description = "List of environments to be created for projects to go into."
   type = map(object({
-    admin = string
+    admin = optional(string)
   }))
 }
 
@@ -110,6 +110,7 @@ variable "factories_config" {
       access_levels       = optional(string, "data/vpc-sc/access-levels")
       egress_policies     = optional(string, "data/vpc-sc/egress-policies")
       ingress_policies    = optional(string, "data/vpc-sc/ingress-policies")
+      perimeters          = optional(string)
       restricted_services = optional(string, "data/vpc-sc/restricted-services.yaml")
     }), {})
   })
@@ -153,6 +154,59 @@ variable "groups" {
   description = "IAM groups configuration."
   type        = any
   default     = null
+}
+
+variable "iam_deny_guardrails" {
+  description = "Opt-in IAM v2 Deny baseline guardrails locking down Access Context Manager and VPC Service Controls mutations. Requires roles/iam.denyAdmin for apply and roles/iam.denyReviewer for read-only plan bound at the organization scope rather than on folders or projects."
+  type = object({
+    enabled                  = optional(bool, false)
+    exception_principals     = optional(list(string), [])
+    parent                   = optional(string)
+    security_service_account = optional(string)
+  })
+  default  = {}
+  nullable = false
+  validation {
+    condition = (
+      !var.iam_deny_guardrails.enabled ||
+      length(var.iam_deny_guardrails.exception_principals) > 0 ||
+      try(
+        length(
+          trimspace(var.iam_deny_guardrails.security_service_account)
+        ) > 0,
+        false
+      ) ||
+      try(length(trimspace(var.service_accounts.security)) > 0, false)
+    )
+    error_message = "When iam_deny_guardrails.enabled is true, at least one exception principal must be configured in exception_principals, security_service_account, or service_accounts.security to prevent locking out all Access Context Manager administrators."
+  }
+  validation {
+    condition = alltrue([
+      for p in var.iam_deny_guardrails.exception_principals :
+      startswith(p, "principal://") || startswith(p, "principalSet://")
+    ])
+    error_message = "Every entry in iam_deny_guardrails.exception_principals must use an IAM v2 principal identifier starting with principal:// or principalSet://."
+  }
+  validation {
+    condition = (
+      var.iam_deny_guardrails.security_service_account == null ||
+      can(regex(
+        "^[^@\\s]+@[^@\\s]+\\.iam\\.gserviceaccount\\.com$",
+        coalesce(var.iam_deny_guardrails.security_service_account, "")
+      ))
+    )
+    error_message = "When set, iam_deny_guardrails.security_service_account must be a valid Google Cloud service account email."
+  }
+  validation {
+    condition = (
+      var.iam_deny_guardrails.parent == null ||
+      can(regex(
+        "^(organizations|folders)/[0-9]+$",
+        coalesce(var.iam_deny_guardrails.parent, "")
+      ))
+    )
+    error_message = "When set, iam_deny_guardrails.parent must be in organizations/<id> or folders/<id> format."
+  }
 }
 
 variable "kms_keys" {
@@ -233,11 +287,11 @@ variable "outputs_location" {
 
 variable "prefix" {
   # tfdoc:variable:source 0-bootstrap
-  description = "Prefix used for resources that need unique names. Use 9 characters or less."
+  description = "Prefix used for resources that need unique names. Use 7 characters or less."
   type        = string
   validation {
-    condition     = try(length(var.prefix), 0) < 10
-    error_message = "Use a maximum of 9 characters for prefix."
+    condition     = try(length(var.prefix), 0) < 8
+    error_message = "Use a maximum of 7 characters for prefix."
   }
 }
 
@@ -269,6 +323,8 @@ variable "service_accounts" {
     gke-prod             = optional(string)
     project-factory-dev  = string
     project-factory-prod = string
+    security             = optional(string)
+    security-r           = optional(string)
   })
 }
 
@@ -284,30 +340,53 @@ variable "tenant_accounts" {
 }
 
 variable "vpc_sc" {
-  description = "VPC SC configuration. Setting `perimeter_default.dry_run_spec` keeps the perimeter enforced and trials the overridden attributes in the dry-run spec."
+  description = "VPC SC configuration. Setting `perimeter_default.dry_run_spec` keeps the perimeter enforced and trials overridden or additive attributes in the dry-run spec."
   type = object({
     access_levels    = optional(map(any), {})
+    access_policy    = optional(string)
     egress_policies  = optional(map(any), {})
     ingress_policies = optional(map(any), {})
     perimeter_default = optional(object({
       access_levels = optional(list(string), [])
       dry_run       = optional(bool, false)
       dry_run_spec = optional(object({
-        access_levels       = optional(list(string))
-        egress_policies     = optional(list(string))
-        ingress_policies    = optional(list(string))
-        resources           = optional(list(string))
-        restricted_services = optional(list(string))
+        access_levels                  = optional(list(string))
+        additional_restricted_services = optional(list(string))
+        egress_policies                = optional(list(string))
+        ingress_policies               = optional(list(string))
+        resources                      = optional(list(string))
+        restricted_services            = optional(list(string))
+        vpc_accessible_services = optional(object({
+          allow_all_restricted_services = optional(bool, true)
+          allowed_service_patterns = optional(map(object({
+            x_goog_allowed_resources   = optional(string)
+            x_googapps_allowed_domains = optional(string)
+          })))
+          allowed_services   = optional(list(string), [])
+          enable_restriction = optional(bool, true)
+        }))
       }))
-      egress_policies  = optional(list(string), [])
-      ingress_policies = optional(list(string), [])
-      resources        = optional(list(string), [])
+      egress_policies         = optional(list(string), [])
+      ignore_resource_changes = optional(bool, false)
+      ingress_policies        = optional(list(string), [])
+      resources               = optional(list(string), [])
+      vpc_accessible_services = optional(object({
+        allow_all_restricted_services = optional(bool, true)
+        allowed_service_patterns = optional(map(object({
+          x_goog_allowed_resources   = optional(string)
+          x_googapps_allowed_domains = optional(string)
+        })))
+        allowed_services   = optional(list(string), [])
+        enable_restriction = optional(bool, true)
+      }))
     }))
+    project_id_search_scope = optional(string)
     resource_discovery = optional(object({
       enabled          = optional(bool, true)
       ignore_folders   = optional(list(string), [])
       ignore_projects  = optional(list(string), [])
       include_projects = optional(list(string), [])
+      parent           = optional(string)
     }), {})
   })
   default  = {}
@@ -328,5 +407,66 @@ variable "vpc_sc" {
       ])
     )
     error_message = "Set at least one attribute in `perimeter_default.dry_run_spec`, or omit it."
+  }
+  validation {
+    condition = (
+      try(
+        var.vpc_sc.perimeter_default.dry_run_spec.restricted_services,
+        null
+      ) == null ||
+      try(
+        var.vpc_sc.perimeter_default.dry_run_spec[
+          "additional_restricted_services"
+        ],
+        null
+      ) == null
+    )
+    error_message = "Set either `dry_run_spec.restricted_services` or `dry_run_spec.additional_restricted_services`, not both."
+  }
+  validation {
+    condition = (
+      try(
+        var.vpc_sc.perimeter_default.dry_run_spec[
+          "additional_restricted_services"
+        ],
+        null
+      ) == null ||
+      try(
+        length(
+          var.vpc_sc.perimeter_default.dry_run_spec[
+            "additional_restricted_services"
+          ]
+        ) > 0,
+        false
+      )
+    )
+    error_message = "Set `dry_run_spec.additional_restricted_services` to a non-empty list of services, or omit it."
+  }
+  validation {
+    condition = (
+      var.vpc_sc.access_policy == null ||
+      can(regex("^[0-9]+$", var.vpc_sc.access_policy))
+    )
+    error_message = "Set `access_policy` to a numeric Access Policy ID without the `accessPolicies/` prefix, or omit it."
+  }
+  validation {
+    condition = (
+      var.vpc_sc.project_id_search_scope == null ||
+      can(regex(
+        "^(organizations|folders)/[0-9]+$",
+        var.vpc_sc.project_id_search_scope
+      ))
+    )
+    error_message = "Set `project_id_search_scope` in `organizations/<id>` or `folders/<id>` format, or omit it."
+  }
+  validation {
+    condition = (
+      try(var.vpc_sc.resource_discovery.parent, null) == null ||
+      can(regex(
+        "^(organizations|folders)/[0-9]+$",
+        var.vpc_sc.resource_discovery.parent
+      ))
+    )
+    error_message = "Set `resource_discovery.parent` in `organizations/<id>` or `folders/<id>` format, or omit it."
   }
 }

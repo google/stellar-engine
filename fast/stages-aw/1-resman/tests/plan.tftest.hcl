@@ -148,6 +148,29 @@ run "plan_tenant_gcs_locations" {
   }
 }
 
+run "plan_envs_folders_without_admin" {
+  command = plan
+
+  providers = {
+    google              = google
+    google-beta         = google-beta
+    google.billing      = google.billing
+    google-beta.billing = google-beta.billing
+  }
+
+  variables {
+    envs_folders = {
+      Prod = {}
+      Test = { admin = null }
+    }
+  }
+
+  assert {
+    condition     = toset(keys(module.branch-envs-folders)) == toset(["Prod", "Test"])
+    error_message = "Expected envs_folders to plan cleanly when admin is omitted or null."
+  }
+}
+
 run "ssm_cicd_rejected_in_il5" {
   command = plan
 

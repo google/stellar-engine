@@ -12,7 +12,7 @@
 2.  [Architecture & Diagrams](#2-architecture--diagrams)
 3.  [IAM Permissions & Prerequisites](#3-iam-permissions--prerequisites)
 4.  [Stellar Engine Integration (Brownfield)](#4-stellar-engine-integration-brownfield)
-5.  [Internal Ingress Deployment Guide](#5-internal-deployment-guide)
+5.  [Internal Ingress Deployment Guide](#5-internal-ingress-deployment-guide)
 6.  [Stage 0: Infrastructure Foundation](#6-stage-0-infrastructure-foundation)
 7.  [The gem4gov CLI Tool](#7-the-gem4gov-cli-tool)
 8.  [Stage 1: Application Frontend](#8-stage-1-application-frontend)
@@ -499,7 +499,7 @@ The goal is to configure your internal, on-premise DNS to resolve the domain nam
 - **Public DNS:** Used by the internet.
 - **Private DNS:** Used within your corporate network for internal resources.
 
-You need to make your on-premise DNS server authoritative for resolving the internal service name (e.g., `gemini-internal.mycompany.com`) to the reserved internal IP in GCP (e.g., `10.10.10.5`).
+You need to make your on-premise DNS server authoritative for resolving the internal service name (e.g., `gemini-internal.example.com`) to the reserved internal IP in GCP (e.g., `10.10.10.5`).
 
 **Steps:**
 
@@ -508,10 +508,10 @@ You need to make your on-premise DNS server authoritative for resolving the inte
 3.  **Configure the 'A' Record:**
     - **Name/Host:** The desired subdomain (e.g., `gemini-internal`).
     - **IP Address:** The reserved internal IP of the GCP load balancer (from Stage 0 output).
-    - Example: `gemini-internal.mycompany.com -> 10.10.10.5`
+    - Example: `gemini-internal.example.com -> 10.10.10.5`
 4.  **Test from On-Premise:** Use `nslookup` or `ping` from an on-premise machine to verify resolution to the internal IP.
     ```bash
-    ping gemini-internal.mycompany.com
+    ping gemini-internal.example.com
     ```
     Flush DNS cache if needed (`ipconfig /flushdns` on Windows).
 
@@ -541,7 +541,7 @@ To enable HTTPS on the internal load balancer, an SSL certificate signed by your
     openssl req -new -key gemini-internal.key -out gemini-internal.csr
     ```
 
-    Provide the requested information. The **Common Name** MUST match the internal domain name users will access (e.g., `gemini-internal.mycompany.gov`).
+    Provide the requested information. The **Common Name** MUST match the internal domain name users will access (e.g., `gemini-internal.example.com`).
 
     | Field                          | Example Value                 | Description                                         |
     | :----------------------------- | :---------------------------- | :-------------------------------------------------- |
@@ -550,8 +550,8 @@ To enable HTTPS on the internal load balancer, an SSL certificate signed by your
     | Locality Name (eg, city)       | Reston                        | Your city.                                          |
     | Organization Name              | Department of Example         | Your official organization name.                    |
     | Organizational Unit Name       | IT Security                   | Your specific department or unit.                   |
-    | Common Name (e.g. server FQDN) | gemini-internal.mycompany.gov | **Crucial:** Exact internal domain name for access. |
-    | Email Address                  | your-email@mycompany.gov      | An administrative contact email.                    |
+    | Common Name (e.g. server FQDN) | gemini-internal.example.com   | **Crucial:** Exact internal domain name for access. |
+    | Email Address                  | admin@example.com             | An administrative contact email.                    |
 
 3.  **Get the CSR Signed by Your Internal CA:** Submit `gemini-internal.csr` to your internal IT/Cybersecurity team for signature. They will return:
 
@@ -574,13 +574,13 @@ To enable HTTPS on the internal load balancer, an SSL certificate signed by your
     ```
     Example:
     ```bash
-    openssl s_client -connect 10.10.10.5:443 -servername gemini-internal.mycompany.gov
+    openssl s_client -connect 10.10.10.5:443 -servername gemini-internal.example.com
     ```
     Look for `Verify return code: 0 (ok)` and check that the certificate details match.
 
 ### Access Flow
 
-1.  User on on-premise network opens `https://gemini-internal.mycompany.com`.
+1.  User on on-premise network opens `https://gemini-internal.example.com`.
 2.  Client queries the _internal_ DNS server.
 3.  Internal DNS server responds with the ILB's private IP (e.g., `10.10.10.5`).
 4.  Traffic is routed over the Cloud VPN/Interconnect to the GCP VPC.
@@ -761,7 +761,7 @@ Terraform:
 
 ## 6. Stage 0: Infrastructure Foundation
 
-This blueprint deploys the necessary infrastructure to host a Gemini Enterprise application on Google Cloud Platform, adhering to the selected compliance regime (`FedRAMP High`, `FedRAMP Moderate`, `IL4`, or `IL5`). It provisions a secure environment with networking, load balancing, access controls, and data stores for Vertex AI Search.
+This blueprint deploys the necessary infrastructure to host a Gemini Enterprise application on Google Cloud Platform, adhering to the selected compliance regime (`FedRAMP Moderate`, `FedRAMP High`, `IL4`, or `IL5`). It provisions a secure environment with networking, load balancing, access controls, and data stores for Vertex AI Search.
 
 ### Prerequisites & Manual Steps Before Apply
 
@@ -778,7 +778,7 @@ Before applying this Terraform module, ensure the following manual steps and con
     - If identity provider is Third-Party Identity Provider (i.e. Microsoft Entra, Okta, etc.)...
       - [Setup Workforce Identity Federation](https://docs.cloud.google.com/iam/docs/configuring-workforce-identity-federation) at the GCP Organization-level
       - Ensure Group IDs are being passed to the Secure Token Service API and the attribute-mapping in the Workforce Identity Provider maps the list of Group IDs to `google.groups` (i.e. `google.groups=assertion.groups`)
-        - [Microsoft Entra] (https://learn.microsoft.com/en-us/entra/identity-platform/optional-claims?tabs=appui#configure-groups-optional-claims)
+        - [Microsoft Entra](https://learn.microsoft.com/en-us/entra/identity-platform/optional-claims?tabs=appui#configure-groups-optional-claims)
         - [Okta](https://developer.okta.com/docs/guides/customize-tokens-groups-claim/main/)
 
 3.  **OAuth Consent Screen:**
@@ -793,11 +793,11 @@ Before applying this Terraform module, ensure the following manual steps and con
 
 5.  **CMEK Configuration:**
     - The `deploy.sh` script automatically handles the creation of a Customer-Managed Encryption Key (CMEK) for the Terraform state bucket and passes this key to Terraform for use with Discovery Engine resources.
-    - **Greenfield:** The key is created with a **90-day rotation period** and a regime-appropriate protection level (**HSM** for `FedRAMP High`, `IL4`, and `IL5`; **Software** for `FedRAMP Moderate`).
+    - **Greenfield:** The key is created with a **90-day rotation period** and a regime-appropriate protection level (**Software** for `FedRAMP Moderate`; **HSM** for `FedRAMP High`, `IL4`, and `IL5`).
     - **Brownfield:** The script discovers and reuses the existing Stage 3 `sec-core` (or Tenant `iac-core`) KMS keys, with optional operator override.
     - Ensure your project has sufficient quota for Cloud KMS keys and HSM usage.
 
-**IMPORTANT:** This blueprint is designed to be deployed in an **Assured Workloads GCP project** matching your target compliance regime (`FedRAMP High`, `FedRAMP Moderate`, `IL4`, or `IL5`), ensuring a clean slate for meeting stringent security and compliance requirements.
+**IMPORTANT:** This blueprint is designed to be deployed in an **Assured Workloads GCP project** matching your target compliance regime (`FedRAMP Moderate`, `FedRAMP High`, `IL4`, or `IL5`), ensuring a clean slate for meeting stringent security and compliance requirements.
 
 ### IAM Permissions for Deployment
 
@@ -867,12 +867,12 @@ The blueprint sets up the following key components:
     - **Identity-Aware Proxy (IAP):** Enabled on the backend service in `load_balancer.tf`. IAP is configured to use pre-defined Access Context Manager levels to enforce contextual awareness policies for the prerequisite Google Workspace groups:
       - `gcp-gemini-enterprise-admins@<your-domain>`: Requires the `strict_device` policy. This level enforces:
         - US-based access.
-        - Access only during business hours (Mon-Fri, 9 AM - 5 PM ET).
+        - Access only during business hours (Mon-Fri, 7:00 AM through 9:59 PM ET with the default hours).
         - Access expiring at the end of 2026.
         - Device must be Corp-owned, encrypted, have a screen lock, and be running macOS or Windows.
       - `gcp-gemini-enterprise-users@<your-domain>`: Requires the `moderate_device` policy. This level enforces:
         - US-based access.
-        - Access only during business hours (Mon-Fri, 9 AM - 5 PM ET).
+        - Access only during business hours (Mon-Fri, 7:00 AM through 9:59 PM ET with the default hours).
         - Access expiring at the end of 2026.
     - **Chrome Enterprise Premium (Recommended):** Enables "Strict" and "Moderate" device policies that check for:
       - **Device Encryption** (BitLocker/FileVault)
@@ -882,7 +882,7 @@ The blueprint sets up the following key components:
       - **Endpoint Verification** (via Chrome extension)
     - **Basic (No Premium):** Enables "Moderate" and "Lenient" policies based on:
       - **IP Address** (US Region)
-      - **Time of Day** (7AM-9PM M-F)
+      - **Time of Day** (7:00 AM through 9:59 PM M-F with the default hours)
       - **Expiration Date**
     - **Chrome Enterprise Premium & Managed Browsers:** To meet the device policy requirements (especially for `strict_device`), users will typically need to use Chrome browsers managed by your Google Workspace organization through Chrome Enterprise Premium. This allows your organization to enforce security settings, extensions, and report on browser status, which feeds into the Access Context Manager device policy evaluation. Configuration is done within the [Google Workspace Admin Console](https://admin.google.com/) under [Chrome Browser management](https://admin.google.com/ac/chrome/browsers).
       - To collect the necessary device information for Access Context Manager, ensure the **[Endpoint Verification](https://chromewebstore.google.com/detail/callobklhcbilhphinckomhgkigmfocg?utm_source=item-share-cb)** Chrome extension (ID: `callobklhcbilhphinckomhgkigmfocg`) is force-installed on managed browsers. This is extension is added to your users via the "[Apps & extensions](https://admin.google.com/ac/chrome/apps/user)" section within the Chrome Browser management section of the Google Workspace Admin Console.
@@ -891,11 +891,11 @@ The blueprint sets up the following key components:
     - **IAM policies and Service Accounts:** Follow the principle of least privilege.
     - **Access Context Manager:** Policies defined in `access_policy.tf` for geo-location, time, and device attributes are bound to IAP in `load_balancer.tf`.
       - **Customizable Business Hours:** The time-based access control (used in `moderate_device` and `strict_device` policies) can be customized using variables in your `terraform.tfvars` file:
-        - `access_start_hour`: Start hour (0-23 ET, default: 9)
-        - `access_end_hour`: End hour (0-23 ET, default: 17)
+        - `access_start_hour`: First hour access is allowed (0-23 in `access_time_zone`, default: 7)
+        - `access_end_hour`: Last hour access is allowed, inclusive (0-23 in `access_time_zone`, default: 21, which closes access at 22:00)
         - `access_start_day`: Start day (0=Sun, 6=Sat, default: 1 for Monday)
         - `access_end_day`: End day (0=Sun, 6=Sat, default: 5 for Friday)
-    - **Model Armor:** Template defined in `model_armor.tf` and optionally configured for supported compliance regimes (`FedRAMP High`, `FedRAMP Moderate`, and `None`; skipped for `IL4` and `IL5` where the regional endpoint is unavailable) to provide an extra layer of security by filtering user prompts and model responses to conform to responsible AI practices.
+    - **Model Armor:** Template defined in `model_armor.tf` and optionally configured for supported compliance regimes (`FedRAMP Moderate`, `FedRAMP High`, and `None`; skipped for `IL4` and `IL5` where the regional endpoint is unavailable) to provide an extra layer of security by filtering user prompts and model responses to conform to responsible AI practices.
 
 4.  **Data Stores:** CMEK-encrypted GCS buckets and BigQuery datasets for Vertex AI Search, managed by the `discovery-engine` module.
 
@@ -1052,7 +1052,7 @@ gem4gov app update-compliance --project-id <PROJECT_ID> --engine-id <ENGINE_ID> 
 *   `--compliance-regime`: (Required) `FEDRAMP_MODERATE`, `FEDRAMP_HIGH`, `IL4`, or `IL5`.
 
 **Actions:**
-*   Disables unauthorized features (e.g., Private Knowledge Graph, Location Context).
+*   Disables unauthorized features (including Private Knowledge Graph for FedRAMP High, IL4, and IL5, and Location Context).
 *   Updates the Default Search Widget to disable user event collection.
 *   Disables Implicit Model Caching for the project.
 
@@ -1128,7 +1128,7 @@ This Terraform module (`gemini-stage-1`) provisions the network frontend compone
 1.  **Complete gemini-stage-0:** Ensure the `gemini-stage-0` Terraform module has been successfully applied and has provisioned the search applications.
 
 2.  **Domain and SSL Certificate:**
-    - **DNS Configuration:** Ensure you have pointed an 'A' record for your desired domain (e.g., `gemini.yourdomain.com`) to the static IP address (`gemini_enterprise_ip`) output by Stage 0.
+    - **DNS Configuration:** Ensure you have pointed an 'A' record for your desired domain (e.g., `gemini.example.com`) to the static IP address (`gemini_enterprise_ip`) output by Stage 0.
     - **Upload SSL Certificate:**
       - Upload your SSL certificate to Google Cloud Certificate Manager in the target project. For regional load balancers using self-managed certificates, upload it via the `gcloud` CLI:
         ```bash
@@ -1148,7 +1148,7 @@ This Terraform module (`gemini-stage-1`) provisions the network frontend compone
     - **Manual:** Create or update the `terraform.tfvars` file in the `gemini-stage-1` directory with the following:
       ```hcl
       stage_0_state_bucket     = "YOUR_STAGE_0_STATE_BUCKET"
-      gemini_enterprise_domain = "gemini.yourdomain.com"
+      gemini_enterprise_domain = "gemini.example.com"
       ssl_certificate_name     = "YOUR_SSL_CERTIFICATE_NAME"
       ssl_certificate_path     = "/path/to/certificate.pem" # Optional: let Terraform create the regional SSL certificate
       ssl_private_key_path     = "/path/to/private_key.pem" # Optional: let Terraform create the regional SSL certificate

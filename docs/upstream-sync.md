@@ -73,7 +73,7 @@ Stellar Engine keeps these changes on top of the upstream modules and tracked pa
 | `net-lb-app-ext` | The module passes `port_name` through without a protocol-derived default. |
 | `net-vpc-firewall` | Firewall rules log with all metadata unless a rule opts out. |
 | `datafusion`, `datafusion-se` | The instance logs with all metadata, and the copy carries a Stellar Engine implementation. |
-| `gke-cluster-standard`, `gke-cluster-autopilot` | The control plane public endpoint stays disabled unless a caller enables it. |
+| `gke-cluster-standard`, `gke-cluster-standard-se`, `gke-cluster-autopilot` | The control plane public endpoint stays disabled unless a caller enables it. |
 | `gke-cluster-standard-se` | Every cluster registers with a fleet, by default in its own project. |
 | `gke-cluster-standard`, `gke-cluster-standard-se` | Shielded GKE Nodes default to on. |
 | `pubsub` | The module keeps the `name` output. |
@@ -82,8 +82,6 @@ Stellar Engine keeps these changes on top of the upstream modules and tracked pa
 | `tools/tfdoc.py` | The script follows the repository Python style, creates missing parser contexts, matches the README markers non-greedily, and escapes pipes in output descriptions. |
 | `tools/check_documentation.py` | The labels name each failure, the description, order, period and type checks run only on READMEs with tables, and output description failures report their own state. |
 | `tests/examples/utils.py` | The parser follows the repository Python style and drops unused imports. |
-
-The `cloud-run-v2-se` copy matches the upstream `cloud-run-v2` module since the v59.2.0 sync, so a later change can point its callers to `modules/cloud-run-v2/` and remove the copy.
 
 ## 5. Weekly workflow
 

@@ -392,9 +392,8 @@ order of the DDG prerequisites section.
   account as well, so the check points to the `billing_override` answer.
 - A run without `answers.yaml` has no import blocks, so it lists every
   resource as missing.
-- The bootstrap project is active and has every API that
-  `fast/stages-aw/0-bootstrap/enableServices.sh` enables, plus the Cloud
-  Monitoring API that the DDG requires.
+- The bootstrap project is active and has all 12 APIs that
+  `fast/stages-aw/0-bootstrap/enableServices.sh` enables.
 - The Stage 0 administrative groups exist in Cloud Identity, and preflight
   resolves them from the `groups` variable the same way Stage 0 does.
 - The region supports the compliance regime according to the
@@ -413,6 +412,9 @@ order of the DDG prerequisites section.
   soft-deleted project holds them.
 - Organization-wide custom roles, custom constraints, and log sinks that
   Stage 0 creates do not exist yet.
+- The `--enable-tenant-sod-roles` flag, or an `enable_tenant_sod_roles`
+  value of true in the `overrides.0-bootstrap` answer, adds the optional
+  Stage 0 separation-of-duties custom roles to that check.
 - The `existing_org_policies` answer lists every existing organization
   policy that Stage 0 declares, so the final Stage 0 apply imports it.
 - The organization IAM policy lists every existing grant that the first

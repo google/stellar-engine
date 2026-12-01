@@ -22,13 +22,24 @@ variable "alert_email" {
 variable "assured_workloads" {
   description = "Configuration for Assured Workloads."
   type = object({
-    regime   = string
-    location = string
+    regime                       = string
+    location                     = string
+    provisioned_resources_parent = optional(string, "")
   })
   nullable = false
   default = {
     regime   = "IL5"
-    location = "US"
+    location = "us"
+  }
+  validation {
+    condition = (
+      var.assured_workloads.provisioned_resources_parent == "" ||
+      can(regex(
+        "^folders/[0-9]+$",
+        var.assured_workloads.provisioned_resources_parent
+      ))
+    )
+    error_message = "assured_workloads.provisioned_resources_parent must be empty or in folders/<id> format."
   }
 }
 
@@ -49,6 +60,26 @@ variable "billing_budget_amount" {
     threshold_rules = optional(list(number), [0.5, 0.75, 0.9])
   })
   default = null
+}
+
+variable "billing_kms_key" {
+  description = "Optional Cloud KMS CryptoKey ID for the billing export BigQuery dataset. Defaults to the Stage 0 logging KMS key in regions.primary."
+  type        = string
+  default     = null
+  validation {
+    condition = (
+      var.billing_kms_key == null
+      ? true
+      : can(regex(
+        format(
+          "^projects/[^/]+/locations/%s/keyRings/[^/]+/cryptoKeys/[^/]+$",
+          var.regions.primary
+        ),
+        var.billing_kms_key
+      ))
+    )
+    error_message = "billing_kms_key must be a full CryptoKey ID whose /locations/<region>/ segment matches regions.primary."
+  }
 }
 
 variable "billing_override" {
@@ -124,6 +155,27 @@ variable "cicd_repositories" {
     )
     error_message = "Secure Source Manager ('ssm') is not supported in IL4 or IL5 compliance regimes. Use 'github' or 'gitlab' instead."
   }
+  validation {
+    condition = alltrue([
+      for _, v in coalesce(var.cicd_repositories, {}) : (
+        v == null ||
+        try(v.type, null) == "sourcerepo" ||
+        try(v.identity_provider, null) == null ||
+        !contains(
+          keys(var.federated_identity_providers),
+          v.identity_provider
+        ) ||
+        contains(
+          ["github", "gitlab"],
+          try(
+            var.federated_identity_providers[v.identity_provider].issuer,
+            ""
+          )
+        )
+      )
+    ])
+    error_message = "CI/CD repositories must reference a 'github' or 'gitlab' federated_identity_providers entry; for self-hosted instances set issuer to 'github' or 'gitlab' and override custom_settings.issuer_uri."
+  }
 }
 
 variable "custom_roles" {
@@ -148,6 +200,24 @@ variable "deploy_org_resources" {
   default  = {}
 }
 
+variable "enable_tenant_sod_roles" {
+  description = "Create optional organization-level separation-of-duties custom roles for tenant operations from data/custom-roles-sod when deploy_org_resources.custom_roles is true."
+  type        = bool
+  nullable    = false
+  default     = false
+}
+
+variable "env" {
+  description = "Short environment identifier combined with prefix for globally unique resource names."
+  type        = string
+  default     = "prod"
+  nullable    = false
+  validation {
+    condition     = can(regex("^[a-z]([a-z0-9-]{0,4}[a-z0-9])?$", var.env))
+    error_message = "Environment must be 1 to 6 lowercase alphanumeric characters or hyphens, starting with a letter and ending with a letter or digit."
+  }
+}
+
 variable "essential_contacts" {
   description = "Email or map of emails to notification category lists used for essential contacts, unset if null or empty."
   type        = any
@@ -159,6 +229,29 @@ variable "essential_contacts" {
       can({ for k, v in tomap(var.essential_contacts) : k => tolist(v) })
     )
     error_message = "essential_contacts must be null, a single email string, or a map of email strings to notification category lists."
+  }
+}
+
+variable "existing_custom_roles" {
+  description = "Pre-existing organization custom role IDs in key => organizations/<id>/roles/<role_id> format passed through when deploy_org_resources.custom_roles is false."
+  type        = map(string)
+  nullable    = false
+  default     = {}
+  validation {
+    condition = alltrue([
+      for _, v in var.existing_custom_roles : can(regex(
+        "^organizations/[0-9]+/roles/[a-zA-Z0-9_.]{3,64}$",
+        v
+      ))
+    ])
+    error_message = "Each existing_custom_roles value must match organizations/<id>/roles/<role_id>."
+  }
+  validation {
+    condition = (
+      !var.deploy_org_resources.custom_roles ||
+      length(var.existing_custom_roles) == 0
+    )
+    error_message = "existing_custom_roles can only be set when deploy_org_resources.custom_roles is false."
   }
 }
 
@@ -204,6 +297,23 @@ variable "federated_identity_providers" {
   }))
   default  = {}
   nullable = false
+  validation {
+    condition = alltrue([
+      for _, v in var.federated_identity_providers : (
+        v.issuer == null ||
+        v.issuer == "" ||
+        (
+          v.attribute_mapping == null &&
+          contains(["github", "gitlab"], v.issuer)
+        ) ||
+        (
+          v.attribute_mapping != null &&
+          contains(keys(v.attribute_mapping), "google.subject")
+        )
+      )
+    ])
+    error_message = "Custom OIDC providers and custom attribute_mapping overrides must define a 'google.subject' entry."
+  }
 }
 
 variable "force_destroy" {
@@ -257,10 +367,148 @@ variable "iam_by_principals" {
   nullable    = false
 }
 
+variable "iam_deny_guardrails" {
+  description = "Opt-in platform Secure Tag taxonomy and IAM v2 Deny guardrails protecting Stage 0 logging, SIEM Pub/Sub, Secret Manager, state buckets, and platform service accounts. Requires roles/iam.denyAdmin for apply and roles/iam.denyReviewer for read-only plan bound at the organization scope rather than on folders or projects, plus roles/resourcemanager.tagAdmin and roles/resourcemanager.tagUser for tag management."
+  type = object({
+    additional_deny_admin_members         = optional(list(string), [])
+    additional_deny_reviewer_members      = optional(list(string), [])
+    attachment_scope                      = optional(string, "folder")
+    create_tags                           = optional(bool, true)
+    enabled                               = optional(bool, false)
+    exception_principals                  = optional(list(string), [])
+    platform_logging_protection           = optional(bool, true)
+    platform_sa_impersonation_lockdown    = optional(bool, false)
+    platform_secret_protection            = optional(bool, true)
+    platform_siem_pubsub_protection       = optional(bool, true)
+    provision_org_iam_roles               = optional(bool, false)
+    sa_impersonation_exception_principals = optional(list(string), [])
+    state_bucket_exception_principals     = optional(list(string), [])
+    tags = optional(object({
+      bucket_lockdown_key               = optional(string, "iac-bucket-lockdown")
+      bucket_lockdown_value             = optional(string, "protected")
+      existing_bucket_lockdown_value_id = optional(string)
+      existing_scope_platform_value_id  = optional(string)
+      scope_key                         = optional(string, "scope")
+      scope_platform_value              = optional(string, "platform")
+    }), {})
+    tfstate_bucket_lockdown = optional(bool, true)
+  })
+  default  = {}
+  nullable = false
+  validation {
+    condition = contains(
+      ["folder", "organization"],
+      var.iam_deny_guardrails.attachment_scope
+    )
+    error_message = "iam_deny_guardrails.attachment_scope must be 'folder' or 'organization'."
+  }
+  validation {
+    condition = (
+      !(
+        var.iam_deny_guardrails.enabled &&
+        var.iam_deny_guardrails.attachment_scope == "organization"
+      ) ||
+      var.deploy_org_resources.iam
+    )
+    error_message = "Setting iam_deny_guardrails.attachment_scope to 'organization' requires deploy_org_resources.iam to be true."
+  }
+  validation {
+    condition = alltrue([
+      for p in concat(
+        var.iam_deny_guardrails.exception_principals,
+        var.iam_deny_guardrails.state_bucket_exception_principals,
+        var.iam_deny_guardrails.sa_impersonation_exception_principals
+      ) : startswith(p, "principal://") || startswith(p, "principalSet://")
+    ])
+    error_message = "Every entry in iam_deny_guardrails exception principal lists must use an IAM v2 principal identifier starting with principal:// or principalSet://."
+  }
+  validation {
+    condition = alltrue([
+      for m in concat(
+        var.iam_deny_guardrails.additional_deny_admin_members,
+        var.iam_deny_guardrails.additional_deny_reviewer_members
+        ) : anytrue([
+          startswith(m, "user:"),
+          startswith(m, "group:"),
+          startswith(m, "serviceAccount:"),
+          startswith(m, "principal:"),
+          startswith(m, "principalSet:"),
+      ])
+    ])
+    error_message = "Every entry in additional_deny_admin_members and additional_deny_reviewer_members must use a valid IAM member prefix (user:, group:, serviceAccount:, principal:, or principalSet:)."
+  }
+  validation {
+    condition = (
+      var.iam_deny_guardrails.tags != null &&
+      can(regex(
+        "^[a-zA-Z0-9_.-]+$",
+        var.iam_deny_guardrails.tags.scope_key
+      )) &&
+      can(regex(
+        "^[a-zA-Z0-9_.-]+$",
+        var.iam_deny_guardrails.tags.scope_platform_value
+      )) &&
+      can(regex(
+        "^[a-zA-Z0-9_.-]+$",
+        var.iam_deny_guardrails.tags.bucket_lockdown_key
+      )) &&
+      can(regex(
+        "^[a-zA-Z0-9_.-]+$",
+        var.iam_deny_guardrails.tags.bucket_lockdown_value
+      )) &&
+      (
+        var.iam_deny_guardrails.tags.scope_key !=
+        var.iam_deny_guardrails.tags.bucket_lockdown_key
+      )
+    )
+    error_message = "Platform tag key and value short names must match ^[a-zA-Z0-9_.-]+$ and scope_key must differ from bucket_lockdown_key."
+  }
+  validation {
+    condition = (
+      var.iam_deny_guardrails.tags == null || (
+        (
+          var.iam_deny_guardrails.tags.existing_scope_platform_value_id == null ||
+          can(regex(
+            "^tagValues/[0-9]+$",
+            var.iam_deny_guardrails.tags.existing_scope_platform_value_id
+          ))
+        ) &&
+        (
+          var.iam_deny_guardrails.tags.existing_bucket_lockdown_value_id == null ||
+          can(regex(
+            "^tagValues/[0-9]+$",
+            var.iam_deny_guardrails.tags.existing_bucket_lockdown_value_id
+          ))
+        )
+      )
+    )
+    error_message = "Existing tag value IDs must use the tagValues/<numeric_id> format."
+  }
+  validation {
+    condition = (
+      !(
+        var.iam_deny_guardrails.enabled &&
+        var.iam_deny_guardrails.platform_sa_impersonation_lockdown
+      ) ||
+      length(var.iam_deny_guardrails.exception_principals) > 0 ||
+      length(
+        var.iam_deny_guardrails.sa_impersonation_exception_principals
+      ) > 0 ||
+      try(length(trimspace(var.bootstrap_user)) > 0, false)
+    )
+    error_message = "When iam_deny_guardrails.enabled and platform_sa_impersonation_lockdown are both true, specify bootstrap_user or at least one operator or CI/CD principal in exception_principals or sa_impersonation_exception_principals to prevent impersonation lockout."
+  }
+}
+
 variable "kms_protection_level" {
   description = "KMS protection level."
   type        = string
+  default     = null
   nullable    = true
+  validation {
+    condition     = var.kms_protection_level == null || contains(["SOFTWARE", "HSM"], var.kms_protection_level)
+    error_message = "KMS protection level must be null, \"SOFTWARE\", or \"HSM\"."
+  }
 }
 
 variable "locations" {
@@ -280,10 +528,17 @@ variable "locations" {
 # for additional logging filter examples
 
 variable "log_sinks" {
-  description = "Org-level log sinks, in name => {type, filter} format. Valid types: 'logging' (routes to Cloud Logging bucket with 365-day default retention), 'pubsub' (routes to Pub/Sub topic with 7-day default retention; requires an active consumer to avoid log loss), 'storage' (routes to GCS bucket), 'bigquery' (routes to BigQuery dataset)."
+  description = "Org-level log sinks, in name => {type, filter, exclusions, subscriptions} format. Valid types: 'logging' (routes to Cloud Logging bucket with 365-day default retention), 'pubsub' (routes to Pub/Sub topic with 7-day default retention; requires an active consumer to avoid log loss), 'storage' (routes to GCS bucket), 'bigquery' (routes to BigQuery dataset)."
   type = map(object({
-    filter = string
-    type   = string
+    exclusions = optional(map(string), {})
+    filter     = string
+    subscriptions = optional(map(object({
+      ack_deadline_seconds       = optional(number, 60)
+      expiration_policy_ttl      = optional(string, "")
+      message_retention_duration = optional(string, "604800s")
+      subscribers                = optional(list(string), [])
+    })), {})
+    type = string
   }))
   default = {
 
@@ -313,6 +568,30 @@ variable "log_sinks" {
     ])
     error_message = "Type must be one of 'bigquery', 'logging', 'pubsub', 'storage'."
   }
+  validation {
+    condition = alltrue([
+      for k, v in var.log_sinks : (
+        v.type == "pubsub" ||
+        length(v.subscriptions == null ? {} : v.subscriptions) == 0
+      )
+    ])
+    error_message = "Subscriptions can only be configured on log sinks with type 'pubsub'."
+  }
+  validation {
+    condition = alltrue(flatten([
+      for k, v in var.log_sinks : [
+        for sk, sv in(v.subscriptions == null ? {} : v.subscriptions) : (
+          sv.ack_deadline_seconds == null
+          ? true
+          : (
+            sv.ack_deadline_seconds >= 10 &&
+            sv.ack_deadline_seconds <= 600
+          )
+        )
+      ]
+    ]))
+    error_message = "Subscription ack_deadline_seconds must be between 10 and 600."
+  }
 }
 
 variable "logging_bucket_retention" {
@@ -325,6 +604,32 @@ variable "logging_kms_key" {
   description = "value of the KMS key used for logging."
   type        = string
   default     = null
+}
+
+variable "monitoring_project" {
+  description = "Optional central Cloud Monitoring scoping project configuration. Set to null to disable."
+  type = object({
+    deletion_policy     = optional(string)
+    monitored_projects  = optional(list(string), [])
+    name                = optional(string, "monitoring-0")
+    parent_id           = optional(string)
+    scope_core_projects = optional(bool, true)
+  })
+  default = null
+  validation {
+    condition = (
+      var.monitoring_project == null
+      ? true
+      : (
+        var.monitoring_project.deletion_policy == null ||
+        contains(
+          ["ABANDON", "DELETE", "PREVENT"],
+          var.monitoring_project.deletion_policy
+        )
+      )
+    )
+    error_message = "monitoring_project.deletion_policy must be one of 'ABANDON', 'DELETE', 'PREVENT'."
+  }
 }
 
 variable "org_policies_config" {
@@ -375,6 +680,7 @@ variable "project_deletion_policies" {
     automation = optional(string, "DELETE")
     billing    = optional(string, "DELETE")
     logging    = optional(string, "DELETE")
+    monitoring = optional(string, "DELETE")
   })
   nullable = false
   default  = {}
@@ -393,6 +699,7 @@ variable "project_parent_ids" {
     automation = optional(string)
     billing    = optional(string)
     logging    = optional(string)
+    monitoring = optional(string)
   })
   default  = {}
   nullable = false
@@ -442,6 +749,117 @@ variable "regions" {
   }
 }
 
+variable "siem_export" {
+  description = "Optional multi-tier, multi-region Pub/Sub SIEM log export configuration. Set to null to disable."
+  type = object({
+    ack_deadline_seconds       = optional(number, 60)
+    expiration_policy_ttl      = optional(string, "")
+    kms_keys                   = optional(map(string), {})
+    manage_kms_iam             = optional(bool, true)
+    message_retention_duration = optional(string, "604800s")
+    regions                    = list(string)
+    tiers = map(object({
+      exclusions  = optional(map(string), {})
+      filter      = string
+      subscribers = optional(list(string), [])
+    }))
+  })
+  default = null
+  validation {
+    condition = (
+      var.siem_export == null
+      ? true
+      : (
+        var.siem_export.ack_deadline_seconds == null
+        ? true
+        : (
+          var.siem_export.ack_deadline_seconds >= 10 &&
+          var.siem_export.ack_deadline_seconds <= 600
+        )
+      )
+    )
+    error_message = "siem_export.ack_deadline_seconds must be between 10 and 600."
+  }
+  validation {
+    condition = (
+      var.siem_export == null
+      ? true
+      : length(var.siem_export.regions) > 0
+    )
+    error_message = "siem_export.regions must contain at least one region."
+  }
+  validation {
+    condition = (
+      var.siem_export == null
+      ? true
+      : (
+        length(var.siem_export.regions) ==
+        length(distinct(var.siem_export.regions))
+      )
+    )
+    error_message = "siem_export.regions must not contain duplicate regions."
+  }
+  validation {
+    condition = (
+      var.siem_export == null
+      ? true
+      : length(var.siem_export.tiers) > 0
+    )
+    error_message = "siem_export.tiers must contain at least one tier."
+  }
+  validation {
+    condition = (
+      var.siem_export == null
+      ? true
+      : alltrue([
+        for region in var.siem_export.regions : (
+          region == var.regions.primary ||
+          try(
+            length(trimspace(var.siem_export.kms_keys[region])) > 0,
+            false
+          )
+        )
+      ])
+    )
+    error_message = "Every region in siem_export.regions other than regions.primary must have a regional KMS key in siem_export.kms_keys."
+  }
+  validation {
+    condition = (
+      var.siem_export == null
+      ? true
+      : alltrue([
+        for region, key in(
+          var.siem_export.kms_keys == null ? {} : var.siem_export.kms_keys
+          ) : (
+          key == null
+          ? false
+          : can(regex(
+            format(
+              "^projects/[^/]+/locations/%s/keyRings/[^/]+/cryptoKeys/[^/]+$",
+              region
+            ),
+            key
+          ))
+        )
+      ])
+    )
+    error_message = "Each siem_export.kms_keys entry must be a full CryptoKey ID whose /locations/<region>/ segment matches its map key."
+  }
+  validation {
+    condition = (
+      var.siem_export == null
+      ? true
+      : alltrue([
+        for pair in setproduct(
+          keys(var.siem_export.tiers),
+          var.siem_export.regions
+        ) : !contains(keys(var.log_sinks), "siem-${pair[0]}-${pair[1]}")
+      ])
+    )
+    error_message = "SIEM export sink names ('siem-<tier>-<region>') must not collide with keys in log_sinks."
+  }
+}
+
 variable "ssm_config" {
   description = "Optional Secure Source Manager instance configuration. Defaults location to 'us-central1' (in the US, SSM supports 'us-central1' and 'us-east1') and default-branch protection opt-in via branch_protection.enabled."
   type = object({
@@ -469,4 +887,22 @@ variable "workforce_identity_pool" {
     session_duration = optional(string)
   })
   default = null
+  validation {
+    condition = (
+      try(var.workforce_identity_pool.display_name, null) == null ||
+      length(var.workforce_identity_pool.display_name) <= 32
+    )
+    error_message = "workforce_identity_pool.display_name must not exceed 32 characters."
+  }
+  validation {
+    condition = (
+      try(var.workforce_identity_pool.session_duration, null) == null ||
+      (
+        can(regex("^[1-9][0-9]*s$", var.workforce_identity_pool.session_duration)) &&
+        try(tonumber(trimsuffix(var.workforce_identity_pool.session_duration, "s")), 0) >= 900 &&
+        try(tonumber(trimsuffix(var.workforce_identity_pool.session_duration, "s")), 0) <= 43200
+      )
+    )
+    error_message = "workforce_identity_pool.session_duration must be between 900s and 43200s."
+  }
 }

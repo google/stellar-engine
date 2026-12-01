@@ -12,11 +12,30 @@
 # See the License for the specific language governing permissions and
 # limitations under the License.
 
+variable "attributes" {
+  description = "Attributes for the Pub/Sub message published by the Cloud Scheduler job. At least one of non-empty `data` or `attributes` must be set."
+  type        = map(string)
+  default     = null
+}
+
 variable "data" {
-  description = "The base64-encoded data to be sent as the Pub/Sub message payload."
+  description = "Message payload to send as the Pub/Sub message body. Base64-encoded by Terraform unless `data_is_base64` is true. At least one of non-empty `data` or `attributes` must be set."
   type        = string
   default     = null
   sensitive   = true
+  validation {
+    condition = (
+      (var.data != null && var.data != "") ||
+      length(var.attributes == null ? {} : var.attributes) > 0
+    )
+    error_message = "Cloud Scheduler Pub/Sub targets require either a non-empty data payload or at least one entry in attributes."
+  }
+}
+
+variable "data_is_base64" {
+  description = "Set to true when `data` is already base64-encoded to avoid double encoding."
+  type        = bool
+  default     = false
 }
 
 variable "description" {
@@ -83,4 +102,8 @@ variable "schedule" {
 variable "topic_id" {
   description = "The full resource path of the existing Pub/Sub topic (e.g., `projects/<PROJECT_ID>/topics/<TOPIC_NAME>`) to which messages will be published."
   type        = string
+  validation {
+    condition     = can(regex("^projects/[^/]+/topics/[^/]+$", var.topic_id))
+    error_message = "topic_id must match projects/<PROJECT_ID>/topics/<TOPIC_NAME>."
+  }
 }

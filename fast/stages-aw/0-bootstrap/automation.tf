@@ -17,6 +17,75 @@
 # tfdoc:file:description Automation project and resources.
 
 locals {
+  automation_project_iam_bindings_additive = {
+    serviceusage_bootstrap_r = {
+      member = module.automation-tf-bootstrap-r-sa.iam_email
+      role   = "roles/serviceusage.serviceUsageConsumer"
+    }
+    serviceusage_resman = {
+      member = module.automation-tf-resman-sa.iam_email
+      role   = "roles/serviceusage.serviceUsageConsumer"
+    }
+    serviceusage_resman_r = {
+      member = module.automation-tf-resman-r-sa.iam_email
+      role   = "roles/serviceusage.serviceUsageConsumer"
+    }
+  }
+  _bootstrap_gcs_bucket = "${local.prefix}-iac-core-bootstrap-0"
+  _bootstrap_user_principal = (
+    var.bootstrap_user != null ? "user:${var.bootstrap_user}" : null
+  )
+  _checklist_gcs_bucket = "${local.prefix}-iac-core-checklist-0"
+  _protected_stage0_sa_emails = compact([
+    module.automation-tf-bootstrap-sa.email,
+    module.automation-tf-bootstrap-r-sa.email,
+    module.automation-tf-resman-sa.email,
+    module.automation-tf-resman-r-sa.email,
+    try(module.automation-tf-cicd-sa["bootstrap"].email, null),
+    try(module.automation-tf-cicd-r-sa["bootstrap"].email, null),
+    try(module.automation-tf-cicd-sa["resman"].email, null),
+    try(module.automation-tf-cicd-r-sa["resman"].email, null),
+  ])
+  _exclude_stage0_sa_expression = format(
+    "!(%s)",
+    join(" || ", [
+      for email in local._protected_stage0_sa_emails :
+      format("resource.name.endsWith('/serviceAccounts/%s')", email)
+    ])
+  )
+  _resman_storage_admin_expression = format(
+    join(" ", [
+      "resource.service != 'storage.googleapis.com' ||",
+      "(resource.type != 'storage.googleapis.com/Object' &&",
+      "!(resource.name == 'projects/_/buckets/%s' ||",
+      "resource.name.startsWith('projects/_/buckets/%s/') ||",
+      "resource.name == 'projects/_/buckets/%s' ||",
+      "resource.name.startsWith('projects/_/buckets/%s/')))",
+    ]),
+    local._bootstrap_gcs_bucket,
+    local._bootstrap_gcs_bucket,
+    local._checklist_gcs_bucket,
+    local._checklist_gcs_bucket
+  )
+  # GCS binds projectViewer/Editor/Owner convenience values to the legacy
+  # object roles on bucket creation, letting basic roles on iac-core-0 read
+  # or write tfstate. Clear them so only explicit grants reach objects.
+  state_bucket_legacy_object_roles = {
+    "roles/storage.legacyObjectOwner"  = []
+    "roles/storage.legacyObjectReader" = []
+  }
+  # Pin legacyBucketOwner/Reader to Stage 0 SAs to evict convenience values
+  # while keeping buckets.get/setIamPolicy and initial bootstrap_user apply
+  # intact.
+  state_bucket_managers = {
+    "roles/storage.legacyBucketOwner" = compact([
+      module.automation-tf-bootstrap-sa.iam_email,
+      local._bootstrap_user_principal,
+    ])
+    "roles/storage.legacyBucketReader" = [
+      module.automation-tf-bootstrap-r-sa.iam_email,
+    ]
+  }
   cicd_resman_sa   = try(module.automation-tf-cicd-sa["resman"].iam_email, "")
   cicd_resman_r_sa = try(module.automation-tf-cicd-r-sa["resman"].iam_email, "")
 }
@@ -43,39 +112,44 @@ module "automation-project" {
     ]
   }
   # machine (service accounts) IAM bindings
-  iam = merge(
-    {
-      "roles/owner" = compact([
-        module.automation-tf-bootstrap-sa.iam_email,
-        var.bootstrap_user != null ? "user:${var.bootstrap_user}" : null
-      ])
-      # roles/iam.serviceAccountAdmin is granted conditionally in iam_bindings
-      # to prevent modifying the privileged bootstrap-0 service account
-      "roles/iam.workloadIdentityPoolAdmin" = [
-        module.automation-tf-resman-sa.iam_email
-      ]
-      "roles/securesourcemanager.repoCreator" = [
-        module.automation-tf-resman-sa.iam_email
-      ]
-      "roles/storage.admin" = [
-        module.automation-tf-resman-sa.iam_email
-      ]
-      "roles/viewer" = [
-        module.automation-tf-bootstrap-r-sa.iam_email,
-        module.automation-tf-resman-r-sa.iam_email
-      ]
-    },
-    {
-      (
-        var.deploy_org_resources.custom_roles
-        ? local.custom_roles["storage_viewer"]
-        : "roles/storage.objectViewer"
-        ) = [
-        module.automation-tf-bootstrap-r-sa.iam_email,
-        module.automation-tf-resman-r-sa.iam_email
-      ]
-    }
-  )
+  iam = {
+    "roles/browser" = [
+      module.automation-tf-resman-r-sa.iam_email
+    ]
+    "roles/owner" = compact([
+      module.automation-tf-bootstrap-sa.iam_email,
+      local._bootstrap_user_principal
+    ])
+    "roles/cloudbuild.builds.viewer" = [
+      module.automation-tf-resman-r-sa.iam_email
+    ]
+    # Grant getIamPolicy without project-wide object read so plan SAs can
+    # inspect bucket IAM policies without reading sibling-stage tfstate.
+    "roles/iam.securityReviewer" = [
+      module.automation-tf-bootstrap-r-sa.iam_email,
+      module.automation-tf-resman-r-sa.iam_email
+    ]
+    # roles/iam.serviceAccountAdmin is granted conditionally in iam_bindings
+    # to protect Stage 0 bootstrap and resman service accounts.
+    "roles/iam.serviceAccountViewer" = [
+      module.automation-tf-resman-r-sa.iam_email
+    ]
+    "roles/iam.workloadIdentityPoolAdmin" = [
+      module.automation-tf-resman-sa.iam_email
+    ]
+    "roles/iam.workloadIdentityPoolViewer" = [
+      module.automation-tf-resman-r-sa.iam_email
+    ]
+    "roles/securesourcemanager.repoCreator" = [
+      module.automation-tf-resman-sa.iam_email
+    ]
+    # roles/storage.admin is granted conditionally in iam_bindings to exclude
+    # Stage 0 bootstrap/checklist buckets and object reads across stages.
+    "roles/viewer" = [
+      module.automation-tf-bootstrap-r-sa.iam_email,
+      module.automation-tf-resman-r-sa.iam_email
+    ]
+  }
   iam_bindings = {
     delegated_grants_resman = {
       members = [module.automation-tf-resman-sa.iam_email]
@@ -101,42 +175,31 @@ module "automation-project" {
       ]
       role = "roles/iam.serviceAccountAdmin"
       condition = {
-        title       = "exclude_bootstrap_sa"
-        description = "Prevent modifying the privileged bootstrap service accounts."
-        expression = format(
-          "!resource.name.endsWith('/serviceAccounts/%s') && !resource.name.endsWith('/serviceAccounts/%s')",
-          module.automation-tf-bootstrap-sa.email,
-          module.automation-tf-bootstrap-r-sa.email
-        )
+        title       = "exclude_stage0_sa"
+        description = "Prevent modifying Stage 0 bootstrap and resman SAs."
+        expression  = local._exclude_stage0_sa_expression
       }
     }
     sa_token_creator_devops = {
       members = [local.principals.gcp-devops]
       role    = "roles/iam.serviceAccountTokenCreator"
       condition = {
-        title       = "exclude_bootstrap_sa_impersonation"
-        description = "Prevent gcp-devops from impersonating the bootstrap service account."
-        expression = format(
-          "!resource.name.endsWith('/serviceAccounts/%s')",
-          module.automation-tf-bootstrap-sa.email
-        )
+        title       = "exclude_stage0_sa_impersonation"
+        description = "Prevent gcp-devops from impersonating Stage 0 SAs."
+        expression  = local._exclude_stage0_sa_expression
+      }
+    }
+    storage_admin_resman = {
+      members = [module.automation-tf-resman-sa.iam_email]
+      role    = "roles/storage.admin"
+      condition = {
+        title       = "exclude_bootstrap_buckets_and_objects"
+        description = "Exclude bootstrap/checklist buckets and GCS objects."
+        expression  = local._resman_storage_admin_expression
       }
     }
   }
-  iam_bindings_additive = {
-    serviceusage_bootstrap_r = {
-      member = module.automation-tf-bootstrap-r-sa.iam_email
-      role   = "roles/serviceusage.serviceUsageConsumer"
-    }
-    serviceusage_resman = {
-      member = module.automation-tf-resman-sa.iam_email
-      role   = "roles/serviceusage.serviceUsageConsumer"
-    }
-    serviceusage_resman_r = {
-      member = module.automation-tf-resman-r-sa.iam_email
-      role   = "roles/serviceusage.serviceUsageConsumer"
-    }
-  }
+  iam_bindings_additive = local.automation_project_iam_bindings_additive
   org_policies = var.bootstrap_user != null ? {} : {
     "compute.skipDefaultNetworkCreation" = {
       rules = [{ enforce = true }]
@@ -164,6 +227,7 @@ module "automation-project" {
       "essentialcontacts.googleapis.com",
       "iam.googleapis.com",
       "iamcredentials.googleapis.com",
+      "monitoring.googleapis.com",
       "orgpolicy.googleapis.com",
       "pubsub.googleapis.com",
       "servicenetworking.googleapis.com",
@@ -200,14 +264,26 @@ resource "google_compute_project_metadata" "metadata_automation" {
 # output files bucket
 
 module "automation-tf-output-gcs" {
-  source         = "../../../modules/gcs"
-  project_id     = module.automation-project.project_id
-  name           = "iac-core-outputs-0"
-  prefix         = local.prefix
-  location       = local.locations.gcs
-  storage_class  = local.gcs_storage_class
-  versioning     = true
-  force_destroy  = var.force_destroy
+  source        = "../../../modules/gcs"
+  project_id    = module.automation-project.project_id
+  name          = "iac-core-outputs-0"
+  prefix        = local.prefix
+  location      = local.locations.gcs
+  storage_class = local.gcs_storage_class
+  versioning    = true
+  force_destroy = var.force_destroy
+  # Close legacy convenience roles while preserving additive iam_storage_roles
+  # grants attached by Stage 0 and Stage 1 service accounts.
+  iam = merge(
+    local.state_bucket_legacy_object_roles,
+    local.state_bucket_managers
+  )
+  iam_bindings_additive = local._bootstrap_user_principal == null ? {} : {
+    bootstrap_user_admin = {
+      member = local._bootstrap_user_principal
+      role   = "roles/storage.admin"
+    }
+  }
   depends_on     = [module.organization, module.gcs-kms]
   encryption_key = module.gcs-kms.keys.gcs.id
 }
@@ -215,14 +291,27 @@ module "automation-tf-output-gcs" {
 # this stage's bucket and service account
 
 module "automation-tf-bootstrap-gcs" {
-  source         = "../../../modules/gcs"
-  project_id     = module.automation-project.project_id
-  name           = "iac-core-bootstrap-0"
-  prefix         = local.prefix
-  location       = local.locations.gcs
-  storage_class  = local.gcs_storage_class
-  versioning     = true
-  force_destroy  = var.force_destroy
+  source        = "../../../modules/gcs"
+  project_id    = module.automation-project.project_id
+  name          = "iac-core-bootstrap-0"
+  prefix        = local.prefix
+  location      = local.locations.gcs
+  storage_class = local.gcs_storage_class
+  versioning    = true
+  force_destroy = var.force_destroy
+  iam = merge(
+    local.state_bucket_legacy_object_roles,
+    local.state_bucket_managers,
+    {
+      "roles/storage.objectAdmin" = compact([
+        module.automation-tf-bootstrap-sa.iam_email,
+        local._bootstrap_user_principal,
+      ])
+      "roles/storage.objectViewer" = [
+        module.automation-tf-bootstrap-r-sa.iam_email,
+      ]
+    }
+  )
   depends_on     = [module.organization]
   encryption_key = module.gcs-kms.keys.gcs.id
 }
@@ -285,10 +374,22 @@ module "automation-tf-resman-gcs" {
   versioning    = true
   force_destroy = var.force_destroy
 
-  iam = {
-    "roles/storage.objectAdmin"  = [module.automation-tf-resman-sa.iam_email]
-    "roles/storage.objectViewer" = [module.automation-tf-resman-r-sa.iam_email]
-  }
+  iam = merge(
+    local.state_bucket_legacy_object_roles,
+    local.state_bucket_managers,
+    {
+      "roles/storage.legacyBucketReader" = [
+        module.automation-tf-bootstrap-r-sa.iam_email,
+        module.automation-tf-resman-r-sa.iam_email,
+      ]
+      "roles/storage.objectAdmin" = [
+        module.automation-tf-resman-sa.iam_email,
+      ]
+      "roles/storage.objectViewer" = [
+        module.automation-tf-resman-r-sa.iam_email,
+      ]
+    }
+  )
   depends_on     = [module.organization, module.gcs-kms]
   encryption_key = module.gcs-kms.keys.gcs.id
 }

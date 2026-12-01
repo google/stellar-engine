@@ -103,6 +103,27 @@ locals {
     keys(local._iam)
   ))
 
+  _sod_custom_roles_path = "${path.module}/data/custom-roles-sod"
+  _sod_custom_roles_raw = (
+    var.deploy_org_resources.custom_roles && var.enable_tenant_sod_roles
+    ? {
+      for f in try(fileset(local._sod_custom_roles_path, "*.yaml"), []) :
+      replace(f, ".yaml", "") => yamldecode(
+        file("${local._sod_custom_roles_path}/${f}")
+      )
+    }
+    : {}
+  )
+  _sod_custom_roles = {
+    for k, v in local._sod_custom_roles_raw :
+    k => {
+      name        = lookup(v, "name", k)
+      title       = try(v.title, null)
+      description = try(v.description, null)
+      stage       = try(v.stage, null)
+      permissions = v["includedPermissions"]
+    }
+  }
   _org_policy_factory_path = pathexpand(coalesce(var.factories_config.org_policy, "-"))
   # Some of the org policies require templating to construct, they have been moved to data/custom-org-policies
   # load org policy yaml files from a subdirectory
@@ -213,15 +234,21 @@ module "organization-logging" {
 }
 
 resource "google_assured_workloads_workload" "primary" {
-  count                        = var.assured_workloads.regime != "COMPLIANCE_REGIME_UNSPECIFIED" ? 1 : 0
+  count = (
+    var.assured_workloads.regime != "COMPLIANCE_REGIME_UNSPECIFIED" ? 1 : 0
+  )
   compliance_regime            = var.assured_workloads.regime
-  display_name                 = "StellarEngine-${var.prefix}"
-  location                     = var.assured_workloads.location
+  display_name                 = local.enclave_display_name
+  location                     = lower(var.assured_workloads.location)
   organization                 = var.organization.id
-  billing_account              = var.billing_account.id != null && var.billing_account.id != "" ? "billingAccounts/${var.billing_account.id}" : null
-  provisioned_resources_parent = ""
+  provisioned_resources_parent = local._aw_parent
+  billing_account = (
+    var.billing_account.id != null && var.billing_account.id != ""
+    ? "billingAccounts/${var.billing_account.id}"
+    : null
+  )
   resource_settings {
-    display_name  = "StellarEngine-${var.prefix}"
+    display_name  = local.enclave_display_name
     resource_type = "CONSUMER_FOLDER"
   }
 
@@ -231,19 +258,35 @@ resource "google_assured_workloads_workload" "primary" {
     create_before_destroy = true
     # The API never returns these input-only fields, so an imported workload
     # would otherwise plan a replacement.
-    ignore_changes = [billing_account, resource_settings]
+    ignore_changes = [
+      billing_account,
+      provisioned_resources_parent,
+      resource_settings
+    ]
   }
 }
 
 module "no-compliance-folder" {
-  count      = var.assured_workloads.regime == "COMPLIANCE_REGIME_UNSPECIFIED" ? 1 : 0
+  count = (
+    var.assured_workloads.regime == "COMPLIANCE_REGIME_UNSPECIFIED" ? 1 : 0
+  )
   source     = "../../../modules/folder"
-  parent     = "organizations/${var.organization.id}"
-  name       = "StellarEngine-${var.prefix}"
+  parent     = local._no_compliance_folder_parent
+  name       = local.enclave_display_name
   depends_on = [module.organization-logging]
 }
 
 locals {
+  _aw_parent = var.assured_workloads.provisioned_resources_parent
+  _no_compliance_folder_parent = coalesce(
+    local._aw_parent != "" ? local._aw_parent : null,
+    "organizations/${var.organization.id}"
+  )
+  enclave_display_name = (
+    var.env == "prod"
+    ? "StellarEngine-${var.prefix}"
+    : "StellarEngine-${local.prefix}"
+  )
   assured_workload_folder = var.assured_workloads.regime != "COMPLIANCE_REGIME_UNSPECIFIED" ? (
     try(
       format("folders/%s", one([
@@ -253,15 +296,93 @@ locals {
       "folders/${google_assured_workloads_workload.primary[0].resources[0].resource_id}"
     )
   ) : try(module.no-compliance-folder[0].folder.id, null)
+  # Assured Workloads creates and monitors these baseline list and boolean
+  # policies on enclave folders. Exclude them on root-folder-config so
+  # folder-mode applies do not collide with or overwrite them.
+  aw_managed_policies = (
+    var.assured_workloads.regime == "COMPLIANCE_REGIME_UNSPECIFIED"
+    ? []
+    : [
+      "compute.disableGlobalCloudArmorPolicy",
+      "compute.disableGlobalLoadBalancing",
+      "compute.setNewProjectDefaultToZonalDNSOnly",
+      "compute.skipDefaultNetworkCreation",
+      "gcp.resourceLocations",
+      "gcp.restrictCmekCryptoKeyProjects",
+      "gcp.restrictNonCmekServices",
+      "gcp.restrictServiceUsage",
+      "gcp.restrictTLSVersion",
+      "iam.automaticIamGrantsForDefaultServiceAccounts",
+      "iam.disableServiceAccountKeyCreation",
+      "storage.publicAccessPrevention",
+    ]
+  )
+  _root_folder_org_policies = {
+    for k, v in local.org_policies : k => v
+    if !startswith(trimprefix(k, "dry_run:"), "custom.") &&
+    !contains(local.org_only_policies, trimprefix(k, "dry_run:")) &&
+    !contains(local.aw_managed_policies, trimprefix(k, "dry_run:"))
+  }
+  _delegated_tenant_network_admin_roles = (
+    contains(keys(local.custom_roles), "tenant_network_admin")
+    ? [local.custom_roles["tenant_network_admin"]]
+    : []
+  )
+  _org_iam_admin_role = (
+    contains(keys(local.custom_roles), "organization_iam_admin")
+    ? local.custom_roles["organization_iam_admin"]
+    : "roles/resourcemanager.organizationAdmin"
+  )
+  _root_folder_custom_role_bindings = merge(
+    contains(keys(local.custom_roles), "organization_admin_viewer") ? {
+      sa_bootstrap_r_org_admin_viewer = {
+        member = module.automation-tf-bootstrap-r-sa.iam_email
+        role   = local.custom_roles["organization_admin_viewer"]
+      }
+      sa_resman_r_org_admin_viewer = {
+        member = module.automation-tf-resman-r-sa.iam_email
+        role   = local.custom_roles["organization_admin_viewer"]
+      }
+    } : {},
+    contains(keys(local.custom_roles), "tag_viewer") ? {
+      sa_bootstrap_r_tag_viewer = {
+        member = module.automation-tf-bootstrap-r-sa.iam_email
+        role   = local.custom_roles["tag_viewer"]
+      }
+      sa_resman_r_tag_viewer = {
+        member = module.automation-tf-resman-r-sa.iam_email
+        role   = local.custom_roles["tag_viewer"]
+      }
+    } : {}
+  )
   custom_roles = (
     var.deploy_org_resources.custom_roles
-    ? module.organization.custom_role_id
-    : {}
+    ? merge(
+      module.organization.custom_role_id,
+      {
+        for k, v in google_organization_iam_custom_role.sod :
+        k => format(
+          "organizations/%s/roles/%s",
+          var.organization.id,
+          local._sod_custom_roles[k].name
+        )
+      }
+    )
+    : var.existing_custom_roles
   )
   deploy_root_folder_config = (
     !var.deploy_org_resources.iam ||
     !var.deploy_org_resources.logging_sinks ||
     !var.deploy_org_resources.org_policies
+  )
+  _folder_iam_delegated_roles = concat(
+    [
+      "roles/cloudasset.viewer",
+      "roles/compute.orgFirewallPolicyAdmin",
+      "roles/compute.xpnAdmin",
+      "roles/resourcemanager.folderViewer",
+    ],
+    local._delegated_tenant_network_admin_roles
   )
   org_only_policies = [
     "resourcemanager.accessBoundaries",
@@ -290,6 +411,41 @@ module "branch-common-services-folder" {
   depends_on = [module.organization-logging]
 }
 
+
+resource "google_organization_iam_custom_role" "sod" {
+  for_each    = local._sod_custom_roles
+  org_id      = tostring(var.organization.id)
+  role_id     = each.value.name
+  title       = coalesce(each.value.title, "Custom role ${each.value.name}")
+  description = coalesce(each.value.description, "Terraform-managed.")
+  stage       = each.value.stage
+  permissions = each.value.permissions
+  lifecycle {
+    # Fail the plan when var.custom_roles or factories_config.custom_roles
+    # reuses an SoD map key or role_id, instead of silently overwriting the
+    # exported custom_roles entry or failing the apply with AlreadyExists.
+    precondition {
+      condition = !contains(
+        keys(module.organization.custom_role_id), each.key
+      )
+      error_message = join(" ", [
+        "SoD custom role key ${each.key} is already defined by custom_roles",
+        "or factories_config.custom_roles; rename or remove that role.",
+      ])
+    }
+    precondition {
+      condition = !contains(
+        values(module.organization.custom_role_id),
+        "organizations/${var.organization.id}/roles/${each.value.name}"
+      )
+      error_message = join(" ", [
+        "SoD custom role_id ${each.value.name} is already defined by",
+        "custom_roles or factories_config.custom_roles; rename or remove",
+        "that role.",
+      ])
+    }
+  }
+}
 
 module "organization" {
   source          = "../../../modules/organization-se"
@@ -321,11 +477,7 @@ module "organization" {
     {
       organization_iam_admin_conditional = {
         members = [module.automation-tf-resman-sa.iam_email]
-        role = (
-          var.deploy_org_resources.custom_roles
-          ? local.custom_roles["organization_iam_admin"]
-          : "roles/resourcemanager.organizationAdmin"
-        )
+        role    = local._org_iam_admin_role
         condition = {
           expression = format(
             "api.getAttribute('iam.googleapis.com/modifiedGrantsByRole', []).hasOnly([%s])",
@@ -339,9 +491,7 @@ module "organization" {
                 "roles/orgpolicy.policyViewer",
                 "roles/resourcemanager.organizationViewer",
               ],
-              var.deploy_org_resources.custom_roles ? [
-                local.custom_roles["tenant_network_admin"]
-              ] : []
+              local._delegated_tenant_network_admin_roles
             )))
           )
           title       = "automation_sa_delegated_grants"
@@ -352,11 +502,7 @@ module "organization" {
     local.billing_mode != "org" ? {} : {
       organization_billing_conditional = {
         members = [module.automation-tf-resman-sa.iam_email]
-        role = (
-          var.deploy_org_resources.custom_roles
-          ? local.custom_roles["organization_iam_admin"]
-          : "roles/resourcemanager.organizationAdmin"
-        )
+        role    = local._org_iam_admin_role
         condition = {
           expression = format(
             "api.getAttribute('iam.googleapis.com/modifiedGrantsByRole', []).hasOnly([%s])",
@@ -400,14 +546,9 @@ module "organization" {
       : null
     )
   }
-  logging_sinks = !var.deploy_org_resources.logging_sinks ? {} : {
-    for name, attrs in var.log_sinks : name => {
-      bq_partitioned_table = attrs.type == "bigquery"
-      destination          = local.log_sink_destinations[name].id
-      filter               = attrs.filter
-      type                 = attrs.type
-    }
-  }
+  logging_sinks = (
+    var.deploy_org_resources.logging_sinks ? local.all_logging_sinks : {}
+  )
   org_policies = (
     !var.deploy_org_resources.org_policies || var.bootstrap_user != null
     ? null
@@ -448,24 +589,7 @@ module "root-folder-config" {
         var.iam_bindings_additive
       ) : k => v if !contains(local.org_only_roles, v.role)
     },
-    !var.deploy_org_resources.custom_roles ? {} : {
-      sa_bootstrap_r_org_admin_viewer = {
-        member = module.automation-tf-bootstrap-r-sa.iam_email
-        role   = local.custom_roles["organization_admin_viewer"]
-      }
-      sa_bootstrap_r_tag_viewer = {
-        member = module.automation-tf-bootstrap-r-sa.iam_email
-        role   = local.custom_roles["tag_viewer"]
-      }
-      sa_resman_r_org_admin_viewer = {
-        member = module.automation-tf-resman-r-sa.iam_email
-        role   = local.custom_roles["organization_admin_viewer"]
-      }
-      sa_resman_r_tag_viewer = {
-        member = module.automation-tf-resman-r-sa.iam_email
-        role   = local.custom_roles["tag_viewer"]
-      }
-    }
+    local._root_folder_custom_role_bindings
   )
   iam_bindings = var.deploy_org_resources.iam ? {} : {
     folder_iam_admin_conditional = {
@@ -474,40 +598,19 @@ module "root-folder-config" {
       condition = {
         expression = format(
           "api.getAttribute('iam.googleapis.com/modifiedGrantsByRole', []).hasOnly([%s])",
-          join(",", formatlist("'%s'", concat(
-            [
-              "roles/accesscontextmanager.policyAdmin",
-              "roles/cloudasset.viewer",
-              "roles/compute.orgFirewallPolicyAdmin",
-              "roles/compute.xpnAdmin",
-              "roles/orgpolicy.policyViewer",
-              "roles/resourcemanager.folderViewer",
-            ],
-            var.deploy_org_resources.custom_roles ? [
-              local.custom_roles["tenant_network_admin"]
-            ] : []
-          )))
+          join(",", formatlist("'%s'", local._folder_iam_delegated_roles))
         )
         title       = "automation_sa_delegated_grants"
         description = "Automation service account delegated grants."
       }
     }
   }
-  logging_sinks = var.deploy_org_resources.logging_sinks ? {} : {
-    for name, attrs in var.log_sinks : name => {
-      bq_partitioned_table = attrs.type == "bigquery"
-      destination          = local.log_sink_destinations[name].id
-      filter               = attrs.filter
-      type                 = attrs.type
-    }
-  }
+  logging_sinks = (
+    var.deploy_org_resources.logging_sinks ? {} : local.all_logging_sinks
+  )
   org_policies = (
     var.deploy_org_resources.org_policies || var.bootstrap_user != null
     ? null
-    : {
-      for k, v in local.org_policies : k => v
-      if !startswith(trimprefix(k, "dry_run:"), "custom.") &&
-      !contains(local.org_only_policies, trimprefix(k, "dry_run:"))
-    }
+    : local._root_folder_org_policies
   )
 }

@@ -7,8 +7,24 @@ network_name = "vdss-bcap-0"
 region1 = "us-central1"
 region2 = "us-east4"
 
-# DoD Base CIDR Block (to be split into two /25s) - Replace with your DoD NIC assigned /24 CIDR
+# DoD Base CIDR Block (to be split into two /25s). Replace with your DoD NIC
+# assigned /24 CIDR, or leave null and set dod_cidr_blocks (for example two
+# /23 blocks split into four /24 subnets) or per-subnet ip_cidr_range overrides.
 dod_base_cidr_block = "10.0.0.0/24"
+# dod_cidr_blocks = ["198.18.0.0/23", "198.18.2.0/23"]
+
+# Default BGP advertisement scope: ALL advertises every BCAP subnet on every
+# router; REGIONAL advertises only each router's local regional subnet.
+router_advertisement_scope = "ALL"
+
+# Optional extra CIDR blocks advertised by all routers without per-router
+# advertised_ip_ranges overrides.
+# additional_advertised_ip_ranges = [
+#   {
+#     range       = "198.51.102.0/24"
+#     description = "Shared-Services-Summary"
+#   }
+# ]
 
 # Subnet Configurations
 subnet_configs = {

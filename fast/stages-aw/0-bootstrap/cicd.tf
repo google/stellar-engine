@@ -21,14 +21,20 @@ locals {
     for k, v in google_iam_workload_identity_pool_provider.default :
     k => {
       audiences = concat(
-        v.oidc[0].allowed_audiences,
+        try(v.oidc[0].allowed_audiences, null) == null
+        ? []
+        : v.oidc[0].allowed_audiences,
         ["https://iam.googleapis.com/${v.name}"]
       )
-      issuer           = local.workload_identity_providers[k].issuer
-      issuer_uri       = try(v.oidc[0].issuer_uri, null)
-      name             = v.name
-      principal_branch = local.workload_identity_providers[k].principal_branch
-      principal_repo   = local.workload_identity_providers[k].principal_repo
+      issuer     = local.workload_identity_providers[k].issuer
+      issuer_uri = try(v.oidc[0].issuer_uri, null)
+      name       = v.name
+      principal_branch = try(
+        local.workload_identity_providers[k].principal_branch, null
+      )
+      principal_repo = try(
+        local.workload_identity_providers[k].principal_repo, null
+      )
     }
   }
   cicd_repositories = {
@@ -48,6 +54,56 @@ locals {
       fileexists(
         format("${path.module}/templates/workflow-%s.yaml", try(v.type, ""))
       )
+    )
+  }
+  _cicd_sa_iam = {
+    for k, v in local.cicd_repositories : k => (
+      v.type == "ssm"
+      # SSM repo SA: allow SSM service agent to mint tokens and allow self actAs for Cloud Build
+      ? {
+        "roles/iam.serviceAccountTokenCreator" = [
+          module.automation-project.service_agents["sourcemanager"].iam_email
+        ]
+        "roles/iam.serviceAccountUser" = [
+          "serviceAccount:${var.env}-${k}-cicd-1@${module.automation-project.project_id}.iam.gserviceaccount.com"
+        ]
+      }
+      # impersonated via workload identity federation for external repos
+      : {
+        "roles/iam.workloadIdentityUser" = (
+          v.branch == null
+          ? []
+          : [
+            format(
+              local.cicd_providers[v.identity_provider].principal_branch,
+              google_iam_workload_identity_pool.default[0].name,
+              v.name,
+              v.branch
+            )
+          ]
+        )
+      }
+    )
+  }
+  _cicd_r_sa_iam = {
+    for k, v in local.cicd_repositories : k => (
+      v.type == "ssm"
+      # allow the SSM repo SA (<stage>-cicd-1) to launch PR plan builds as <stage>-cicd-1r
+      ? {
+        "roles/iam.serviceAccountUser" = [
+          module.automation-tf-cicd-sa[k].iam_email
+        ]
+      }
+      # impersonated via workload identity federation for external repos
+      : {
+        "roles/iam.workloadIdentityUser" = [
+          format(
+            local.cicd_providers[v.identity_provider].principal_repo,
+            google_iam_workload_identity_pool.default[0].name,
+            v.name
+          )
+        ]
+      }
     )
   }
   cicd_workflow_providers = {
@@ -134,36 +190,8 @@ module "automation-tf-cicd-sa" {
   project_id   = module.automation-project.project_id
   name         = "${each.key}-cicd-1"
   display_name = "Terraform CI/CD ${each.key} service account."
-  prefix       = local.environment
-  iam = (
-    each.value.type == "ssm"
-    # SSM repo SA: allow SSM service agent to mint tokens and allow self actAs for Cloud Build
-    ? {
-      "roles/iam.serviceAccountTokenCreator" = [
-        module.automation-project.service_agents["sourcemanager"].iam_email
-      ]
-      "roles/iam.serviceAccountUser" = [
-        "serviceAccount:${local.environment}-${each.key}-cicd-1@${module.automation-project.project_id}.iam.gserviceaccount.com"
-      ]
-    }
-    # impersonated via workload identity federation for external repos
-    : {
-      "roles/iam.workloadIdentityUser" = [
-        each.value.branch == null
-        ? format(
-          local.workload_identity_providers_defs[each.value.type].principal_repo,
-          google_iam_workload_identity_pool.default[0].name,
-          each.value.name
-        )
-        : format(
-          local.workload_identity_providers_defs[each.value.type].principal_branch,
-          google_iam_workload_identity_pool.default[0].name,
-          each.value.name,
-          each.value.branch
-        )
-      ]
-    }
-  )
+  prefix       = var.env
+  iam          = local._cicd_sa_iam[each.key]
   iam_project_roles = {
     (module.automation-project.project_id) = each.value.type == "ssm" ? [
       "roles/cloudbuild.builds.editor",
@@ -183,26 +211,8 @@ module "automation-tf-cicd-r-sa" {
   project_id   = module.automation-project.project_id
   name         = "${each.key}-cicd-1r"
   display_name = "Terraform CI/CD ${each.key} service account (read-only)."
-  prefix       = local.environment
-  iam = (
-    each.value.type == "ssm"
-    # allow the SSM repo SA (<stage>-1) to launch PR plan builds as <stage>-1r
-    ? {
-      "roles/iam.serviceAccountUser" = [
-        module.automation-tf-cicd-sa[each.key].iam_email
-      ]
-    }
-    # impersonated via workload identity federation for external repos
-    : {
-      "roles/iam.workloadIdentityUser" = [
-        format(
-          local.workload_identity_providers_defs[each.value.type].principal_repo,
-          google_iam_workload_identity_pool.default[0].name,
-          each.value.name
-        )
-      ]
-    }
-  )
+  prefix       = var.env
+  iam          = local._cicd_r_sa_iam[each.key]
   iam_project_roles = {
     (module.automation-project.project_id) = compact([
       "roles/logging.logWriter",

@@ -21,6 +21,7 @@ a way the CLI must follow, or the documentation drifted from the code.
 import json
 import re
 import subprocess
+from urllib.parse import urlparse
 
 import pytest
 
@@ -33,6 +34,7 @@ from stellar_engine.preflight import regions
 from stellar_engine.render import hcl
 
 _DDG_ROLE_RE = re.compile(r"\((roles/[a-zA-Z.]+)\)")
+_DDG_URL_RE = re.compile(r"\((https://[^)\s]+)\)")
 
 
 def _ddg_prerequisites(root):
@@ -80,10 +82,21 @@ def test_prerequisites_doc_lists_every_script_api(repo):
 
 
 def test_ddg_requires_monitoring_api(repo):
-    assert "/apis/api/monitoring.googleapis.com/overview" in _ddg_prerequisites(
-        repo.root
+    assert {"monitoring.googleapis.com"} <= set(repo.required_apis())
+    urls = [
+        urlparse(url)
+        for url in _DDG_URL_RE.findall(_ddg_prerequisites(repo.root))
+    ]
+    assert any(
+        parsed.hostname
+        in {"console.developers.google.com", "console.cloud.google.com"}
+        and parsed.path == "/apis/api/monitoring.googleapis.com/overview"
+        for parsed in urls
     )
-    assert checks.EXTRA_APIS == ("monitoring.googleapis.com",)
+    assert checks.EXTRA_APIS == ()
+    cli_readme = (repo.root / "cli/README.md").read_text(encoding="utf-8")
+    assert f"all {len(repo.required_apis())} APIs that" in cli_readme
+    assert "plus the Cloud" not in cli_readme
 
 
 def test_prefix_limit_matches_resman(repo):
@@ -511,10 +524,16 @@ def test_assured_workload_matches_organization_tf(repo):
         if filename == "organization.tf"
         and hcl.unquote(label) == repo_lib.WORKLOAD_RESOURCE
     ]
-    folder = naming.workload_folder_name("${var.prefix}")
-    assert hcl.unquote(body["display_name"]) == folder
+    assert hcl.unquote(body["display_name"]) == "${local.enclave_display_name}"
     (settings,) = body["resource_settings"]
-    assert hcl.unquote(settings["display_name"]) == folder
+    assert (
+        hcl.unquote(settings["display_name"]) == "${local.enclave_display_name}"
+    )
+    org_tf = (repo.bootstrap_dir / "organization.tf").read_text(
+        encoding="utf-8"
+    )
+    assert f'? "{naming.workload_folder_name("${var.prefix}")}"' in org_tf
+    assert ': "StellarEngine-${local.prefix}"' in org_tf
     assert hcl.unquote(settings["resource_type"]) == "CONSUMER_FOLDER"
     assert body["violation_notifications_enabled"] is True
     assert "var.billing_account.id" in body["billing_account"]
@@ -542,6 +561,9 @@ def test_billing_resources_cover_every_billing_account_use(repo):
     budget = f"module.{repo_lib.BUDGET_MODULE}"
     assert budget in passing
     passing.discard(budget)
+    monitoring = f"module.{repo_lib.MONITORING_MODULE}"
+    assert monitoring in passing
+    passing.discard(monitoring)
     resources = repo.billing_resources(
         prefix="abc",
         regime="IL5",
@@ -637,6 +659,18 @@ def test_budget_module_follows_the_budget_variable(repo):
     ]
     assert "var.billing_budget_amount != null" in str(body["count"])
     assert "var.billing_account.id" in str(body["id"])
+
+
+def test_monitoring_module_follows_the_monitoring_variable(repo):
+    # Stage 0 creates the central monitoring project only when opt-in
+    # `monitoring_project` is set.
+    (body,) = [
+        body
+        for filename, label, body in _bootstrap_blocks(repo, "module")
+        if hcl.unquote(label) == repo_lib.MONITORING_MODULE
+    ]
+    assert "var.monitoring_project != null" in str(body["count"])
+    assert "var.billing_account.id" in str(body["billing_account"])
 
 
 @pytest.mark.parametrize(
@@ -742,3 +776,58 @@ def test_hcl_helpers_cover_every_stage0_block(repo):
         for name, _ in repo_lib._resources(path, kind)
     )
     assert resources == expected
+
+
+def test_custom_roles_parses_repo_definitions(repo):
+    roles = {role.filename: role for role in repo.custom_roles()}
+    assert "storage_viewer.yaml" in roles
+    assert roles["storage_viewer.yaml"].role_id == "storage_viewer"
+    assert "storage.buckets.get" in roles["storage_viewer.yaml"].permissions
+    assert roles["organization_iam_admin.yaml"].role_id == (
+        "organizationIamAdmin"
+    )
+    assert "tag_editor.yaml" not in roles
+    assert [role.role_id for role in repo.custom_roles()] == (
+        repo.custom_role_ids()
+    )
+
+    all_roles = {
+        role.filename: role for role in repo.custom_roles(include_optional=True)
+    }
+    assert set(roles).issubset(all_roles)
+    assert all_roles["tag_editor.yaml"].role_id == "tagEditor"
+    assert all_roles["tenant_key_manager.yaml"].role_id == "tenantKeyManager"
+    assert (
+        all_roles["tenant_project_admin.yaml"].role_id == "tenantProjectAdmin"
+    )
+    assert all_roles["tenant_readonly.yaml"].role_id == "tenantReadOnly"
+
+
+def test_custom_role_ids_include_optional_sod_roles(repo):
+    sod_role_ids = {
+        "tagEditor",
+        "tenantKeyManager",
+        "tenantProjectAdmin",
+        "tenantReadOnly",
+    }
+    assert sod_role_ids.isdisjoint(repo.custom_role_ids())
+    all_ids = repo.custom_role_ids(include_optional=True)
+    assert sod_role_ids <= set(all_ids)
+    assert set(repo.custom_role_ids()) <= set(all_ids)
+
+
+def test_custom_roles_handles_missing_and_invalid_files(tmp_path):
+    empty_repo = repo_lib.Repo(tmp_path)
+    assert empty_repo.custom_roles() == []
+
+    custom_dir = (
+        paths.stage_dir(tmp_path, paths.BOOTSTRAP) / "data/custom-roles"
+    )
+    custom_dir.mkdir(parents=True)
+    assert empty_repo.custom_roles() == []
+
+    (custom_dir / "bad_type.yaml").write_text(
+        "includedPermissions: not-a-list\n", encoding="utf-8"
+    )
+    with pytest.raises(repo_lib.RepoError, match=r"bad_type\.yaml"):
+        empty_repo.custom_roles()

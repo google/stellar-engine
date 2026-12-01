@@ -112,6 +112,17 @@ def preflight(
             ),
         ),
     ] = None,
+    enable_tenant_sod_roles: Annotated[
+        bool,
+        typer.Option(
+            "--enable-tenant-sod-roles",
+            envvar="STELLAR_ENABLE_TENANT_SOD_ROLES",
+            help=(
+                "Match a Stage 0 enable_tenant_sod_roles of true: also check "
+                "the optional separation-of-duties custom role IDs."
+            ),
+        ),
+    ] = False,
     config_env: Annotated[
         pathlib.Path | None,
         typer.Option(
@@ -133,6 +144,16 @@ def preflight(
     strict: Annotated[
         bool, typer.Option("--strict", help="Exit non-zero on warnings too.")
     ] = False,
+    transport: Annotated[
+        str | None,
+        typer.Option(
+            "--transport",
+            help=(
+                "Google Cloud API transport: grpc or rest. Defaults to "
+                f"${live.TRANSPORT_ENV_VAR}, then grpc."
+            ),
+        ),
+    ] = None,
     home: common.HomeOption = None,
     repo: common.RepoOption = None,
 ):
@@ -156,6 +177,7 @@ def preflight(
         "groups": _parse_groups(group),
         "bootstrap_user": bootstrap_user,
         "redeploy": redeploy,
+        "enable_tenant_sod_roles": enable_tenant_sod_roles,
     }
     err_console = common.console(stderr=True)
     session = common.session(home, repo)
@@ -169,9 +191,10 @@ def preflight(
             None if answers is None else answers_lib.to_preflight(answers),
         )
         inputs_lib.validate_against_repo(resolved, session.repo)
+    cloud = common.live_cloud(transport)
     ctx = checks.Context(
         inputs=resolved,
-        cloud=live.LiveCloudApi(),
+        cloud=cloud,
         tools=tools_lib.SystemTools(),
         repo=session.repo,
         environ=os.environ,

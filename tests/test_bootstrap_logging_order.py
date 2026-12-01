@@ -168,8 +168,9 @@ class TestBootstrapLoggingOrder(unittest.TestCase):
         )
         self.assertIn("sa_admin_scoped", automation_tf)
         self.assertIn("sa_token_creator_devops", automation_tf)
+        self.assertIn("storage_admin_resman", automation_tf)
         self.assertIn(
-            "!resource.name.endsWith('/serviceAccounts/%s')",
+            "resource.name.endsWith('/serviceAccounts/%s')",
             automation_tf,
         )
 

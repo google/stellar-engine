@@ -359,6 +359,9 @@ locals {
     {
       for k, v in module.branch-teams-team-sa : "team-${k}" => v.email
     },
+    {
+      for k, v in module.tenant-core-sa : "tenant-core-${lower(k)}" => v.email
+    },
   )
   team_cicd_triggers = {
     for k, v in local.team_cicd_repositories : k => templatefile(
@@ -537,7 +540,7 @@ output "sandbox" {
 
 output "security" {
   # tfdoc:output:consumers 03-security
-  description = "Data for the networking stage."
+  description = "Data for the security stage."
   value = {
     folder          = module.branch-security-folder.id
     gcs_bucket      = module.branch-security-gcs.name

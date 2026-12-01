@@ -13,6 +13,7 @@
 # limitations under the License.
 
 locals {
+  vpc_host_project_id = coalesce(var.net_project, var.network_project_id)
 
   cloud_runs_raw = yamldecode(templatefile("./data/cloudrun.yaml", {
     DOMAIN       = var.domain,
@@ -32,7 +33,7 @@ data "google_project" "project" {
 }
 
 data "google_project" "landing_project" {
-  project_id = var.network_project_id
+  project_id = local.vpc_host_project_id
 }
 
 resource "google_project_service" "services" {
@@ -41,6 +42,7 @@ resource "google_project_service" "services" {
     "accesscontextmanager.googleapis.com",
     "beyondcorp.googleapis.com",
     "binaryauthorization.googleapis.com",
+    "cloudkms.googleapis.com",
     "compute.googleapis.com",
     "ids.googleapis.com",
     "iam.googleapis.com",
@@ -65,11 +67,12 @@ moved {
 }
 
 resource "google_project_service" "net_host_services" {
-  project = var.network_project_id
+  project = local.vpc_host_project_id
   for_each = toset([
     "accesscontextmanager.googleapis.com",
     "beyondcorp.googleapis.com",
     "binaryauthorization.googleapis.com",
+    "cloudkms.googleapis.com",
     "compute.googleapis.com",
     "ids.googleapis.com",
     "iam.googleapis.com",

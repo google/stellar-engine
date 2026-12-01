@@ -36,9 +36,6 @@ WARNING: DESTRUCTIVE. A utility for cleaning up organization-level resources suc
 ### restore.sh (Experimental)
 A helper script to assist in restoring an environment where the prefix has not changed. It can undelete projects, re-enable billing, and import Terraform state. Use with caution.
 
-### allow_bq.sh
-A targeted fix for BigQuery permission issues (`gcp.restrictServiceUsage`) that can occur during deployment.
-
 ## Configuration
 
 The `config.env` file is the single source of truth for your deployment configuration.
@@ -57,7 +54,7 @@ These scripts rely on POSIX path resolution, symbolic links, and standard GNU/BS
 
 - Linux
 - macOS
-- Google Cloud Shell
+- Google Cloud Shell (non-IL regimes only; Cloud Shell must be disabled in IL2, IL4, and IL5 organizations per [Cloud Shell restrictions](../docs/security-best-practices.md#4-cloud-shell-restrictions))
 - WSL2 (Windows Subsystem for Linux) on Windows workstations
 
 ### Native Windows Limitations Note
@@ -70,7 +67,7 @@ Running these scripts directly from PowerShell, Command Prompt (`cmd.exe`), Git 
 
 ## Usage
 
-1. Ensure you are running in a supported shell environment (Linux, macOS, Cloud Shell, or WSL2) and have the required permissions and dependencies (`gcloud`, `terraform`, `jq`).
+1. Ensure you are running in a supported shell environment (Linux, macOS, WSL2, or Cloud Shell in non-IL regimes only because Cloud Shell must be disabled in IL2, IL4, and IL5 organizations per [Cloud Shell restrictions](../docs/security-best-practices.md#4-cloud-shell-restrictions)) and have the required permissions and dependencies (`gcloud`, `terraform`, `jq`).
 2. Run `./deploy.sh` and follow the prompts.
 3. Run `./destroy.sh` when you need to tear down the environment.
 

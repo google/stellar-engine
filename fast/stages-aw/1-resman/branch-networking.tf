@@ -18,17 +18,24 @@
 
 locals {
   # FAST-specific IAM
-  _network_folder_fast_iam = {
-    # read-write (apply) automation service account
-    "roles/logging.admin"                  = [module.branch-network-sa.iam_email]
-    "roles/owner"                          = [module.branch-network-sa.iam_email]
-    "roles/resourcemanager.folderAdmin"    = [module.branch-network-sa.iam_email]
-    "roles/resourcemanager.projectCreator" = [module.branch-network-sa.iam_email]
-    "roles/compute.xpnAdmin"               = [module.branch-network-sa.iam_email]
-    # read-only (plan) automation service account
-    "roles/viewer"                       = [module.branch-network-r-sa.iam_email]
-    "roles/resourcemanager.folderViewer" = [module.branch-network-r-sa.iam_email]
-  }
+  _network_folder_fast_iam = merge(
+    {
+      # read-write (apply) automation service account
+      "roles/logging.admin"                  = [module.branch-network-sa.iam_email]
+      "roles/owner"                          = [module.branch-network-sa.iam_email]
+      "roles/resourcemanager.folderAdmin"    = [module.branch-network-sa.iam_email]
+      "roles/resourcemanager.projectCreator" = [module.branch-network-sa.iam_email]
+      "roles/compute.xpnAdmin"               = [module.branch-network-sa.iam_email]
+      # read-only (plan) automation service account
+      "roles/viewer"                       = [module.branch-network-r-sa.iam_email]
+      "roles/resourcemanager.folderViewer" = [module.branch-network-r-sa.iam_email]
+    },
+    !var.iam_deny_guardrails.enabled ? {} : {
+      "roles/resourcemanager.tagViewer" = [
+        module.branch-network-r-sa.iam_email,
+      ]
+    }
+  )
   # deep-merge FAST-specific IAM with user-provided bindings in var.folder_iam
   _network_folder_iam = merge(
     var.folder_iam.network,
@@ -96,6 +103,25 @@ module "branch-network-r-sa" {
   }
 }
 
+# folder-scoped storage roles for Stage 2 bucket management after closing
+# GCS legacy convenience bindings on buckets under the Networking folder
+
+resource "google_folder_iam_member" "branch_network_storage_object_user" {
+  folder = module.branch-network-folder.id
+  role   = "roles/storage.objectUser"
+  member = module.branch-network-sa.iam_email
+}
+
+resource "google_folder_iam_member" "branch_network_r_storage_viewer" {
+  for_each = toset(distinct([
+    local.custom_roles["storage_viewer"],
+    "roles/iam.securityReviewer",
+  ]))
+  folder = module.branch-network-folder.id
+  role   = each.value
+  member = module.branch-network-r-sa.iam_email
+}
+
 # automation bucket
 
 module "branch-network-gcs" {
@@ -107,10 +133,14 @@ module "branch-network-gcs" {
   storage_class = local.gcs_storage_class
   versioning    = true
   force_destroy = var.force_destroy
-  iam = {
-    "roles/storage.objectAdmin"  = [module.branch-network-sa.iam_email]
-    "roles/storage.objectViewer" = [module.branch-network-r-sa.iam_email]
-  }
+  iam = merge(
+    local.state_bucket_legacy_object_roles,
+    local.state_bucket_managers,
+    {
+      "roles/storage.objectAdmin"  = [module.branch-network-sa.iam_email]
+      "roles/storage.objectViewer" = [module.branch-network-r-sa.iam_email]
+    }
+  )
 
   encryption_key = local.gcs_kms_key
 }

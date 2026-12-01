@@ -21,7 +21,13 @@ from xml.etree import ElementTree
 
 _REPO_ROOT = pathlib.Path(__file__).resolve().parents[1]
 _IL5_NET_DIR = _REPO_ROOT / "fast/stages-aw/2-networking-b-il5-ngfw"
-_LEGACY_ALGORITHMS = {"3des", "aes-128-cbc", "sha1", "md5", "group1", "group2"}
+_BROKEN_ALGORITHMS = {"3des", "sha1", "md5", "group1", "group2"}
+_LEGACY_ALGORITHMS = _BROKEN_ALGORITHMS | {"aes-128-cbc"}
+_CRYPTO_PROFILE_FAMILIES = {
+    "global-protect-app-crypto-profiles",
+    "ike-crypto-profiles",
+    "ipsec-crypto-profiles",
+}
 
 
 def _top_block(text, header):
@@ -50,6 +56,15 @@ def _members(element, path):
     return [e.text for e in element.findall(path)]
 
 
+def _element_values(element):
+    """Returns stripped lowercase text values for all descendant elements."""
+    return {
+        node.text.strip().lower()
+        for node in element.iter()
+        if node.text and node.text.strip()
+    }
+
+
 class TestNgfwTemplateHardening(unittest.TestCase):
     def setUp(self):
         ngfw_tf = (_IL5_NET_DIR / "ngfw.tf").read_text(encoding="utf-8")
@@ -72,6 +87,9 @@ class TestNgfwTemplateHardening(unittest.TestCase):
         # template from the same region.
         self._assert_argument("for_each", "var.regions")
         self._assert_argument("region", "each.value")
+
+    def test_template_machine_type_is_parameterized(self):
+        self._assert_argument("machine_type", "var.ngfw_machine_type")
 
     def test_template_metadata_blocks_console_and_project_keys(self):
         self._assert_argument("serial-port-enable", '"false"')
@@ -99,6 +117,42 @@ class TestNgfwTemplateHardening(unittest.TestCase):
                 self.assertEqual(values, _members(strong, path))
                 self.assertFalse(_LEGACY_ALGORITHMS.intersection(values))
 
+    def test_globalprotect_app_crypto_profiles_is_empty(self):
+        # PAN-OS only allows sha1 in GlobalProtect crypto authentication, so
+        # keeping this unused container empty removes aes-128-cbc and sha1.
+        profiles = self.crypto.find("global-protect-app-crypto-profiles")
+        self.assertIsNotNone(profiles)
+        self.assertEqual(list(profiles), [])
+        self.assertFalse(_element_values(profiles))
+
+    def test_default_crypto_profiles_reject_legacy_algorithms(self):
+        families = list(self.crypto)
+        self.assertTrue(
+            _CRYPTO_PROFILE_FAMILIES.issubset({f.tag for f in families})
+        )
+        defaults_checked = 0
+        for family in families:
+            for entry in family.findall("entry[@name='default']"):
+                defaults_checked += 1
+                with self.subTest(family=family.tag):
+                    self.assertFalse(
+                        _LEGACY_ALGORITHMS.intersection(_element_values(entry))
+                    )
+        self.assertGreaterEqual(defaults_checked, 2)
+
+    def test_all_crypto_profiles_reject_broken_algorithms(self):
+        # PAN-OS predefined Suite-B-GCM-128 uses aes-128-cbc for IKEv2 per
+        # RFC 6379, so check every profile entry against broken algorithms.
+        entries_checked = 0
+        for family in self.crypto:
+            for entry in family.findall("entry"):
+                entries_checked += 1
+                with self.subTest(family=family.tag, entry=entry.get("name")):
+                    self.assertFalse(
+                        _BROKEN_ALGORITHMS.intersection(_element_values(entry))
+                    )
+        self.assertGreater(entries_checked, 0)
+
     def test_allow_rules_log_at_session_end_only(self):
         rules = _bootstrap_xml().findall(".//rulebase/security/rules/entry")
         allow_rules = [r for r in rules if r.findtext("action") == "allow"]
@@ -107,6 +161,113 @@ class TestNgfwTemplateHardening(unittest.TestCase):
             with self.subTest(rule=rule.get("name")):
                 self.assertEqual(rule.findtext("log-end"), "yes")
                 self.assertIsNone(rule.find("log-start"))
+
+    def test_bootstrap_aligns_panos_1120_plugin_and_mtu_1500(self):
+        root = _bootstrap_xml()
+        self.assertEqual(root.get("version"), "11.2.0")
+        self.assertEqual(root.get("detail-version"), "11.2.0")
+        vm_series = root.find(".//deviceconfig/plugins/vm_series")
+        self.assertIsNotNone(vm_series)
+        self.assertEqual(vm_series.get("version"), "5.1.0")
+        op_modes = root.findtext(
+            ".//deviceconfig/setting/management/initcfg/op-command-modes"
+        )
+        self.assertEqual(op_modes, "mgmt-interface-swap")
+
+    def test_bootstrap_defines_admin_lockout(self):
+        lockout = _bootstrap_xml().find(
+            ".//deviceconfig/setting/management/admin-lockout"
+        )
+        self.assertIsNotNone(lockout)
+        self.assertEqual(lockout.findtext("failed-attempts"), "placeholder")
+        self.assertEqual(lockout.findtext("lockout-time"), "placeholder")
+
+    def test_bootstrap_overrides_default_security_rules(self):
+        entries = {
+            e.get("name"): e
+            for e in _bootstrap_xml().findall(
+                ".//vsys/entry[@name='vsys1']/rulebase/"
+                "default-security-rules/rules/entry"
+            )
+        }
+        self.assertEqual(
+            set(entries),
+            {"intrazone-default", "interzone-default"},
+        )
+        self.assertEqual(
+            entries["intrazone-default"].findtext("action"), "allow"
+        )
+        self.assertEqual(
+            entries["interzone-default"].findtext("action"), "deny"
+        )
+        for name, entry in entries.items():
+            with self.subTest(rule=name):
+                self.assertEqual(entry.findtext("log-start"), "no")
+                self.assertEqual(entry.findtext("log-end"), "yes")
+                self.assertEqual(
+                    entry.findtext("log-setting"), "Forward-To-Syslog"
+                )
+
+    def test_bootstrap_defines_tls_syslog_and_log_forwarding(self):
+        root = _bootstrap_xml()
+        ca = root.find(
+            "./shared/certificate/entry[@name='syslog-collector-ca']"
+        )
+        self.assertIsNotNone(ca)
+        self.assertEqual(ca.findtext("ca"), "yes")
+        self.assertIsNotNone(ca.find("public-key"))
+        self.assertIsNotNone(ca.find("algorithm"))
+        self.assertEqual(
+            _members(root, "./shared/ssl-decrypt/trusted-root-CA"),
+            ["syslog-collector-ca"],
+        )
+        self.assertIsNotNone(
+            root.find(
+                "./shared/certificate-profile/"
+                "entry[@name='syslog-collector-ca-profile']/"
+                "CA/entry[@name='syslog-collector-ca']"
+            )
+        )
+        server = root.find("./shared/log-settings/syslog/entry/server/entry")
+        self.assertIsNotNone(server)
+        for field in ("transport", "port", "format", "server", "facility"):
+            with self.subTest(field=field):
+                self.assertEqual(server.findtext(field), "placeholder")
+        for log_type, entry_name in (
+            ("system", "Forward-System-To-Syslog"),
+            ("config", "Forward-Config-To-Syslog"),
+        ):
+            with self.subTest(log_type=log_type):
+                match = root.find(
+                    f"./shared/log-settings/{log_type}/match-list/"
+                    f"entry[@name='{entry_name}']"
+                )
+                self.assertIsNotNone(match)
+                self.assertEqual(match.findtext("filter"), "All Logs")
+                self.assertEqual(
+                    _members(match, "send-syslog"), ["placeholder"]
+                )
+        vsys_entries = root.findall(
+            ".//vsys/entry[@name='vsys1']/log-settings/profiles/"
+            "entry[@name='Forward-To-Syslog']/match-list/entry"
+        )
+        log_types = {e.findtext("log-type") for e in vsys_entries}
+        self.assertEqual(log_types, {"traffic", "threat"})
+        for entry in vsys_entries:
+            with self.subTest(entry=entry.get("name")):
+                self.assertEqual(entry.findtext("send-to-panorama"), "no")
+                self.assertEqual(entry.findtext("quarantine"), "no")
+                self.assertEqual(
+                    _members(entry, "send-syslog"), ["placeholder"]
+                )
+        allow_rule = root.find(
+            ".//vsys/entry[@name='vsys1']/rulebase/security/rules/"
+            "entry[@name='Allow Trust to Untrust']"
+        )
+        self.assertIsNotNone(allow_rule)
+        self.assertEqual(
+            allow_rule.findtext("log-setting"), "Forward-To-Syslog"
+        )
 
 
 if __name__ == "__main__":

@@ -26,7 +26,7 @@ variable "developer_registries" {
 }
 
 variable "kms_key_name" {
-  description = "The full self-link (projects/../locations/../keyRings/../cryptoKeys/..) of the existing KMS key to use for disk encryption."
+  description = "Short name of the existing KMS crypto key (for example `my-key`) used to encrypt Artifact Registry repositories, not the full resource path. It is looked up in the key ring named by `kms_keyring_name`."
   type        = string
 }
 
@@ -58,6 +58,9 @@ variable "subnetwork_name" {
 variable "vpc_network_name" {
   description = "Name of the VPC where the subnet is deployed."
   type        = string
-  default     = ""
   nullable    = false
+  validation {
+    condition     = trimspace(var.vpc_network_name) != ""
+    error_message = "vpc_network_name must be a non-empty VPC network name."
+  }
 }

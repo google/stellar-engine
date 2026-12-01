@@ -296,9 +296,7 @@ class TestBootstrapResmanFixes(unittest.TestCase):
         automation_tf = (_BOOTSTRAP_DIR / "automation.tf").read_text(
             encoding="utf-8"
         )
-        iam_match = re.search(
-            r"\n  iam = merge\(([\s\S]*?)\n  \)\n", automation_tf
-        )
+        iam_match = re.search(r"\n  iam = \{([\s\S]*?)\n  \}\n", automation_tf)
         self.assertIsNotNone(iam_match)
         authoritative_roles = set(
             re.findall(r'"(roles/[^"]+)"\s*=', iam_match.group(1))
@@ -366,6 +364,21 @@ class TestBootstrapResmanFixes(unittest.TestCase):
                 ),
                 canonical_tr,
             )
+
+    def test_billing_export_omits_bigquerydatatransfer_on_il4_il5(self):
+        billing_tf = (_BOOTSTRAP_DIR / "billing.tf").read_text(encoding="utf-8")
+        self.assertIn('"bigquery.googleapis.com"', billing_tf)
+        self.assertIn('"storage.googleapis.com"', billing_tf)
+        self.assertRegex(
+            billing_tf, r"services\s*=\s*local\.billing_export_services"
+        )
+        for regime in (
+            '"IL4"',
+            '"IL5"',
+            '"DATA_BOUNDARY_FOR_IL4"',
+            '"DATA_BOUNDARY_FOR_IL5"',
+        ):
+            self.assertIn(regime, billing_tf)
 
 
 if __name__ == "__main__":

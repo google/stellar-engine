@@ -105,7 +105,7 @@ To verify a successful deployment:
 
 ## Important Notes
 -   This blueprint strictly **creates a Pub/Sub topic and its associated resources**; it does not consume an existing topic.
--   Pub/Sub topics are **regional or global** resources depending on configuration. `var.gcp_region` will determine the topic's location (persistence region).
+-   Pub/Sub topic message storage persistence regions are controlled by `var.allowed_persistence_regions` (defaulting to `["us-east4"]`), while `var.gcp_region` sets the default provider region and the Cloud KMS key ring lookup location.
 -   The `kms_key_name` and `kms_keyring_name` inputs refer to **existing** Cloud KMS resources. This blueprint consumes these existing keys for CMEK on the topic.
 -   The publisher service account holds `roles/pubsub.publisher` on the topic only, and the subscriber service account holds `roles/pubsub.subscriber` only on the subscriptions in `var.subscriptions`. The blueprint grants neither role at project level.
 -   The subscriber service account holds no Pub/Sub role while `var.subscriptions` is empty. For a subscription that you manage outside this blueprint, grant `roles/pubsub.subscriber` on that subscription to the `subscriber_service_account_email` output.
@@ -116,7 +116,7 @@ To verify a successful deployment:
 |---|---|:---:|:---:|:---:|
 | [core_project_id](variables.tf#L23) | The Google Cloud Project ID where the existing KMS KeyRing and CryptoKeys are provisioned. | <code>string</code> | ✓ |  |
 | [gcp_region](variables.tf#L28) | The Google Cloud region to be used for Pub/Sub topic deployment and as the default for the provider. | <code>string</code> | ✓ |  |
-| [kms_key_name](variables.tf#L33) | The full resource path of the existing Cloud KMS CryptoKey to use for Customer-Managed Encryption Keys (CMEK) on the Pub/Sub topic. | <code>string</code> | ✓ |  |
+| [kms_key_name](variables.tf#L33) | Short name of the existing KMS crypto key (for example `my-key`) used for Pub/Sub topic CMEK, not the full resource path. It is looked up in the key ring named by `kms_keyring_name`. | <code>string</code> | ✓ |  |
 | [kms_keyring_name](variables.tf#L38) | The name of the existing Cloud KMS Key Ring to use for Pub/Sub topic encryption. | <code>string</code> | ✓ |  |
 | [main_project_id](variables.tf#L43) | The Google Cloud Project ID where the Pub/Sub topic and associated service accounts will be created. | <code>string</code> | ✓ |  |
 | [pubsub_topic](variables.tf#L60) | The name of the Pub/Sub topic to be created by this blueprint. | <code>string</code> | ✓ |  |

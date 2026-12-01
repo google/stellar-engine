@@ -70,9 +70,13 @@ module "branch-teams-gcs" {
   versioning     = true
   force_destroy  = var.force_destroy
   encryption_key = local.gcs_kms_key
-  iam = {
-    "roles/storage.objectAdmin" = [module.branch-teams-sa[0].iam_email]
-  }
+  iam = merge(
+    local.state_bucket_legacy_object_roles,
+    local.state_bucket_managers,
+    {
+      "roles/storage.objectAdmin" = [module.branch-teams-sa[0].iam_email]
+    }
+  )
 }
 
 
@@ -122,9 +126,15 @@ module "branch-teams-team-gcs" {
   versioning     = true
   force_destroy  = var.force_destroy
   encryption_key = local.gcs_kms_key
-  iam = {
-    "roles/storage.objectAdmin" = [module.branch-teams-team-sa[each.key].iam_email]
-  }
+  iam = merge(
+    local.state_bucket_legacy_object_roles,
+    local.state_bucket_managers,
+    {
+      "roles/storage.objectAdmin" = [
+        module.branch-teams-team-sa[each.key].iam_email,
+      ]
+    }
+  )
 }
 
 # per-team environment folders where project factory SAs can create projects

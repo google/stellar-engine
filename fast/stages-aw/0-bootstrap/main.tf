@@ -35,6 +35,5 @@ locals {
     kms     = var.regions.primary
   }
   # naming: environment used in most resource names
-  environment = "prod"
-  prefix      = join("-", compact([var.prefix, local.environment]))
+  prefix = join("-", compact([var.prefix, var.env]))
 }

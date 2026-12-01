@@ -46,12 +46,12 @@ variable "instance_name" {
 variable "instance_type" {
   description = "The Machine Type for the Shielded Compute VM."
   type        = string
-  default     = "e2-micro"
-  #Example  default     = "e2-micro"
+  default     = "n2d-standard-2"
+  # Confidential Compute SEV requires N2D, C2D, or C3D machine types.
 }
 
 variable "kms_key_name" {
-  description = "The full self-link (projects/../locations/../cryptoKeys/..) of the existing KMS key to use for encryption."
+  description = "Short name of the existing KMS crypto key (for example `my-key`) used for encryption, not the full resource path. It is looked up in the key ring named by `kms_keyring_name`."
   type        = string
 }
 

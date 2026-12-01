@@ -1,0 +1,75 @@
+# Copyright 2026 Google LLC
+#
+# Licensed under the Apache License, Version 2.0 (the "License");
+# you may not use this file except in compliance with the License.
+# You may obtain a copy of the License at
+#
+#     https://www.apache.org/licenses/LICENSE-2.0
+#
+# Unless required by applicable law or agreed to in writing, software
+# distributed under the License is distributed on an "AS IS" BASIS,
+# WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+# See the License for the specific language governing permissions and
+# limitations under the License.
+
+---
+# Sample tenant-folder gcp.restrictServiceUsage allowlist in dry-run mode.
+# Attach this policy to a tenant parent folder (not the Assured Workloads root
+# folder). Every value must be a subset of the parent Assured Workloads regime
+# allowlist because Assured Workloads flags extra values as compliance
+# violations.
+#
+# Ungoverned APIs: gcp.restrictServiceUsage does not govern core management
+# APIs including billingbudgets.googleapis.com, cloudasset.googleapis.com,
+# cloudbilling.googleapis.com, cloudquotas.googleapis.com,
+# cloudresourcemanager.googleapis.com, essentialcontacts.googleapis.com,
+# iam.googleapis.com, iamcredentials.googleapis.com, logging.googleapis.com,
+# monitoring.googleapis.com, servicenetworking.googleapis.com,
+# serviceusage.googleapis.com, and sts.googleapis.com. Omit them from this
+# allowlist and govern them through IAM Deny and least-privilege RBAC instead.
+#
+# Promotion notes:
+# - A child folder or project with its own live gcp.restrictServiceUsage policy
+#   overrides both live and dry-run parent policies until child overrides are
+#   removed.
+# - You can supply both gcp.restrictServiceUsage (live spec) and
+#   dry_run:gcp.restrictServiceUsage (tighter dry_run_spec) in the same folder
+#   factory directory to audit service removals before enforcing them.
+# - Remove the "dry_run:" prefix only after verifying descendant inheritance
+#   and reviewing two weeks of cloudaudit.googleapis.com/policy dry-run logs.
+
+dry_run:gcp.restrictServiceUsage:
+  inherit_from_parent: false
+  rules:
+    - allow:
+        values:
+          - artifactregistry.googleapis.com
+          - bigquery.googleapis.com
+          - bigqueryreservation.googleapis.com
+          - bigquerystorage.googleapis.com
+          - cloudbuild.googleapis.com
+          - cloudkms.googleapis.com
+          - cloudtasks.googleapis.com
+          - composer.googleapis.com
+          - compute.googleapis.com
+          - container.googleapis.com
+          - dataflow.googleapis.com
+          - datapipelines.googleapis.com
+          - dataproc.googleapis.com
+          - dlp.googleapis.com
+          - dns.googleapis.com
+          - eventarc.googleapis.com
+          - gkehub.googleapis.com
+          - iap.googleapis.com
+          - networkconnectivity.googleapis.com
+          - networksecurity.googleapis.com
+          - privateca.googleapis.com
+          - pubsub.googleapis.com
+          - redis.googleapis.com
+          - run.googleapis.com
+          - secretmanager.googleapis.com
+          - spanner.googleapis.com
+          - speech.googleapis.com
+          - sqladmin.googleapis.com
+          - storage.googleapis.com
+          - vision.googleapis.com

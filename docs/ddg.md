@@ -75,7 +75,7 @@ To make using this deployment guide easier, the variables described below need t
 | **Prefix**               | `prefix`                     | This is the prefix appended to the beginning of projects and resources deployed selected by your or your organization. **Full project names must be globally unique and the prefix must use a maximum of 7 characters**. A 409 error will occur if a globally unique project name is not created. |
 | **Region**               | `assured_workloads.location` | This is the (US) based region that we are deploying resources into (Dual regions like “NAM9” or continents are currently not supported)                                                                                                                                                     |
 | **Tenant Name**          | `tenants` (Stage 1)          | The name for the first tenant that will be deployed via this document. **Full project names must be globally unique and the tenant-name must use a maximum of 6 characters**.                                                                                                               |
-| **KMS Protection Level** | `kms_protection_level`       | The Cloud KMS protection level for the keys the FAST stages create (`0-bootstrap`, `1-resman`, `3-security`). Use `"HSM"` for FedRAMP High and IL5 compliance; `"SOFTWARE"` is permitted for FedRAMP Moderate.                                                      |
+| **KMS Protection Level** | `kms_protection_level`       | The Cloud KMS protection level for the keys the FAST stages create (`0-bootstrap`, `1-resman`, `2-networking-b-il5-ngfw`, `3-security`). Use `"HSM"` for FedRAMP High and IL5 compliance; `"SOFTWARE"` is permitted for FedRAMP Moderate.                                                      |
 
 
 ## Prerequisites
@@ -117,11 +117,9 @@ permissions.**
 
 > [!TIP]
 > Run [`./fast/stages-aw/0-bootstrap/enableServices.sh`](../fast/stages-aw/0-bootstrap/enableServices.sh)
-> from the repository root to enable the 11 core Stage 0 APIs in the active
-> bootstrap project automatically, then run
-> `gcloud services enable monitoring.googleapis.com` for the Cloud Monitoring
-> API. Alternatively, enable each API listed below manually in the console or
-> with the `gcloud services enable` command.
+> from the repository root to enable all 12 prerequisite Stage 0 APIs in the
+> active bootstrap project automatically. Alternatively, enable each API listed
+> below manually in the console or with the `gcloud services enable` command.
 
 - Enable the following Google Cloud APIs in the bootstrap project.
   - `assuredworkloads.googleapis.com`
@@ -188,20 +186,15 @@ permissions.**
   - `gcp-vpc-network-admins@<domain>`
   - `gcp-organization-admins@<domain>`
   - `gcp-security-admins@<domain>`
-
-  **Application / Optional Groups (defined in `docs/tdd.md` role mappings):**
-  - `gcp-developers@<domain>`
-  - `gcp-logging-admins@<domain>`
-  - `gcp-logging-viewers@<domain>`
-  - `gcp-monitoring-admins@<domain>`
 - [Enable Access
   Transparency](https://console.cloud.google.com/iam-admin/settings) for your
   organization
   - Note: If this is unavailable, make sure you have the Access Transparency
     Admin role and try again
-- Request “13 projects” here
+- Request project quota of at least `10 + 6 * <tenants>` new projects (`22`
+  projects for the default 3-environment, 2-tenant deployment) at
   <https://support.google.com/code/contact/billing_quota_increase> if your
-  quota is below 13
+  quota is below that threshold
   - [View and Manage
     Quotas](https://cloud.google.com/docs/quotas/view-manage)
 - Verify the prerequisites with the `stellar preflight` command and fix every
@@ -227,32 +220,35 @@ state.
   - `cp terraform.tfvars.sample terraform.tfvars`
 - Copy file **providers.tf.tmp** to **0-bootstrap-providers.tf**
   - `cp providers.tf.tmp 0-bootstrap-providers.tf`
+- If your billing account belongs to a different organization, set `is_org_level = false` in `billing_account` (and ensure your deploying user holds `roles/billing.admin` on that billing account).
+- If Stage 0 must not manage billing IAM (for example, a shared billing account), set `no_iam = true` in `billing_account` and grant `roles/billing.user` (`Billing Account User`) on the billing account instead of `roles/billing.admin`.
+- If deploying into a shared organization without organization-level policy administration permissions, set `deploy_org_resources = { org_policies = false }` in `terraform.tfvars`. Stage 0 attaches non-Assured-Workloads baseline policies to the Assured Workloads folder (`module.root-folder-config[0]`) and skips organization-only custom constraints (`custom.kmsRotation`, `custom.restrictFirewallRanges`), `org_only_policies`, and the 12 Assured Workloads baseline policies.
 - Update information in **terraform.tfvars** as follows below, the variables
   from the above sections are already included
 
 **`fast/stages-aw/0-bootstrap/terraform.tfvars`**
 
 ```hcl
-# use `gcloud beta billing accounts list`
+# use `gcloud billing accounts list`
 billing_account = {
- id = "`<billing_account_id>`" # taken from Google Cloud Console Billing Accounts -> Manage Billing Account
+ id = "<billing_account_id>" # taken from Google Cloud Console Billing Accounts -> Manage Billing Account
 }
 # region configuration - this will automatically populate locations for GCS, BigQuery, KMS, and logging buckets
 # Default to us-east4 for IL5/FedRAMP High/Moderate compliance - adjust as needed
 regions = {
- primary = "`<region>`"
+ primary = "<region>"
 }
-# KMS protection level: "HSM" for FedRAMP High and IL5 compliance; "SOFTWARE" permitted for FedRAMP Moderate. Required by every stage that creates keys.
+# KMS protection level for CMEK keys ("HSM" for FedRAMP High, IL4, and IL5; "SOFTWARE" is permitted for FedRAMP Moderate).
 kms_protection_level = "HSM"
 # use `gcloud organizations list`
 organization = {
- domain = "`<domain>`" # DISPLAY_NAME
- id = "`<organization_id>`"
- customer_id = "`<customer_id>`"
+ domain = "<domain>" # DISPLAY_NAME
+ id = <organization_id>
+ customer_id = "<customer_id>"
 }
 outputs_location = "~/fast-config"
 # use something unique and no longer than 7 characters
-prefix = "`<prefix>`" # full project names must be globally unique
+prefix = "<prefix>" # full project names must be globally unique
 log_sinks = {
  audit-logs = {
  filter = "logName:\"/logs/cloudaudit.googleapis.com%2Factivity\" OR logName:\"/logs/cloudaudit.googleapis.com%2Fsystem_event\" OR protoPayload.metadata.@type=\"type.googleapis.com/google.cloud.audit.TransparencyLog\""
@@ -273,21 +269,23 @@ log_sinks = {
  }
 }
 org_policies_config = {
+  import_defaults = false # No policies to import as of 27 SEP 2024
   constraints = {
-    allowed_policy_member_domains = [] #Update with additional customer IDs if needed
-    }
+    allowed_policy_member_domains = [] # Update with additional customer IDs if needed
+    allowed_vpc_peering_producers = ["under:folders/832634261155"] # Google's Service Networking producer folder. Add other Google producers if needed
   }
+}
 fast_features = {
  envs = true
 }
 
 #regime must be in ALL CAPS
 assured_workloads = {
- regime = "`<compliance_regime>`"  #"IL4, IL5, FEDRAMP_HIGH, etc... if you wish to not use assured_workloads, set this value to COMPLIANCE_REGIME_UNSPECIFIED"
- location = "`<region>`" # Uses the same region as other resources for consistency - change to match your regions.primary if different
+ regime = "<compliance_regime>"  #"IL4, IL5, FEDRAMP_HIGH, etc... if you wish to not use assured_workloads, set this value to COMPLIANCE_REGIME_UNSPECIFIED"
+ location = "<region>" # Uses the same region as other resources for consistency - change to match your regions.primary if different
 }
-bootstrap_project = "`<bootstrap_project_id>`"
-alert_email = "`<alert_email>`"
+bootstrap_project = "<bootstrap_project_id>"
+alert_email = "<alert_email>"
 
 ```
 
@@ -320,7 +318,7 @@ alert_email = "`<alert_email>`"
 - Migrate the state from local to remote using
   - `terraform init --migrate-state`
   - Type `yes` when prompted
-- Run `./import.sh` 
+- Run `./import.sh <organization_id>` (passing the organization ID avoids failures when your account can view multiple GCP organizations; when `deploy_org_resources.org_policies = false`, `import.sh` detects folder mode and imports folder-level policies into `module.root-folder-config[0]` while skipping org-only constraints)
 - Apply Terraform one more time before moving on to the next stage via
   `terraform apply`
   - Type `yes` when prompted
@@ -339,12 +337,11 @@ variable as seen below.
 
 - **Note:** If you are using an environment variable for the prefix, make sure it is set:
   - `export FAST_PREFIX=$(sed -n 's/^[[:space:]]*prefix[[:space:]]*=[[:space:]]*"\(.*\)"/\1/p' $(git rev-parse --show-toplevel)/fast/stages-aw/0-bootstrap/terraform.tfvars)`
-- **Note:** If you are using an external billing account, you have to add the
-  Billing Account Administrator for the following service account to the external billing account:
-  - **`<prefix>`-prod-resman-0@`<prefix>`-prod-iac-core-0.iam.gserviceaccount.com**
-  
-- **Note:** If you are using an external billing account  where the resman service account cannot be granted billing permissions, 
-you can use a **billing override** to run the project creation/billing links under your personal credentials. 
+- If you are using an external billing account (`is_org_level = false`), Stage 0 grants `roles/billing.admin` on that billing account when `no_iam = false`. If `no_iam = true` (including on a same-org shared billing account) or if you manage billing IAM externally, grant Billing Account User (`roles/billing.user`) on the billing account to:
+  - `<prefix>-prod-resman-0@<prefix>-prod-iac-core-0.iam.gserviceaccount.com`
+
+- If you are using an external billing account where the resman service account cannot be granted billing permissions,
+you can use a **billing override** to run the project creation and billing links under your personal credentials.
 To do this, define the `billing_override` variable in your **fast/stages-aw/1-resman/terraform.tfvars**:
 
   ```hcl
@@ -354,20 +351,12 @@ To do this, define the `billing_override` variable in your **fast/stages-aw/1-re
   }
   ```
 
-  **Steps to add the external billing account (if applicable):**
-  - In the Google Cloud console (External billing Account), go to the
-    Account management page for the Cloud Billing account, select the
-    Organization level and Go to Account management in Cloud Billing
-  - At the prompt, choose the Cloud Billing account you want to view.
-  - In the Permissions panel, To add new principals and assign permissions,
-    do the following:
-  - Click Add principal.
-  - In the New principals field, enter the email address for the principals
-    you want to add for example:
-    - `<prefix>`-prod-resman-0@`<prefix>`-prod-iac-core-0.iam.gserviceaccount.com
-  - Select a permission for the principal(s) from Select a role as “Billing
-    Account Administrator”.
-  - When done, click Save.
+  If you add the external billing account principal in the Google Cloud console instead:
+  - Open **Billing** and then **Account management** for the external billing account.
+  - Click **Add principal**.
+  - Enter `<prefix>-prod-resman-0@<prefix>-prod-iac-core-0.iam.gserviceaccount.com` in the **New principals** field.
+  - Select the **Billing Account User** (`roles/billing.user`) role.
+  - Click **Save**.
 - Change directory into **fast/stages-aw/1-resman**
 - Copy file **terraform.tfvars.sample** to **terraform.tfvars**
   - `cp terraform.tfvars.sample terraform.tfvars`
@@ -394,9 +383,8 @@ ten-1 = { ## Change tenant_name here - 6 or less characters
     kms = "<region>"
     }
   }
-## You can have “n” number of tenants
+## You can have “n” number of tenants; update subnets.<env>[*].tenant in Stage 2 terraform.tfvars to match these keys
 }
-kms_protection_level = "HSM"
 fast_features = {
  envs = true
 }
@@ -431,12 +419,11 @@ gcloud storage cp gs://${FAST_PREFIX}-prod-iac-core-outputs-0/tfvars/0-bootstrap
 
 - **Note:** If you are using an environment variable for the prefix, make sure it is set:
   - `export FAST_PREFIX=$(sed -n 's/^[[:space:]]*prefix[[:space:]]*=[[:space:]]*"\(.*\)"/\1/p' $(git rev-parse --show-toplevel)/fast/stages-aw/0-bootstrap/terraform.tfvars)`
-- **Note:** If you are using an external billing account, you have to add the
-  Billing Account Administrator for the following service account to the external billing account:
-  - **`<prefix>`-prod-resman-net-0@`<prefix>`-prod-iac-core-0.iam.gserviceaccount.com**
+- If you are using an external billing account (`is_org_level = false`), Stage 1 grants `roles/billing.user` and `roles/billing.costsManager` directly on that billing account when `no_iam = false`. If `no_iam = true` (including on a same-org shared billing account) or if you manage billing IAM externally, grant Billing Account User (`roles/billing.user`) on the billing account to:
+  - `<prefix>-prod-resman-net-0@<prefix>-prod-iac-core-0.iam.gserviceaccount.com`
 
-- **Note:** If you are using an external billing account where the networking service account cannot be granted billing permissions, 
-you can use a **billing override** to run the project creation/billing links under your personal credentials. 
+- If you are using an external billing account where the networking service account cannot be granted billing permissions,
+you can use a **billing override** to run the project creation and billing links under your personal credentials.
 To do this, define the `billing_override` variable in **fast/stages-aw/2-networking-a-fedramp/terraform.tfvars** file
 
   ```hcl
@@ -446,20 +433,12 @@ To do this, define the `billing_override` variable in **fast/stages-aw/2-network
   }
   ```
 
-  **Steps to add the external billing account (if applicable):**
-  - In the Google Cloud console (External billing Account), go to the
-    Account management page for the Cloud Billing account, select the
-    Organization level and Go to Account management in Cloud Billing
-  - At the prompt, choose the Cloud Billing account you want to view.
-  - In the Permissions panel, To add new principals and assign permissions,
-    do the following:
-  - Click Add principal.
-  - In the New principals field, enter the email address for the principals
-    you want to add for example:
-    - `<prefix>`-prod-resman-net-0@`<prefix>`-prod-iac-core-0.iam.gserviceaccount.com
-  - Select a permission for the principal(s) from Select a role as “Billing
-    Account Administrator”.
-  - When done, click Save.
+  If you add the external billing account principal in the Google Cloud console instead:
+  - Open **Billing** and then **Account management** for the external billing account.
+  - Click **Add principal**.
+  - Enter `<prefix>-prod-resman-net-0@<prefix>-prod-iac-core-0.iam.gserviceaccount.com` in the **New principals** field.
+  - Select the **Billing Account User** (`roles/billing.user`) role.
+  - Click **Save**.
 - Change directory into **fast/stages-aw/2-networking-a-fedramp**
 - Copy the provider and global tfvars files from the GCS buckets:
 ```bash
@@ -471,6 +450,7 @@ gcloud storage cp gs://${FAST_PREFIX}-prod-iac-core-outputs-0/tfvars/1-resman.au
 - Copy the sample `terraform.tfvars` file and configure your network settings:
   - `cp terraform.tfvars.sample terraform.tfvars`
 - Update custom subnets, proxy subnets, global network firewall policy rules (`firewall_policy_rules`), named CIDRs (`cidrs`), Private Service Connect settings (`psc_google_apis`), optional Private Services Access ranges (`psa_ranges`) for workloads such as `blueprints/fedramp-high/postgresql` that need them, optional centralized Secure Web Proxy egress (`centralized_egress`), and optional hybrid NCC spokes (`ncc_hubs`) inside **`terraform.tfvars`** (built-in Google APIs DNS response policy rules load automatically from `data/dns-policy-rules.yaml`).
+  - Whenever you rename, add, or remove `tenants` keys in Stage 1, update `subnets.<env>[*].tenant` in Stage 2 `terraform.tfvars` to match so `google_compute_subnetwork_iam_member.allow_admin_principals` grants `roles/compute.networkUser` to each tenant's `admin_principal` on its spoke subnet(s) (Stage 2 skips unmapped tenants with a plan warning rather than failing).
 - Replace every `<region>` placeholder in **`terraform.tfvars`** with the `regions.primary` value from the Stage 0 **`terraform.tfvars`** file.
 - Run `terraform init`
   - `terraform apply`
@@ -490,12 +470,11 @@ a VM code and register them. For more instructions, see the README in the the
 
 - **Note:** If you are using an environment variable for the prefix, make sure it is set:
   - `export FAST_PREFIX=$(sed -n 's/^[[:space:]]*prefix[[:space:]]*=[[:space:]]*"\(.*\)"/\1/p' $(git rev-parse --show-toplevel)/fast/stages-aw/0-bootstrap/terraform.tfvars)`
-- **Note:** If you are using an external billing account, you have to add the
-  Billing Account Administrator for the following service account to the external billing account:
-  - **`<prefix>`-prod-resman-net-0@`<prefix>`-prod-iac-core-0.iam.gserviceaccount.com**
+- If you are using an external billing account (`is_org_level = false`), Stage 1 grants `roles/billing.user` and `roles/billing.costsManager` directly on that billing account when `no_iam = false`. If `no_iam = true` (including on a same-org shared billing account) or if you manage billing IAM externally, grant Billing Account User (`roles/billing.user`) on the billing account to:
+  - `<prefix>-prod-resman-net-0@<prefix>-prod-iac-core-0.iam.gserviceaccount.com`
 
-- **Note:** If you are using an external billing account where the networking service account cannot be granted billing permissions, 
-you can use a **billing override** to run the project creation/billing links under your personal credentials. 
+- If you are using an external billing account where the networking service account cannot be granted billing permissions,
+you can use a **billing override** to run the project creation and billing links under your personal credentials.
 To do this, define the `billing_override` variable in **fast/stages-aw/2-networking-b-il5-ngfw/terraform.tfvars** file
 
   ```hcl
@@ -505,20 +484,12 @@ To do this, define the `billing_override` variable in **fast/stages-aw/2-network
   }
   ```
 
-  **Steps to add the external billing account (if applicable):**
-  - In the Google Cloud console (External billing Account), go to the
-    Account management page for the Cloud Billing account, select the
-    Organization level and Go to Account management in Cloud Billing
-  - At the prompt, choose the Cloud Billing account you want to view.
-  - In the Permissions panel, To add new principals and assign permissions,
-    do the following:
-  - Click Add principal.
-  - In the New principals field, enter the email address for the principals
-    you want to add for example:
-    - `<prefix>`-prod-resman-net-0@`<prefix>`-prod-iac-core-0.iam.gserviceaccount.com
-  - Select a permission for the principal(s) from Select a role as “Billing
-    Account Administrator”.
-  - When done, click Save.
+  If you add the external billing account principal in the Google Cloud console instead:
+  - Open **Billing** and then **Account management** for the external billing account.
+  - Click **Add principal**.
+  - Enter `<prefix>-prod-resman-net-0@<prefix>-prod-iac-core-0.iam.gserviceaccount.com` in the **New principals** field.
+  - Select the **Billing Account User** (`roles/billing.user`) role.
+  - Click **Save**.
 - Change directory into **fast/stages-aw/2-networking-b-il5-ngfw**
 - Copy the provider and global tfvars files from the GCS buckets:
 ```bash
@@ -530,6 +501,7 @@ gcloud storage cp gs://${FAST_PREFIX}-prod-iac-core-outputs-0/tfvars/1-resman.au
 - Copy the sample `terraform.tfvars` file and configure your network settings:
   - `cp terraform.tfvars.sample terraform.tfvars`
 - Update custom subnets (including mgmt), proxy subnets, firewall rules, named CIDRs, and DNS response policy rules directly inside **`terraform.tfvars`**.
+  - Whenever you rename, add, or remove `tenants` keys in Stage 1, update `subnets.<env>[*].tenant` in Stage 2 `terraform.tfvars` to match so `google_compute_subnetwork_iam_member.allow_admin_principals` grants `roles/compute.networkUser` to each tenant's `admin_principal` on its spoke subnet(s) (Stage 2 skips unmapped tenants with a plan warning rather than failing).
 - Replace every `<region>` placeholder in **`terraform.tfvars`** with the `regions.primary` value from the Stage 0 **`terraform.tfvars`** file.
 - Run `terraform init`
 - Run `terraform apply`
@@ -554,20 +526,19 @@ to CMEK are enforced:
   - `denied_values: "container.googleapis.com"`
   - `denied_values: "storage.googleapis.com"`
   - `denied_values: "sqladmin.googleapis.com"`
-- `gcp.restrictCmekCryptoKeyProjects`: list CMEK key projects allowed to be used.
+- `gcp.restrictCmekCryptoKeyProjects` (commented out by default in `fast/stages-aw/0-bootstrap/data/org-policies/cloudkms_policy.yaml`): uncomment and list allowed CMEK key projects if you want to restrict which projects may host CMEK keys.
 
-In this step, prod-sec-core-0 project is created to host KMS and Secret Manager
-(optional) services. A restricted admin role (can grant decrypt permissions to
+In this step, `<prefix>-prod-sec-core-0` and `<prefix>-dev-sec-core-0` projects are created to host centralized Cloud KMS keyrings and keys, optional Secret Manager secrets, and CIS log metric alerts and monitoring policies. A restricted admin role (can grant decrypt permissions to
 other services) is granted to the KMS restricted admins. KMS key rings in
 different locations are also provisioned. (KMS Key ring locations must match the
 service locations, for example, a multi-regional keyring cannot be used in a
 single region storage bucket, or vice versa).
 
-The audit project (`audit-logs-0`) is created to centralize organization-level logs. By default, audit logs are routed to CMEK-encrypted Cloud Logging buckets within this project (`type = "logging"`).
+Organization audit logging, the `<prefix>-prod-audit-logs-0` project, and its CIS log metrics and alert policies are provisioned in Stage 0 (`0-bootstrap`). By default, Stage 0 routes organization audit logs to CMEK-encrypted Cloud Logging buckets within `<prefix>-prod-audit-logs-0` (`type = "logging"`). Stage 3 adds CIS log metrics and alert policies for `<prefix>-prod-sec-core-0` and `<prefix>-dev-sec-core-0`, plus VPC Service Controls ingress rules for Stage 0 log sink writer identities when `vpc_sc.perimeter_default` is configured.
 
 #### Audit Log Retention
-- **Cloud Logging Buckets (Default):** The default retention for Cloud Logging buckets created in this stage is **365 days** (1 year) to comply with regulatory standards (e.g. NIST 800-53 AU-9 requirements).
-- **Adjusting Retention:** If you require a different retention period, configure the `logging_bucket_retention` variable in Stage 0. If you require long-term archival or external analytical processing, you can change the routing type to `storage` (for GCS buckets) or `bigquery` (for BigQuery dataset).
+- The default retention for Cloud Logging buckets created in Stage 0 (`0-bootstrap`) is 365 days (1 year) to comply with regulatory standards (such as NIST 800-53 AU-9 requirements).
+- To use a different retention period, configure the `logging_bucket_retention` variable in Stage 0. For long-term archival or external analytics, change the Stage 0 log sink routing type to `storage` (for GCS buckets) or `bigquery` (for BigQuery datasets).
 
 #### Transitioning to Pub/Sub Routing (SIEM Integration)
 To stream logs to an external SIEM or analytical platform, you can configure your log sinks to route to Pub/Sub (`type = "pubsub"`).
@@ -581,12 +552,11 @@ are responsible for the audit project.
 
 - **Note:** If you are using an environment variable for the prefix, make sure it is set:
   - `export FAST_PREFIX=$(sed -n 's/^[[:space:]]*prefix[[:space:]]*=[[:space:]]*"\(.*\)"/\1/p' $(git rev-parse --show-toplevel)/fast/stages-aw/0-bootstrap/terraform.tfvars)`
-- **Note:** If you are using an external billing account, you have to add the
-  Billing Account Administrator for the following service account to the external billing account:**
-  - `<prefix>`-security-0@`<prefix>`-prod-iac-core-0.iam.gserviceaccount.com
-  
-- **Note:** If you are using an external billing account where the security service account cannot be granted billing permissions, 
-you can use a **billing override** to run the project creation/billing links under your personal credentials. 
+- If you are using an external billing account (`is_org_level = false`), Stage 1 grants `roles/billing.user` and `roles/billing.costsManager` directly on that billing account when `no_iam = false`. If `no_iam = true` (including on a same-org shared billing account) or if you manage billing IAM externally, grant Billing Account User (`roles/billing.user`) on the billing account to:
+  - `<prefix>-security-0@<prefix>-prod-iac-core-0.iam.gserviceaccount.com`
+
+- If you are using an external billing account where the security service account cannot be granted billing permissions,
+you can use a **billing override** to run the project creation and billing links under your personal credentials.
 To do this, define the `billing_override` variable in **fast/stages-aw/3-security/terraform.tfvars** file
 
   ```hcl
@@ -596,20 +566,12 @@ To do this, define the `billing_override` variable in **fast/stages-aw/3-securit
   }
   ```
 
-  **Steps to add the external billing account:**
-  - In the Google Cloud console (External billing Account), go to the
-    Account management page for the Cloud Billing account, select the
-    Organization level and Go to Account management in Cloud Billing
-  - At the prompt, choose the Cloud Billing account you want to view.
-  - In the Permissions panel, To add new principals and assign permissions,
-    do the following:
-  - Click Add principal.
-  - In the New principals field, enter the email address for the principals
-    you want to add for example:
-    - `<prefix>`-security-0@`<prefix>`-prod-iac-core-0.iam.gserviceaccount.com
-  - Select a permission for the principal(s) from Select a role as “Billing
-    Account Administrator”.
-  - When done, click Save.
+  If you add the external billing account principal in the Google Cloud console instead:
+  - Open **Billing** and then **Account management** for the external billing account.
+  - Click **Add principal**.
+  - Enter `<prefix>-security-0@<prefix>-prod-iac-core-0.iam.gserviceaccount.com` in the **New principals** field.
+  - Select the **Billing Account User** (`roles/billing.user`) role.
+  - Click **Save**.
 - Change directory into **fast/stages-aw/3-security**
 - Copy the **terraform.tfvars** files from the GCS buckets
 ```
@@ -618,14 +580,21 @@ gcloud storage cp gs://${FAST_PREFIX}-prod-iac-core-outputs-0/tfvars/0-globals.a
 gcloud storage cp gs://${FAST_PREFIX}-prod-iac-core-outputs-0/tfvars/0-bootstrap.auto.tfvars.json ./ &&
 gcloud storage cp gs://${FAST_PREFIX}-prod-iac-core-outputs-0/tfvars/1-resman.auto.tfvars.json ./
 ```
+- Copy the sample `terraform.tfvars` file and configure centralized KMS keys:
+  - `cp terraform.tfvars.sample terraform.tfvars`
+  - Review `kms_keys` (including `locations`, matching your `regions.primary` and workload regions). Note that Stage 3 creates **no** KMS keyrings or keys if `kms_keys` is omitted or `{}` (`terraform.tfvars` is absent or empty), and comment out or remove `version_template` in `terraform.tfvars` (if set) when you want Stage 3 keys to inherit `kms_protection_level` from Stage 0.
 - Run `terraform init`
 - Run `terraform apply`
   - Type `yes` when prompted
   - **Note:** Any issues with Service Accounts can be resolved by rerunning
     `terraform apply`
-- Run `./sa_lockdown.sh` to disable the Service Accounts used during the
-  deployment
-  - **Note:** You may be unable to deploy certain blueprints until the Service Accounts are re-enabled. If you are deploying additional services/blueprints into the Stellar Engine environment, do not run this script until deployments are complete.
+- Run `./sa_lockdown.sh` to disable the Stage 0 through Stage 3 automation service accounts exported in `0-bootstrap.auto.tfvars.json` and `1-resman.auto.tfvars.json` (apply accounts, read-only `-r` plan accounts, Stage 1 branch accounts including `envs`, `team-<name>` accounts, and `tenant-core-*` accounts once exported by Stage 1; if `1-resman.auto.tfvars.json` does not include `tenant-core-*` entries, disable `<prefix>-tn-<env>-<tenant>-prod-0@<prefix>-prod-iac-core-0.iam.gserviceaccount.com` manually, and note that per-tenant `<prefix>-<env>-<tenant>-iac-0` accounts are outside script scope)
+  - You may be unable to deploy certain blueprints until the service accounts are re-enabled. If you are deploying additional services or blueprints into the Stellar Engine environment, do not run this script until deployments are complete.
+- Run `./validation.sh --prefix "${FAST_PREFIX}"` to confirm that those Stage 0 through Stage 3 automation service accounts (apply, read-only `-r` plan, Stage 1 branch, and `team-<name>` accounts, plus `tenant-core-*` accounts once exported by Stage 1) are disabled
+
+- Optionally delete the temporary initial bootstrap project after Stage 3 lockdown (and any validation checks) succeeds (do not delete `<prefix>-prod-iac-core-0`):
+  - `./delete_gcp_project.sh --project-id=<bootstrap-project-id>`
+  - Generated Stage 0 through Stage 3 `*-providers.tf` files use `<prefix>-prod-iac-core-0` as the Terraform billing and quota project, so deleting the temporary bootstrap project does not affect Day-2 runs.
 
 **Congratulations, you have successfully deployed Stellar Engine\! For further
 securing of the environment, please see the** [**Stellar Engine Security Best
@@ -674,8 +643,9 @@ Perform the following steps when adding or removing tenants projects for an exis
 - Change directory into appropriate network folder for your Stellar Engine deployment:
   - fast/stages-aw/2-networking-a-fedramp
   - fast/stages-aw/2-networking-b-il5-ngfw
-- Copy the 1-resman 1-resman tfvars file from the GCS bucket
+- Copy the `1-resman` tfvars file from the GCS bucket:
   - `gcloud storage cp gs://${FAST_PREFIX}-prod-iac-core-outputs-0/tfvars/1-resman.auto.tfvars.json ./`
+- Update `subnets.<env>[*].tenant` (and add or remove spoke subnets as needed) in Stage 2 `terraform.tfvars` so `tenant` matches the Stage 1 `tenants` keys and `allow_admin_principals` grants `roles/compute.networkUser` to each tenant's `admin_principal` on its spoke subnet(s)
 - Run terraform init
 - Run terraform apply
   - Type yes when prompted
@@ -704,15 +674,13 @@ If you encounter `403 Forbidden` or `Permission 'iam.serviceAccounts.getAccessTo
 
 ### Additional Notes
 
-- When modifying modules is necessary, please copy the entire module over, and
-  use the naming convention \<module-se\> to avoid merge conflicts when
-  periodic updates are pulled in from the CFF
+- When modifying synced `modules/` directories is necessary, prefer upstream-first fixes where possible, maintain local changes in-place across three-way merges via `tools/sync-from-cff.sh`, and record them in the [Upstream Sync Guide](upstream-sync.md) (instead of creating duplicate `modules/<module>-se` copies).
 - If you receive KMS key errors during build, you may have to manually turn
   the keys back on in [KMS
   Management](https://console.cloud.google.com/security/kms/keyrings). If you
   receive these additional errors, please wait \~1 minute and rerun
   `terraform apply`
-- On a Windows Machine, symlinks may not work, and specific files may need to be copied over manually, specifically psc.tf and log-metric-alerts.tf during the “2-network” stages
+- On Windows workstations, clone the repository and run all commands inside a WSL2 Linux filesystem (for example, `~/stellar-engine`) as documented in [Prerequisites](prerequisites.md#local-workstation) so POSIX scripts and the shared blueprint symlinks under `blueprints/fedramp-high/` targeting `blueprints/il5/` work properly.
 - If you run into billing/quota issues, make sure your quota project is set. You can set it by running `gcloud auth application-default set-quota-project ${FAST_PREFIX}-prod-iac-core-0`, or change it to a project of your choice.
 
 ####

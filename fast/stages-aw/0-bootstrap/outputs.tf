@@ -125,18 +125,39 @@ locals {
         location          = var.ssm_config.location
       }
     }
-    custom_roles         = var.deploy_org_resources.custom_roles ? local.custom_roles : null
+    custom_roles = (
+      var.deploy_org_resources.custom_roles || length(local.custom_roles) > 0
+      ? local.custom_roles
+      : null
+    )
     deploy_org_resources = var.deploy_org_resources
     logging = {
       project_id     = module.log-export-project.project_id
       project_number = module.log-export-project.number
+      siem_topics = {
+        for k, v in module.siem-export-pubsub : k => v.id
+      }
       writer_identities = (
         var.deploy_org_resources.logging_sinks
         ? module.organization.sink_writer_identities
         : module.root-folder-config[0].sink_writer_identities
       )
     }
-    assured_workloads      = merge(var.assured_workloads, { "folder" = local.assured_workload_folder })
+    monitoring = (
+      var.monitoring_project == null
+      ? null
+      : {
+        project_id     = module.monitoring-project[0].project_id
+        project_number = module.monitoring-project[0].number
+      }
+    )
+    assured_workloads = merge(
+      var.assured_workloads,
+      {
+        "folder"   = local.assured_workload_folder
+        "location" = lower(var.assured_workloads.location)
+      }
+    )
     common_services_folder = module.branch-common-services-folder.folder.name
     kms_protection_level   = local.kms_protection_level
     regions                = var.regions
@@ -199,9 +220,43 @@ output "kms_protection_level" {
   value       = local.kms_protection_level
 }
 
+output "monitoring" {
+  description = "Central Cloud Monitoring scoping project details, or null when disabled."
+  value       = local.tfvars.monitoring
+}
+
+output "monitoring_project_id" {
+  description = "Central Cloud Monitoring scoping project ID, or null when disabled."
+  value       = try(module.monitoring-project[0].project_id, null)
+}
+
 output "outputs_bucket" {
   description = "GCS bucket where generated output files are stored."
   value       = module.automation-tf-output-gcs.name
+}
+
+output "platform_tags" {
+  description = "Platform Secure Tag key and value IDs when iam_deny_guardrails is enabled, or null when disabled."
+  value = !var.iam_deny_guardrails.enabled ? null : {
+    iac_bucket_lockdown = {
+      key_id = try(
+        google_tags_tag_key.iac_bucket_lockdown[0].id,
+        null
+      )
+      key_namespaced     = local._bucket_lockdown_tag_key_namespaced
+      protected_value    = var.iam_deny_guardrails.tags.bucket_lockdown_value
+      protected_value_id = local._bucket_lockdown_tag_value_id
+    }
+    scope = {
+      key_id = try(
+        google_tags_tag_key.platform_scope[0].id,
+        null
+      )
+      key_namespaced    = local._scope_tag_key_namespaced
+      platform_value    = var.iam_deny_guardrails.tags.scope_platform_value
+      platform_value_id = local._scope_platform_tag_value_id
+    }
+  }
 }
 
 output "project_ids" {
@@ -210,6 +265,7 @@ output "project_ids" {
     automation     = module.automation-project.project_id
     billing-export = try(module.billing-export-project[0].project_id, null)
     log-export     = module.log-export-project.project_id
+    monitoring     = try(module.monitoring-project[0].project_id, null)
   }
 }
 
@@ -226,6 +282,16 @@ output "service_accounts" {
   value = {
     bootstrap = module.automation-tf-bootstrap-sa.email
     resman    = module.automation-tf-resman-sa.email
+  }
+}
+
+output "siem_export" {
+  description = "Tiered regional SIEM Pub/Sub topic and subscription IDs."
+  value = {
+    for k, v in module.siem-export-pubsub : k => {
+      subscriptions = v.subscription_id
+      topic_id      = v.id
+    }
   }
 }
 

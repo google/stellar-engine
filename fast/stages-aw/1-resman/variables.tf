@@ -225,9 +225,9 @@ variable "deploy_org_resources" {
 }
 
 variable "envs_folders" {
-  description = "List of environments to be created for projects to go into."
+  description = "List of environments to be created for projects to go into. The optional admin attribute is unused and kept for compatibility; manage environment folder IAM via folder_iam.envs."
   type = map(object({
-    admin = string
+    admin = optional(string)
   }))
 }
 
@@ -242,7 +242,7 @@ variable "factories_config" {
 }
 
 variable "fast_features" {
-  # tfdoc:variable:source 0-0-bootstrap
+  # tfdoc:variable:source 0-bootstrap
   description = "Selective control for top-level FAST features."
   type = object({
     data_platform   = optional(bool, false)
@@ -293,6 +293,62 @@ variable "groups" {
   })
   nullable = false
   default  = {}
+}
+
+variable "iam_deny_guardrails" {
+  description = "Opt-in IAM v2 Deny baseline guardrails applied to tenant folders. Requires roles/iam.denyAdmin for apply and roles/iam.denyReviewer for read-only plan bound at the organization scope rather than on folders or projects."
+  type = object({
+    enabled                                = optional(bool, false)
+    env_exception_principals               = optional(map(list(string)), {})
+    exception_principals                   = optional(list(string), [])
+    kms_iam_lockdown                       = optional(bool, true)
+    kms_key_destruction                    = optional(bool, true)
+    platform_boundary_exception_principals = optional(list(string), [])
+    sa_impersonation_lockdown              = optional(bool, false)
+    sa_impersonation_tag = optional(object({
+      key   = string
+      value = string
+    }))
+    tenant_gke_fleet_registration = optional(bool, true)
+    tenant_platform_boundary      = optional(bool, false)
+  })
+  default  = {}
+  nullable = false
+  validation {
+    condition = (
+      !(
+        var.iam_deny_guardrails.enabled &&
+        var.iam_deny_guardrails.sa_impersonation_lockdown
+      ) ||
+      var.iam_deny_guardrails.sa_impersonation_tag != null
+    )
+    error_message = "When iam_deny_guardrails.enabled and iam_deny_guardrails.sa_impersonation_lockdown are both true, iam_deny_guardrails.sa_impersonation_tag must be set to prevent an unconditional folder-wide actAs lockout."
+  }
+  validation {
+    condition = alltrue([
+      for p in concat(
+        var.iam_deny_guardrails.exception_principals,
+        flatten(values(var.iam_deny_guardrails.env_exception_principals)),
+        var.iam_deny_guardrails.platform_boundary_exception_principals
+      ) : startswith(p, "principal://") || startswith(p, "principalSet://")
+    ])
+    error_message = "Every entry in iam_deny_guardrails exception principals must use an IAM v2 principal identifier starting with principal:// or principalSet://."
+  }
+  validation {
+    condition = (
+      var.iam_deny_guardrails.sa_impersonation_tag == null || (
+        can(regex(
+          "^[a-z0-9-]+/[a-zA-Z0-9_.-]+$",
+          var.iam_deny_guardrails.sa_impersonation_tag.key
+        )) &&
+        can(regex(
+          "^[a-zA-Z0-9_.-]+$",
+          var.iam_deny_guardrails.sa_impersonation_tag.value
+        ))
+      )
+    )
+    error_message = "When set, iam_deny_guardrails.sa_impersonation_tag must specify a valid namespaced tag key (<parent>/<short_name>) and tag value short name."
+  }
 }
 
 variable "kms_protection_level" {

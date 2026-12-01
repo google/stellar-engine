@@ -15,26 +15,50 @@
 
 """Checks the security stage dry-run handling of the default perimeter."""
 
+import ipaddress
 import itertools
 import pathlib
 import re
 import unittest
 
-_STAGE_DIR = (
-    pathlib.Path(__file__).resolve().parents[1] / "fast/stages-aw/3-security"
-)
+import yaml
+
+_REPO_ROOT = pathlib.Path(__file__).resolve().parents[1]
+_STAGE_DIR = _REPO_ROOT / "fast/stages-aw/3-security"
 _DRY_RUN = "var.vpc_sc.perimeter_default.dry_run"
 _DRY_RUN_SPEC = "var.vpc_sc.perimeter_default.dry_run_spec"
-_OVERRIDES = (
+_LIST_OVERRIDES = (
     "access_levels",
+    "additional_restricted_services",
     "egress_policies",
     "ingress_policies",
     "resources",
     "restricted_services",
 )
+_PERIMETER_OVERRIDES = (
+    "access_levels",
+    "egress_policies",
+    "ingress_policies",
+    "resources",
+    "restricted_services",
+    "vpc_accessible_services",
+)
 _SPEC = "local.vpc_sc_perimeters.spec"
 _STATUS = "local.vpc_sc_perimeters.status"
 _USE_DRY_RUN_SPEC = "local._vpc_sc_use_dry_run_spec"
+_ADDED_IL5_SERVICES = (
+    "alloydb.googleapis.com",
+    "bigquerydatapolicy.googleapis.com",
+    "bigquerymigration.googleapis.com",
+    "cloudtasks.googleapis.com",
+    "datalineage.googleapis.com",
+    "dataplex.googleapis.com",
+)
+_RFC5737_NETS = (
+    ipaddress.ip_network("192.0.2.0/24"),
+    ipaddress.ip_network("198.51.100.0/24"),
+    ipaddress.ip_network("203.0.113.0/24"),
+)
 
 
 def _squash(text):
@@ -58,7 +82,9 @@ def _local(name):
 def _default_perimeter():
     """Returns the arguments of the default perimeter as source text."""
     block = re.search(
-        r"\n  perimeters = \{\n    default = \{\n([\s\S]*?)\n    \}\n  \}\n",
+        r"\n  perimeters = "
+        r"(?:var\.vpc_sc\.perimeter_default == null \? \{\} : )?\{\n"
+        r"    default = \{\n([\s\S]*?)\n    \}\n  \}\n",
         _vpc_sc_tf(),
     )
     assert block is not None, "default perimeter not found in vpc-sc.tf"
@@ -118,10 +144,19 @@ class TestSecurityVpcScDryRun(unittest.TestCase):
             for name in ("spec", "status", "use_explicit_dry_run_spec")
         }
 
-    def test_perimeter_sets_only_the_dry_run_arguments(self):
+    def test_perimeter_sets_only_expected_arguments(self):
         self.assertEqual(
             sorted(self.perimeter),
-            ["spec", "status", "use_explicit_dry_run_spec"],
+            [
+                "ignore_resource_changes",
+                "spec",
+                "status",
+                "use_explicit_dry_run_spec",
+            ],
+        )
+        self.assertEqual(
+            self.perimeter["ignore_resource_changes"],
+            "( var.vpc_sc.perimeter_default.ignore_resource_changes )",
         )
 
     def test_enforced_mode_sets_only_the_status(self):
@@ -170,12 +205,14 @@ class TestSecurityVpcScDryRun(unittest.TestCase):
     def test_only_the_spec_receives_the_non_null_overrides(self):
         inputs = _local("_vpc_sc_perimeter_inputs")
         self.assertIn(
-            "for k, v in { spec = ( local._vpc_sc_dry_run_spec == null ? {} "
-            ": { for a, l in local._vpc_sc_dry_run_spec : a => l if l != null "
-            "} ) status = {} } : k => merge({",
+            "spec = merge( local._vpc_sc_perimeter_base, "
+            "local._vpc_sc_dry_run_spec == null ? {} : {",
             inputs,
         )
-        self.assertTrue(inputs.endswith("}, v) } )"), inputs)
+        self.assertIn("status = local._vpc_sc_perimeter_base", inputs)
+        self.assertIn(
+            "local._vpc_sc_dry_run_spec.vpc_accessible_services", inputs
+        )
 
     def test_overrides_apply_before_the_normalization(self):
         perimeters = _local("vpc_sc_perimeters")
@@ -186,25 +223,59 @@ class TestSecurityVpcScDryRun(unittest.TestCase):
         # status and the dry-run spec never bypass it
         self.assertNotIn("var.vpc_sc.perimeter_default", perimeters)
         self.assertNotIn("dry_run_spec", perimeters)
-        for name in _OVERRIDES:
+        for name in _PERIMETER_OVERRIDES:
             with self.subTest(attribute=name):
                 self.assertIn(f"v.{name}", perimeters)
+
+    def test_additional_restricted_services_merges_with_baseline(self):
+        merged = _local("_vpc_sc_dry_run_restricted_services")
+        self.assertIn("distinct(concat(", merged)
+        self.assertIn(
+            "local._vpc_sc_perimeter_base.restricted_services", merged
+        )
+        self.assertIn(
+            "local._vpc_sc_dry_run_spec.additional_restricted_services",
+            merged,
+        )
+        self.assertIn(
+            "local._vpc_sc_dry_run_restricted_services",
+            _local("_vpc_sc_perimeter_inputs"),
+        )
 
     def test_variable_declares_the_optional_overrides(self):
         block = _variable()
         self.assertRegex(block, r"\n\s*dry_run\s*=\s*optional\(bool, false\)\n")
+        self.assertRegex(
+            block,
+            r"\n\s*ignore_resource_changes\s*=\s*optional\(bool, false\)\n",
+        )
         dry_run_spec = re.search(
             r"\n      dry_run_spec = optional\(object\(\{\n([\s\S]*?)\n"
             r"      \}\)\)\n",
             block,
         )
         self.assertIsNotNone(dry_run_spec)
-        self.assertEqual(
-            [
-                " ".join(line.split())
-                for line in dry_run_spec.group(1).split("\n")
-            ],
-            [f"{name} = optional(list(string))" for name in _OVERRIDES],
+        body = dry_run_spec.group(1)
+        for name in _LIST_OVERRIDES:
+            with self.subTest(attribute=name):
+                self.assertRegex(
+                    body, rf"(?m)^\s*{name}\s*=\s*optional\(list\(string\)\)$"
+                )
+        self.assertIn("vpc_accessible_services = optional(object({", body)
+        # Ensure both vpc_accessible_services declarations default to null
+        # (not {}), because modules/vpc-sc defaults enable_restriction = true
+        # on non-null objects.
+        vas_closings = re.findall(
+            r"(?m)^( +)vpc_accessible_services = optional\(object\(\{\n"
+            r"[\s\S]*?\n\1\}\)\)$",
+            block,
+        )
+        self.assertEqual(len(vas_closings), 2)
+        variables_tf = (_STAGE_DIR / "variables.tf").read_text(encoding="utf-8")
+        self.assertIn("perimeters          = optional(string)", variables_tf)
+        self.assertIn(
+            "perimeters       = var.factories_config.vpc_sc.perimeters",
+            _vpc_sc_tf(),
         )
 
     def test_variable_rejects_ambiguous_inputs(self):
@@ -216,7 +287,7 @@ class TestSecurityVpcScDryRun(unittest.TestCase):
             )
         ]
         self.assertEqual(
-            conditions,
+            conditions[:2],
             [
                 # dry_run drops the status, so it never combines with a trial
                 f"( try({_DRY_RUN_SPEC}, null) == null || "
@@ -226,6 +297,7 @@ class TestSecurityVpcScDryRun(unittest.TestCase):
                 f"for v in try(values({_DRY_RUN_SPEC}), []) : v != null ]) )",
             ],
         )
+        self.assertEqual(len(conditions), 7)
 
     def test_stage_has_no_keep_enforced_flag(self):
         for name in ("README.md", "variables.tf", "vpc-sc.tf"):
@@ -233,6 +305,63 @@ class TestSecurityVpcScDryRun(unittest.TestCase):
                 self.assertNotIn(
                     "dry_run_keep_enforced",
                     (_STAGE_DIR / name).read_text(encoding="utf-8"),
+                )
+
+    def test_restricted_services_yaml_sorted_distinct_with_il5_services(self):
+        raw = (_STAGE_DIR / "data/vpc-sc/restricted-services.yaml").read_text(
+            encoding="utf-8"
+        )
+        services = yaml.safe_load(raw)
+        self.assertIsInstance(services, list)
+        self.assertEqual(len(services), 93)
+        self.assertEqual(services, sorted(set(services)))
+        for svc in _ADDED_IL5_SERVICES:
+            with self.subTest(service=svc):
+                self.assertIn(svc, services)
+
+    def test_corporate_egress_sample_is_valid_sanitized_yaml(self):
+        sample_path = (
+            _STAGE_DIR
+            / "data/vpc-sc/access-levels/corporate-egress.yaml.sample"
+        )
+        self.assertTrue(sample_path.is_file())
+        parsed = yaml.safe_load(sample_path.read_text(encoding="utf-8"))
+        self.assertRegex(parsed["title"], r"^[a-zA-Z][a-zA-Z0-9_]{0,49}$")
+        self.assertIn(parsed["combining_function"], ("AND", "OR"))
+        subnets = parsed["conditions"][0]["ip_subnetworks"]
+        self.assertGreaterEqual(len(subnets), 2)
+        for cidr in subnets:
+            net = ipaddress.ip_network(cidr)
+            self.assertTrue(
+                any(net.subnet_of(doc) for doc in _RFC5737_NETS),
+                f"{cidr} must be an RFC 5737 documentation CIDR",
+            )
+
+    def test_stage2_psa_vpc_sc_opt_in_files(self):
+        for stage in ("2-networking-a-fedramp", "2-networking-b-il5-ngfw"):
+            stage_dir = _REPO_ROOT / "fast/stages-aw" / stage
+            with self.subTest(stage=stage):
+                psa_tf = (stage_dir / "psa-vpc-sc.tf").read_text(
+                    encoding="utf-8"
+                )
+                vars_tf = (stage_dir / "variables.tf").read_text(
+                    encoding="utf-8"
+                )
+                self.assertIn(
+                    'resource "google_service_networking_vpc_service_controls"'
+                    ' "psa"',
+                    psa_tf,
+                )
+                self.assertRegex(
+                    psa_tf,
+                    r'service\s*=\s*"servicenetworking\.googleapis\.com"',
+                )
+                self.assertRegex(psa_tf, r"enabled\s*=\s*true")
+                self.assertIn('variable "enable_psa_vpc_sc"', vars_tf)
+                self.assertRegex(
+                    vars_tf,
+                    r'variable "enable_psa_vpc_sc" \{[\s\S]*?'
+                    r"default\s*=\s*false",
                 )
 
 

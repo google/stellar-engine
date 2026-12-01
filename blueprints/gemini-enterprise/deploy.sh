@@ -15,8 +15,12 @@
 # limitations under the License.
 set -e
 
+DEPLOY_SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
+STAGE_0_DIR="${STAGE_0_DIR:-${DEPLOY_SCRIPT_DIR}/gemini-stage-0}"
+STAGE_1_DIR="${STAGE_1_DIR:-${DEPLOY_SCRIPT_DIR}/gemini-stage-1}"
+
 # Ensure gem4gov can be found in the python path
-export PYTHONPATH="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)/gem4gov-cli:$PYTHONPATH"
+export PYTHONPATH="${DEPLOY_SCRIPT_DIR}/gem4gov-cli:$PYTHONPATH"
 
 # --- Global Configuration ---
 # These variables are used across multiple functions
@@ -55,11 +59,84 @@ pause() {
     read -p "Press Enter to acknowledge and continue..."
 }
 
+stage0_declares_var() {
+    [[ -f "${STAGE_0_DIR}/variables.tf" ]] && grep -qE "^[[:space:]]*variable[[:space:]]+\"$1\"[[:space:]]*\{" "${STAGE_0_DIR}/variables.tf"
+}
+
 normalize_environment() {
     # Capitalize first letter of Environment (e.g. prod -> Prod)
     if [[ -n "$ENVIRONMENT" ]]; then
         CAP_ENV=$(echo "$ENVIRONMENT" | awk '{print toupper(substr($0,1,1)) substr($0,2)}')
     fi
+}
+
+update_tfvar_string() {
+    local file="$1"
+    local key="$2"
+    local value="$3"
+    [[ -f "$file" ]] || return 1
+    python3 - "$file" "$key" "$value" <<'EOF'
+import json
+import re
+import sys
+
+path, key, value = sys.argv[1], sys.argv[2], sys.argv[3]
+with open(path, "r", encoding="utf-8") as fh:
+    lines = fh.readlines()
+
+pattern = re.compile(rf'^(\s*{re.escape(key)}\s*=\s*)"(?:\\.|[^"\\])*"')
+encoded = json.dumps(value).replace("${", "$${").replace("%{", "%%{")
+updated = [
+    pattern.sub(lambda m: f"{m.group(1)}{encoded}", line, count=1)
+    for line in lines
+]
+
+with open(path, "w", encoding="utf-8") as fh:
+    fh.writelines(updated)
+EOF
+}
+
+select_from_json_array() {
+    local json_array="$1"
+    local selection="$2"
+    local jq_field="$3"
+    local count
+    count=$(echo "$json_array" | jq 'length' 2>/dev/null || echo "0")
+    if [[ ! "$count" =~ ^[0-9]+$ || ! "$selection" =~ ^[1-9][0-9]*$ ]] || (( 10#$selection < 1 || 10#$selection > 10#$count )); then
+        return 1
+    fi
+    local idx=$((10#$selection - 1))
+    echo "$json_array" | jq -r --argjson idx "$idx" --arg field "$jq_field" '.[$idx][$field] // empty'
+}
+
+validate_schema_file_path() {
+    local schema_file="$1"
+    local base_dir="${2:-$(pwd)}"
+    if [[ -z "$schema_file" || ! -f "$schema_file" ]]; then
+        echo -e "${RED}Error: File '$schema_file' not found or is not a regular file.${NC}"
+        return 1
+    fi
+    if [[ "$schema_file" == *"../"* || "$schema_file" == *".." ]]; then
+        echo -e "${RED}Error: Invalid file path. Path traversal sequences ('../') are not allowed.${NC}"
+        return 1
+    fi
+    local resolved_base
+    resolved_base=$(realpath "$base_dir" 2>/dev/null || echo "$base_dir")
+    local abs_path
+    abs_path=$(realpath "$schema_file" 2>/dev/null || echo "")
+    if [[ -z "$abs_path" || ( "$abs_path" != "$resolved_base" && "$abs_path" != "${resolved_base%/}/"* ) ]]; then
+        echo -e "${RED}Error: Custom schema file must be located within the project folder directory (${resolved_base}).${NC}"
+        return 1
+    fi
+    return 0
+}
+
+curl_auth_config() {
+    local token="${1//$'\r'/}"
+    token="${token//$'\n'/}"
+    token="${token//\\/}"
+    token="${token//\"/}"
+    printf 'header = "Authorization: Bearer %s"\n' "$token"
 }
 
 check_dependencies() {
@@ -176,11 +253,14 @@ configure_data_stores() {
                     if [[ -n "$GCS_NAME" && -n "$DISPLAY_NAME" ]]; then
                         CREATE_BUCKET="false"
                         echo -e "${YELLOW}GCS Bucket '${GCS_NAME}' already exists. It will NOT be created by Terraform.${NC}"
-                        
+                        GCS_INDEX=$(echo "$DISPLAY_NAME" | tr '[:upper:]' '[:lower:]' | sed -E 's/[^a-z0-9]+/-/g' | sed 's/^-//;s/-$//')
+                        if [[ -z "$GCS_INDEX" ]]; then
+                            GCS_INDEX="bucket-${#GCS_LIST[@]}"
+                        fi
+
                         read -p "Would you like to import this bucket into Terraform state to be managed? [y/N]: " IMPORT_GCS
                         if [[ "$IMPORT_GCS" =~ ^[Yy]$ ]]; then
                             CREATE_BUCKET="true"
-                            GCS_INDEX=$(echo "$DISPLAY_NAME" | tr '[:upper:]' '[:lower:]' | sed -E 's/[^a-z0-9]+/-/g' | sed 's/^-//;s/-$//')
                             cat <<EOF >> gemini-stage-0/import.tf
 import {
   to = google_storage_bucket.gemini_enterprise_gcs_bucket["${GCS_INDEX}"]
@@ -493,6 +573,44 @@ select_deployment_type() {
     return 0
 }
 
+ensure_greenfield_kms_key() {
+    local target_project="$1"
+    local keyring_location="$2"
+    local keyring_name="$3"
+    local key_name="$4"
+    local regime="${5:-FEDRAMP_HIGH}"
+
+    if ! gcloud kms keyrings describe "$keyring_name" --location="$keyring_location" --project="$target_project" &>/dev/null; then
+        echo "Creating KeyRing ${keyring_name} in ${keyring_location}..." >&2
+        gcloud kms keyrings create "$keyring_name" --location="$keyring_location" --project="$target_project" >&2 || return 1
+    else
+        echo "KeyRing ${keyring_name} already exists." >&2
+    fi
+
+    if ! gcloud kms keys describe "$key_name" --keyring="$keyring_name" --location="$keyring_location" --project="$target_project" &>/dev/null; then
+        local protection_level="hsm"
+        if [[ "$regime" == "FEDRAMP_MODERATE" ]]; then
+            protection_level="software"
+        fi
+        echo "Creating Key ${key_name} (${protection_level}, 90-day rotation)..." >&2
+        local next_rotation_time
+        next_rotation_time=$(python3 -c 'import datetime; print((datetime.datetime.now(datetime.timezone.utc) + datetime.timedelta(days=90)).strftime("%Y-%m-%dT%H:%M:%SZ"))')
+
+        gcloud kms keys create "$key_name" \
+            --keyring="$keyring_name" \
+            --location="$keyring_location" \
+            --purpose="encryption" \
+            --protection-level="${protection_level}" \
+            --rotation-period="7776000s" \
+            --next-rotation-time="$next_rotation_time" \
+            --project="$target_project" >&2 || return 1
+    else
+        echo "Key ${key_name} already exists." >&2
+    fi
+
+    echo "projects/${target_project}/locations/${keyring_location}/keyRings/${keyring_name}/cryptoKeys/${key_name}"
+}
+
 discover_infrastructure() {
     # Initialize variables
     ENVIRONMENT=""
@@ -502,6 +620,7 @@ discover_infrastructure() {
     CMEK_US_KEYRING=""
     CMEK_STATE_KEY=""
     CMEK_US_RESOURCES_KEY=""
+    CMEK_REGIONAL_ANALYTICS_KEY=""
 
     echo ""
     echo -e "${BLUE}--- Infrastructure Discovery ---${NC}"
@@ -551,6 +670,7 @@ discover_infrastructure() {
     else 
         # Greenfield
         read -p "Enter a prefix for your resources (<= 6 characters): " PREFIX
+        PREFIX=${PREFIX:-"g4g"}
     fi
 
     if [[ "$IS_BROWNFIELD" == "true" ]]; then
@@ -686,37 +806,47 @@ discover_infrastructure() {
             CMEK_US_KEYRING=""
         fi
 
-        # 5. Fallback for State Key (Regional) if US GCS Key not found
-        if [[ -z "$CMEK_STATE_KEY" ]]; then
-             # If state bucket exists, check what key protects it
-             if [[ -n "$STATE_BUCKET" ]]; then
-                  echo "Checking Terraform State Bucket encryption..."
-                  BUCKET_JSON=$(gcloud storage buckets describe "gs://${STATE_BUCKET}" --format="json" 2>/dev/null || echo "{}")
-                  BUCKET_KEY=$(echo "$BUCKET_JSON" | jq -r '.default_kms_key // .default_kms_key_name // .encryption.defaultKmsKeyName // empty')
-                  if [[ -n "$BUCKET_KEY" ]]; then
-                       CMEK_STATE_KEY="${BUCKET_KEY}"
-                       echo -e "Using Existing Terraform State Bucket Crypto Key: ${YELLOW}${CMEK_STATE_KEY}${NC}"
-                  fi
-             fi
-             
-             # If still no key, check Stage 3 regional keyring (<env>-<region>) first, then legacy
-             if [[ -z "$CMEK_STATE_KEY" ]]; then
-                 for CANDIDATE_REG_KR in "${ENVIRONMENT}-${REGION}" "${CAP_ENV}-${TENANT}-keyring" "${TENANT}-keyring"; do
-                     REGIONAL_KEYRING_ID="projects/${CMEK_PROJECT_ID}/locations/${REGION}/keyRings/${CANDIDATE_REG_KR}"
-                     echo "Checking Regional Keyring: ${REGIONAL_KEYRING_ID}..."
-                     if gcloud kms keyrings describe "${REGIONAL_KEYRING_ID}" &>/dev/null; then
-                         for CANDIDATE_KEY in "gcs" "default"; do
-                             REGIONAL_GCS_KEY="${REGIONAL_KEYRING_ID}/cryptoKeys/${CANDIDATE_KEY}"
-                             if gcloud kms keys describe "${REGIONAL_GCS_KEY}" &>/dev/null; then
-                                 CMEK_STATE_KEY="${REGIONAL_GCS_KEY}"
-                                 echo -e "Found Regional GCS Crypto Key: ${YELLOW}${CMEK_STATE_KEY}${NC}"
-                                 break 2
-                             fi
-                         done
-                     fi
-                 done
-             fi
+        # 5. Check State Bucket encryption first, then discover Regional Keyring keys
+        if [[ -z "$CMEK_STATE_KEY" && -n "$STATE_BUCKET" ]]; then
+            echo "Checking Terraform State Bucket encryption..."
+            BUCKET_JSON=$(gcloud storage buckets describe "gs://${STATE_BUCKET}" --format="json" 2>/dev/null || echo "{}")
+            BUCKET_KEY=$(echo "$BUCKET_JSON" | jq -r '.default_kms_key // .default_kms_key_name // .encryption.defaultKmsKeyName // empty')
+            if [[ -n "$BUCKET_KEY" ]]; then
+                CMEK_STATE_KEY="${BUCKET_KEY}"
+                echo -e "Using Existing Terraform State Bucket Crypto Key: ${YELLOW}${CMEK_STATE_KEY}${NC}"
+            fi
         fi
+
+        for CANDIDATE_REG_KR in "${ENVIRONMENT}-${REGION}" "${CAP_ENV}-${TENANT}-keyring" "${TENANT}-keyring"; do
+            REGIONAL_KEYRING_ID="projects/${CMEK_PROJECT_ID}/locations/${REGION}/keyRings/${CANDIDATE_REG_KR}"
+            if gcloud kms keyrings describe "${REGIONAL_KEYRING_ID}" &>/dev/null; then
+                if [[ -z "$CMEK_STATE_KEY" ]]; then
+                    for CANDIDATE_KEY in "gcs" "default"; do
+                        REGIONAL_GCS_KEY="${REGIONAL_KEYRING_ID}/cryptoKeys/${CANDIDATE_KEY}"
+                        if gcloud kms keys describe "${REGIONAL_GCS_KEY}" &>/dev/null; then
+                            CMEK_STATE_KEY="${REGIONAL_GCS_KEY}"
+                            echo -e "Found Regional GCS Crypto Key: ${YELLOW}${CMEK_STATE_KEY}${NC}"
+                            break
+                        fi
+                    done
+                fi
+
+                if [[ -z "$CMEK_REGIONAL_ANALYTICS_KEY" ]]; then
+                    for CANDIDATE_ANALYTICS_KEY in "artifact-registry" "analytics" "default"; do
+                        REGIONAL_ANALYTICS_CANDIDATE="${REGIONAL_KEYRING_ID}/cryptoKeys/${CANDIDATE_ANALYTICS_KEY}"
+                        if gcloud kms keys describe "${REGIONAL_ANALYTICS_CANDIDATE}" &>/dev/null; then
+                            CMEK_REGIONAL_ANALYTICS_KEY="${REGIONAL_ANALYTICS_CANDIDATE}"
+                            echo -e "Found Regional Analytics Crypto Key: ${GREEN}${CANDIDATE_ANALYTICS_KEY}${NC}"
+                            break
+                        fi
+                    done
+                fi
+
+                if [[ -n "$CMEK_STATE_KEY" && -n "$CMEK_REGIONAL_ANALYTICS_KEY" ]]; then
+                    break
+                fi
+            fi
+        done
 
         # Ensure correct outputs and allow operator override of discovered CMEK identifiers
         echo -e "Environment: ${YELLOW}${ENVIRONMENT}${NC}"
@@ -775,6 +905,7 @@ discover_infrastructure() {
         CMEK_STATE_KEY=""
         CMEK_US_KEYRING=""
         CMEK_US_RESOURCES_KEY=""
+        CMEK_REGIONAL_ANALYTICS_KEY=""
     fi
     return 0
 }
@@ -1116,8 +1247,30 @@ check_org_policies() {
     return 0
 }
 
+_is_managed_access_level() {
+    local managed_list="$1"
+    local tf_name="$2"
+    grep -qE "(^|\\.)(${tf_name})(\\[|\$)" <<<"$managed_list"
+}
+
+_get_acm_prefix() {
+    local raw="${1:-}"
+    raw="${raw:-g4g}"
+    raw="${raw//-/_}"
+    if [[ ! "$raw" =~ ^[a-zA-Z] ]]; then
+        raw="p_${raw}"
+    fi
+    printf '%s\n' "$raw"
+}
+
 configure_access_policies() {
-    
+    local acm_prefix=""
+    local acm_name_prefix=""
+    if stage0_declares_var "strict_device_access_levels"; then
+        acm_prefix=$(_get_acm_prefix "$PREFIX")
+        acm_name_prefix="${acm_prefix}_"
+    fi
+
     # Initialize Defaults
     CREATE_IP_BASED_ACCESS="true"
     CREATE_US_ACCESS="true"
@@ -1129,36 +1282,40 @@ configure_access_policies() {
     ENABLE_CEP_BOOL="false"
     
     # Existing Access Levels Check
-    echo "Checking for existing Access Levels in Policy ${ACCESS_POLICY_NUMBER}..."
+    if [[ -n "$acm_prefix" ]]; then
+        echo "Checking for existing Access Levels in Policy ${ACCESS_POLICY_NUMBER} (prefix: ${acm_prefix})..."
+    else
+        echo "Checking for existing Access Levels in Policy ${ACCESS_POLICY_NUMBER}..."
+    fi
     EXISTING_LEVELS=$(gcloud access-context-manager levels list --policy="${ACCESS_POLICY_NUMBER}" --format="value(name)" || echo "")
     
     # 1. IP Based Access
     echo ""
     echo -e "--- IP Based Access ---"
-    EXISTING_IP_ACCESS=$(echo "$EXISTING_LEVELS" | grep -E "(/|^)ip_based_access$" || true)
+    EXISTING_IP_ACCESS=$(echo "$EXISTING_LEVELS" | grep -E "(/|^)${acm_name_prefix}ip_based_access$" || true)
     
     if [[ -n "$EXISTING_IP_ACCESS" ]]; then
         # Check if managed by Terraform
-        if [[ "$MANAGED_ACCESS_LEVELS" == *"ip_based_access"* ]]; then
-             echo -e "${GREEN}Found existing MANAGED Access Level 'ip_based_access'. Preserving/Updating.${NC}"
+        if _is_managed_access_level "$MANAGED_ACCESS_LEVELS" "ip_based_access"; then
+             echo -e "${GREEN}Found existing MANAGED Access Level '${acm_name_prefix}ip_based_access'. Preserving/Updating.${NC}"
              CREATE_IP_BASED_ACCESS="true"
              # Still offer to add IPs
              read -p "Do you want to add additional IP ranges? (y/N): " ADD_IPS
         else
-             echo -e "${YELLOW}Access Level 'ip_based_access' already exists (Unmanaged).${NC}"
+             echo -e "${YELLOW}Access Level '${acm_name_prefix}ip_based_access' already exists (Unmanaged).${NC}"
              echo "Current Configuration:"
-             gcloud access-context-manager levels describe ip_based_access --policy="${ACCESS_POLICY_NUMBER}" --format="value(basic.conditions.ipSubnetworks)" 2>/dev/null || echo "Error fetching IPs"
+             gcloud access-context-manager levels describe "${acm_name_prefix}ip_based_access" --policy="${ACCESS_POLICY_NUMBER}" --format="value(basic.conditions.ipSubnetworks)" 2>/dev/null || echo "Error fetching IPs"
              
              read -p "Do you want to add additional IP ranges? (y/N): " ADD_IPS
              if [[ "$ADD_IPS" == "y" || "$ADD_IPS" == "Y" ]]; then
                  CREATE_IP_BASED_ACCESS="true"
              else
-                 echo "Skipping update of 'ip_based_access'."
+                 echo "Skipping update of '${acm_name_prefix}ip_based_access'."
                  CREATE_IP_BASED_ACCESS="false"
              fi
         fi
     else
-        echo "Access Level 'ip_based_access' does not exist."
+        echo "Access Level '${acm_name_prefix}ip_based_access' does not exist."
         CREATE_IP_BASED_ACCESS="true"
     fi
     
@@ -1191,12 +1348,12 @@ configure_access_policies() {
     # 2. US Region Access
     echo ""
     echo -e "--- US Region Access ---"
-    if echo "$EXISTING_LEVELS" | grep -qE "(/|^)us$"; then
-        if [[ "$MANAGED_ACCESS_LEVELS" == *"us"* ]]; then
-             echo -e "${GREEN}Found existing MANAGED Access Level 'us'. Preserving.${NC}"
+    if echo "$EXISTING_LEVELS" | grep -qE "(/|^)${acm_name_prefix}us$"; then
+        if _is_managed_access_level "$MANAGED_ACCESS_LEVELS" "us"; then
+             echo -e "${GREEN}Found existing MANAGED Access Level '${acm_name_prefix}us'. Preserving.${NC}"
              CREATE_US_ACCESS="true"
         else
-             echo -e "${YELLOW}Access Level 'us' already exists (Unmanaged). Skipping.${NC}"
+             echo -e "${YELLOW}Access Level '${acm_name_prefix}us' already exists (Unmanaged). Skipping.${NC}"
              CREATE_US_ACCESS="false"
         fi
     else
@@ -1211,9 +1368,9 @@ configure_access_policies() {
     # 3. Time Based Access
     echo ""
     echo -e "--- Time Based Access ---"
-    if echo "$EXISTING_LEVELS" | grep -qE "(/|^)time$"; then
-        if [[ "$MANAGED_ACCESS_LEVELS" == *"time"* ]]; then
-             echo -e "${GREEN}Found existing MANAGED Access Level 'time'. Preserving.${NC}"
+    if echo "$EXISTING_LEVELS" | grep -qE "(/|^)${acm_name_prefix}time$"; then
+        if _is_managed_access_level "$MANAGED_ACCESS_LEVELS" "time"; then
+             echo -e "${GREEN}Found existing MANAGED Access Level '${acm_name_prefix}time'. Preserving.${NC}"
              CREATE_TIME_ACCESS="true"
              if [[ -f "gemini-stage-0/terraform.tfvars" ]]; then
                  ACCESS_START_DAY=$(grep '^access_start_day' gemini-stage-0/terraform.tfvars | cut -d'=' -f2 | tr -d ' "' || true)
@@ -1223,7 +1380,7 @@ configure_access_policies() {
                  ACCESS_TIME_ZONE=$(grep '^access_time_zone' gemini-stage-0/terraform.tfvars | cut -d'=' -f2 | tr -d ' "' || true)
              fi
         else
-             echo -e "${YELLOW}Access Level 'time' already exists (Unmanaged). Skipping.${NC}"
+             echo -e "${YELLOW}Access Level '${acm_name_prefix}time' already exists (Unmanaged). Skipping.${NC}"
              CREATE_TIME_ACCESS="false"
         fi
     else
@@ -1238,7 +1395,7 @@ configure_access_policies() {
             ACCESS_END_DAY=${ACCESS_END_DAY:-5}
             read -p "Enter Start Hour in ${ACCESS_TIME_ZONE} (0-23) [7]: " ACCESS_START_HOUR
             ACCESS_START_HOUR=${ACCESS_START_HOUR:-7}
-            read -p "Enter End Hour in ${ACCESS_TIME_ZONE} (0-23) [21]: " ACCESS_END_HOUR
+            read -p "Enter End Hour in ${ACCESS_TIME_ZONE}, the last hour access stays open (0-23) [21]: " ACCESS_END_HOUR
             ACCESS_END_HOUR=${ACCESS_END_HOUR:-21}
         else
             CREATE_TIME_ACCESS="false"
@@ -1248,15 +1405,15 @@ configure_access_policies() {
     # 4. Expiration Access
     echo ""
     echo -e "--- Expiration Access ---"
-    if echo "$EXISTING_LEVELS" | grep -qE "(/|^)expire$"; then
-        if [[ "$MANAGED_ACCESS_LEVELS" == *"expire"* ]]; then
-             echo -e "${GREEN}Found existing MANAGED Access Level 'expire'. Preserving.${NC}"
+    if echo "$EXISTING_LEVELS" | grep -qE "(/|^)${acm_name_prefix}expire$"; then
+        if _is_managed_access_level "$MANAGED_ACCESS_LEVELS" "expire"; then
+             echo -e "${GREEN}Found existing MANAGED Access Level '${acm_name_prefix}expire'. Preserving.${NC}"
              CREATE_EXPIRE_ACCESS="true"
              if [[ -f "gemini-stage-0/terraform.tfvars" ]]; then
                  ACCESS_EXPIRATION_TIMESTAMP=$(grep '^access_expiration_timestamp' gemini-stage-0/terraform.tfvars | cut -d'=' -f2 | tr -d ' "' || true)
              fi
         else
-             echo -e "${YELLOW}Access Level 'expire' already exists (Unmanaged). Skipping.${NC}"
+             echo -e "${YELLOW}Access Level '${acm_name_prefix}expire' already exists (Unmanaged). Skipping.${NC}"
              CREATE_EXPIRE_ACCESS="false"
         fi
     else
@@ -1287,8 +1444,8 @@ configure_access_policies() {
     echo -e "--- Device Policy Access Levels (Lenient / Moderate / Strict) ---"
     
     # Lenient Device
-    if echo "$EXISTING_LEVELS" | grep -qE "(/|^)lenient_device$"; then
-        if [[ "$MANAGED_ACCESS_LEVELS" == *"lenient_device"* ]]; then
+    if echo "$EXISTING_LEVELS" | grep -qE "(/|^)${acm_name_prefix}lenient_device$"; then
+        if _is_managed_access_level "$MANAGED_ACCESS_LEVELS" "lenient_device"; then
              CREATE_LENIENT_DEVICE_ACCESS="true"
         else
              CREATE_LENIENT_DEVICE_ACCESS="false"
@@ -1302,8 +1459,8 @@ configure_access_policies() {
     fi
     
     # Moderate Device
-    if echo "$EXISTING_LEVELS" | grep -qE "(/|^)moderate_device$"; then
-        if [[ "$MANAGED_ACCESS_LEVELS" == *"moderate_device"* ]]; then
+    if echo "$EXISTING_LEVELS" | grep -qE "(/|^)${acm_name_prefix}moderate_device$"; then
+        if _is_managed_access_level "$MANAGED_ACCESS_LEVELS" "moderate_device"; then
              CREATE_MODERATE_DEVICE_ACCESS="true"
         else
              CREATE_MODERATE_DEVICE_ACCESS="false"
@@ -1317,8 +1474,8 @@ configure_access_policies() {
     fi
     
     # Strict Device
-    if echo "$EXISTING_LEVELS" | grep -qE "(/|^)strict_device$"; then
-        if [[ "$MANAGED_ACCESS_LEVELS" == *"strict_device"* ]]; then
+    if echo "$EXISTING_LEVELS" | grep -qE "(/|^)${acm_name_prefix}strict_device$"; then
+        if _is_managed_access_level "$MANAGED_ACCESS_LEVELS" "strict_device"; then
              CREATE_STRICT_DEVICE_ACCESS="true"
         else
              CREATE_STRICT_DEVICE_ACCESS="false"
@@ -1328,6 +1485,12 @@ configure_access_policies() {
             CREATE_STRICT_DEVICE_ACCESS="true"
         else
             CREATE_STRICT_DEVICE_ACCESS="false"
+        fi
+    fi
+
+    if [[ "$CREATE_LENIENT_DEVICE_ACCESS" == "false" && "$CREATE_MODERATE_DEVICE_ACCESS" == "false" && "$CREATE_STRICT_DEVICE_ACCESS" == "false" ]]; then
+        if [[ -f "${STAGE_1_DIR}/load_balancer.tf" ]] && grep -q 'iap_admin_access_level' "${STAGE_1_DIR}/load_balancer.tf"; then
+            echo -e "${YELLOW}No ACM conditions or CEP device policy selected; IAP will authorize IAM group members without Access Level restrictions.${NC}"
         fi
     fi
 
@@ -1449,14 +1612,15 @@ prompt_gemini_apps() {
             ENABLE_AGENT_SHARING_FLAG="false"
         fi
 
-        echo ""
-        echo -e "${YELLOW}Agent Sharing without Admin Approval Feature:${NC}"
-        echo -e "${YELLOW}When enabled, users on your team can share and use agents without admin approval when using the Gemini Enterprise app.${NC}"
-        read -p "Would you like to enable 'Agent Sharing without Admin Approval'? [y/N]: " ENABLE_AGENT_SHARING_NO_APPROVAL
-        if [[ "$ENABLE_AGENT_SHARING_NO_APPROVAL" =~ ^[Yy]$ ]]; then
-            ENABLE_AGENT_SHARING_NO_APPROVAL_FLAG="true"
-        else
-            ENABLE_AGENT_SHARING_NO_APPROVAL_FLAG="false"
+        ENABLE_AGENT_SHARING_NO_APPROVAL_FLAG="false"
+        if [[ "$ENABLE_AGENT_SHARING_FLAG" == "true" ]]; then
+            echo ""
+            echo -e "${YELLOW}Agent Sharing without Admin Approval Feature:${NC}"
+            echo -e "${YELLOW}When enabled, users on your team can share and use agents without admin approval when using the Gemini Enterprise app.${NC}"
+            read -p "Would you like to enable 'Agent Sharing without Admin Approval'? [y/N]: " ENABLE_AGENT_SHARING_NO_APPROVAL
+            if [[ "$ENABLE_AGENT_SHARING_NO_APPROVAL" =~ ^[Yy]$ ]]; then
+                ENABLE_AGENT_SHARING_NO_APPROVAL_FLAG="true"
+            fi
         fi
 
         ENABLE_MODEL_ARMOR_FLAG="false"
@@ -1544,7 +1708,7 @@ configure_stage_0() {
             
             if [[ -n "$BUCKET_NAME" ]]; then
                 # Ensure the tfvars file is updated with the sanitized bucket name
-                sed -i '' "s/terraform_state_bucket *= *\".*\"/terraform_state_bucket = \"${BUCKET_NAME}\"/" terraform.tfvars 2>/dev/null || sed -i "s/terraform_state_bucket *= *\".*\"/terraform_state_bucket = \"${BUCKET_NAME}\"/" terraform.tfvars
+                update_tfvar_string terraform.tfvars "terraform_state_bucket" "${BUCKET_NAME}"
                 
                 if terraform init -migrate-state -backend-config="bucket=${BUCKET_NAME}" -backend-config="prefix=terraform/state/stage-0" &>/dev/null; then
                      if terraform state list | grep -q "google_kms_key_ring.created"; then
@@ -1552,12 +1716,12 @@ configure_stage_0() {
                          # Update tfvars to clear us_keyring_name
                          # Use strict matching or regex to avoid partial matches
                          # Assuming standard format: us_keyring_name = "..."
-                         sed -i '' 's/us_keyring_name *= *".*"/us_keyring_name = ""/' terraform.tfvars 2>/dev/null || sed -i 's/us_keyring_name *= *".*"/us_keyring_name = ""/' terraform.tfvars
+                         update_tfvar_string terraform.tfvars "us_keyring_name" ""
                      fi
                      
                      if terraform state list | grep -q "google_kms_crypto_key.gemini_enterprise"; then
                          echo -e "${YELLOW}gemini-enterprise Key found in Terraform State. Updating existing config to use managed resource.${NC}"
-                         sed -i '' 's/kms_key_id *= *".*"/kms_key_id = ""/' terraform.tfvars 2>/dev/null || sed -i 's/kms_key_id *= *".*"/kms_key_id = ""/' terraform.tfvars
+                         update_tfvar_string terraform.tfvars "kms_key_id" ""
                      fi
                      
                      if terraform state list | grep -q "google_access_context_manager_access_level"; then
@@ -1567,11 +1731,11 @@ configure_stage_0() {
             fi
             
             if [[ -n "$ENVIRONMENT" ]]; then
-                sed -i '' "s/environment *= *\".*\"/environment = \"${ENVIRONMENT}\"/" terraform.tfvars 2>/dev/null || sed -i "s/environment *= *\".*\"/environment = \"${ENVIRONMENT}\"/" terraform.tfvars
+                update_tfvar_string terraform.tfvars "environment" "${ENVIRONMENT}"
             fi
             
             if [[ -n "$PREFIX" ]]; then
-                sed -i '' "s/prefix *= *\".*\"/prefix = \"${PREFIX}\"/" terraform.tfvars 2>/dev/null || sed -i "s/prefix *= *\".*\"/prefix = \"${PREFIX}\"/" terraform.tfvars
+                update_tfvar_string terraform.tfvars "prefix" "${PREFIX}"
             fi
             
             cd ..
@@ -1643,15 +1807,24 @@ configure_stage_0() {
         return
     fi
 
-    # Enable APIs based on compliance regime
+    # Enable APIs based on compliance regime (omit certificatemanager for IL4/IL5)
+    REQUIRED_PROJECT_APIS=(
+        "discoveryengine.googleapis.com"
+        "cloudidentity.googleapis.com"
+        "aiplatform.googleapis.com"
+    )
+    if [[ "$COMPLIANCE_REGIME" != "IL4" && "$COMPLIANCE_REGIME" != "IL5" ]]; then
+        REQUIRED_PROJECT_APIS+=("certificatemanager.googleapis.com")
+    fi
+
     if [[ "$COMPLIANCE_REGIME" == "IL5" ]]; then
         echo ""
         echo -e "${RED}WARNING: Discovery Engine API is not currently included in the Assured Workloads Service Usage Allowlist Org Policy for IL5.${NC}"
         echo -e "${RED}Gemini for Government can only be used by creating an exception and adding discoveryengine.googleapis.com to the allowlist.${NC}"
-        read -p "Do you want to attempt to enable the required APIs (Discovery Engine, Cert Manager, Cloud Identity, AI Platform)? [y/N]: " ENABLE_APIS_NOW
+        read -p "Do you want to attempt to enable the required APIs (Discovery Engine, Cloud Identity, AI Platform)? [y/N]: " ENABLE_APIS_NOW
         if [[ "$ENABLE_APIS_NOW" =~ ^[Yy]$ ]]; then
             echo "Attempting to enable APIs..."
-            if ! gcloud services enable discoveryengine.googleapis.com certificatemanager.googleapis.com cloudidentity.googleapis.com aiplatform.googleapis.com --project "${PROJECT_ID}"; then
+            if ! gcloud services enable "${REQUIRED_PROJECT_APIS[@]}" --project "${PROJECT_ID}"; then
                 echo -e "${RED}WARNING: Failed to enable one or more requested APIs.${NC}"
                 echo -e "${RED}This is expected if the APIs are not in your allowlist and you have not created an exception.${NC}"
             fi
@@ -1659,8 +1832,12 @@ configure_stage_0() {
             echo -e "${YELLOW}Skipping API enablement. You may need to enable them manually after configuring exceptions.${NC}"
         fi
     else
-        echo -e "${GREEN}Enabling Discovery Engine, Certificate Manager, Cloud Identity, and AI Platform APIs automatically...${NC}"
-        if ! gcloud services enable discoveryengine.googleapis.com certificatemanager.googleapis.com cloudidentity.googleapis.com aiplatform.googleapis.com --project "${PROJECT_ID}"; then
+        if [[ "$COMPLIANCE_REGIME" == "IL4" ]]; then
+            echo -e "${GREEN}Enabling Discovery Engine, Cloud Identity, and AI Platform APIs automatically (skipping Certificate Manager for IL4)...${NC}"
+        else
+            echo -e "${GREEN}Enabling Discovery Engine, Certificate Manager, Cloud Identity, and AI Platform APIs automatically...${NC}"
+        fi
+        if ! gcloud services enable "${REQUIRED_PROJECT_APIS[@]}" --project "${PROJECT_ID}"; then
             echo -e "${RED}WARNING: Failed to enable one or more requested APIs.${NC}"
             echo -e "${RED}Please ensure you have permissions to enable these APIs or they are allowed by your Org Policy.${NC}"
         fi
@@ -1896,7 +2073,9 @@ configure_stage_0() {
             POOL_SEL=${POOL_SEL:-1}
             
             # Extract selected pool name (full resource name)
-            ACL_POOL_NAME=$(echo "$POOLS_JSON" | jq -r ".[$((POOL_SEL-1))].name")
+            if ! ACL_POOL_NAME=$(select_from_json_array "$POOLS_JSON" "$POOL_SEL" "name"); then
+                ACL_POOL_NAME=""
+            fi
         fi
         
         if [[ -z "$ACL_POOL_NAME" ]]; then
@@ -1920,8 +2099,11 @@ configure_stage_0() {
             PROV_SEL=${PROV_SEL:-1}
             
             # Extract selected provider ID (last part of name)
-            FULL_PROV_NAME=$(echo "$PROVIDERS_JSON" | jq -r ".[$((PROV_SEL-1))].name")
-            ACL_PROVIDER_ID=$(basename "$FULL_PROV_NAME")
+            if FULL_PROV_NAME=$(select_from_json_array "$PROVIDERS_JSON" "$PROV_SEL" "name") && [[ -n "$FULL_PROV_NAME" ]]; then
+                ACL_PROVIDER_ID=$(basename "$FULL_PROV_NAME")
+            else
+                ACL_PROVIDER_ID=""
+            fi
         fi
         
         if [[ -z "$ACL_PROVIDER_ID" ]]; then
@@ -2022,10 +2204,11 @@ configure_stage_0() {
         
         local CACHE_RESPONSE
         CACHE_RESPONSE=$(curl -s -w "\n%{http_code}" -X PATCH \
-            -H "Authorization: Bearer ${ACCESS_TOKEN}" \
+            -K - \
             -H "Content-Type: application/json" \
             -d "${CACHE_PAYLOAD}" \
-            "${CACHE_CONFIG_URL}")
+            "${CACHE_CONFIG_URL}" \
+            <<<"$(curl_auth_config "${ACCESS_TOKEN}")")
             
         local CACHE_HTTP_CODE=$(echo "$CACHE_RESPONSE" | tail -n 1)
         if [[ "$CACHE_HTTP_CODE" == "200" || "$CACHE_HTTP_CODE" == "204" ]]; then
@@ -2278,9 +2461,10 @@ configure_stage_0() {
         
             # --- Check if already registered ---
             echo "Checking if CMEK key is already registered..."
-            _CONFIG_RESPONSE=$(curl -s -w "\n%{http_code}" -H "Authorization: Bearer ${_ACCESS_TOKEN}" \
+            _CONFIG_RESPONSE=$(curl -s -w "\n%{http_code}" -K - \
                 -H "x-goog-user-project: ${PROJECT_ID}" \
-                "https://us-discoveryengine.googleapis.com/v1/projects/${PROJECT_ID}/locations/us/cmekConfigs/default_cmek_config")
+                "https://us-discoveryengine.googleapis.com/v1/projects/${PROJECT_ID}/locations/us/cmekConfigs/default_cmek_config" \
+                <<<"$(curl_auth_config "${_ACCESS_TOKEN}")")
                 
             _OP_HTTP_CODE=$(echo "$_CONFIG_RESPONSE" | tail -n1)
             _OP_BODY=$(echo "$_CONFIG_RESPONSE" | sed '$d')
@@ -2312,11 +2496,12 @@ configure_stage_0() {
             if [[ "$_PROCEED_WITH_PATCH" == "true" ]]; then
                 echo "Sending registration request..."
                 _API_RESPONSE=$(curl -s -w "\n%{http_code}" -X PATCH \
-                    -H "Authorization: Bearer ${_ACCESS_TOKEN}" \
+                    -K - \
                     -H "Content-Type: application/json" \
                     -H "x-goog-user-project: ${PROJECT_ID}" \
                     "https://us-discoveryengine.googleapis.com/v1/projects/${PROJECT_ID}/locations/us/cmekConfigs/default_cmek_config?set_default=true" \
-                    -d "{\"kmsKey\": \"${CMEK_US_RESOURCES_KEY}\"}")
+                    -d "{\"kmsKey\": \"${CMEK_US_RESOURCES_KEY}\"}" \
+                    <<<"$(curl_auth_config "${_ACCESS_TOKEN}")")
                     
                 _PATCH_HTTP_CODE=$(echo "$_API_RESPONSE" | tail -n1)
                 _PATCH_BODY=$(echo "$_API_RESPONSE" | sed '$d')
@@ -2331,9 +2516,10 @@ configure_stage_0() {
                         echo -e "${YELLOW}Polling for completion (this may take a few minutes)...${NC}"
                         
                         while true; do
-                            _OP_RESPONSE=$(curl -s -H "Authorization: Bearer ${_ACCESS_TOKEN}" \
+                            _OP_RESPONSE=$(curl -s -K - \
                                 -H "x-goog-user-project: ${PROJECT_ID}" \
-                                "https://us-discoveryengine.googleapis.com/v1/${_OPERATION_ID}")
+                                "https://us-discoveryengine.googleapis.com/v1/${_OPERATION_ID}" \
+                                <<<"$(curl_auth_config "${_ACCESS_TOKEN}")")
                             
                             _IS_DONE=$(echo "$_OP_RESPONSE" | jq -r .done 2>/dev/null || echo "false")
                             _HAS_ERROR=$(echo "$_OP_RESPONSE" | jq -r .error 2>/dev/null || echo "")
@@ -2348,9 +2534,10 @@ configure_stage_0() {
                                 
                                 # Verify ACTIVE state
                                 echo "Verifying CMEK config state..."
-                                _VERIFY_RESPONSE=$(curl -s -H "Authorization: Bearer ${_ACCESS_TOKEN}" \
+                                _VERIFY_RESPONSE=$(curl -s -K - \
                                     -H "x-goog-user-project: ${PROJECT_ID}" \
-                                    "https://us-discoveryengine.googleapis.com/v1/projects/${PROJECT_ID}/locations/us/cmekConfigs/default_cmek_config")
+                                    "https://us-discoveryengine.googleapis.com/v1/projects/${PROJECT_ID}/locations/us/cmekConfigs/default_cmek_config" \
+                                    <<<"$(curl_auth_config "${_ACCESS_TOKEN}")")
                                 
                                 _STATE=$(echo "$_VERIFY_RESPONSE" | jq -r .state 2>/dev/null || echo "")
                                 if [[ "$_STATE" != "ACTIVE" ]]; then
@@ -2415,6 +2602,10 @@ configure_stage_0() {
     read -p "Would you like to enable analytics for Gemini Enterprise (via Discovery Engine Audit Logs)? [y/N]: " ENABLE_ANALYTICS
     if [[ "$ENABLE_ANALYTICS" =~ ^[Yy]$ ]]; then
         ENABLE_ANALYTICS_FLAG="true"
+        if [[ "$IS_BROWNFIELD" == "true" || "$IS_CUSTOM" == "true" ]]; then
+            read -p "Enter Regional Analytics/Artifact Registry KMS Key ID (optional) [${CMEK_REGIONAL_ANALYTICS_KEY}]: " INPUT_ANALYTICS_KEY
+            CMEK_REGIONAL_ANALYTICS_KEY=${INPUT_ANALYTICS_KEY:-$CMEK_REGIONAL_ANALYTICS_KEY}
+        fi
     else
         ENABLE_ANALYTICS_FLAG="false"
     fi
@@ -2445,43 +2636,20 @@ configure_stage_0() {
 
     # Greenfield: Create KeyRing and Key if needed
     if [[ "$IS_BROWNFIELD" == "false" && "$IS_CUSTOM" == "false" && -z "$KMS_KEY_ID" ]]; then
-        echo "Greenfield Deployment: Checking/Creating KMS KeyRing and Key..."
-        KEYRING_NAME="gemini-enterprise-keyring"
-        KEY_NAME="state-key"
-        KEYRING_LOCATION="us"
-
-        # Check/Create KeyRing
-        if ! gcloud kms keyrings describe "$KEYRING_NAME" --location="$KEYRING_LOCATION" --project="$PROJECT_ID" &>/dev/null; then
-            echo "Creating KeyRing ${KEYRING_NAME} in ${KEYRING_LOCATION}..."
-            gcloud kms keyrings create "$KEYRING_NAME" --location="$KEYRING_LOCATION" --project="$PROJECT_ID"
-        else
-            echo "KeyRing ${KEYRING_NAME} already exists."
+        echo "Greenfield Deployment: Checking/Creating US KMS KeyRing and Key..."
+        if ! KMS_KEY_ID=$(ensure_greenfield_kms_key "$PROJECT_ID" "us" "gemini-enterprise-keyring" "state-key" "$COMPLIANCE_REGIME"); then
+            echo -e "${RED}Error: Failed to create or verify Greenfield US KMS key.${NC}"
+            return 1
         fi
-
-        # Check/Create Key
-        if ! gcloud kms keys describe "$KEY_NAME" --keyring="$KEYRING_NAME" --location="$KEYRING_LOCATION" --project="$PROJECT_ID" &>/dev/null; then
-            _GF_PROTECTION_LEVEL="hsm"
-            if [[ "$COMPLIANCE_REGIME" == "FEDRAMP_MODERATE" ]]; then
-                _GF_PROTECTION_LEVEL="software"
-            fi
-            echo "Creating Key ${KEY_NAME} (${_GF_PROTECTION_LEVEL}, 90-day rotation)..."
-            # Calculate next rotation time (90 days from now) using Python for portability
-            NEXT_ROTATION_TIME=$(python3 -c 'import datetime; print((datetime.datetime.utcnow() + datetime.timedelta(days=90)).strftime("%Y-%m-%dT%H:%M:%SZ"))')
-            
-            gcloud kms keys create "$KEY_NAME" \
-                --keyring="$KEYRING_NAME" \
-                --location="$KEYRING_LOCATION" \
-                --purpose="encryption" \
-                --protection-level="${_GF_PROTECTION_LEVEL}" \
-                --rotation-period="7776000s" \
-                --next-rotation-time="$NEXT_ROTATION_TIME" \
-                --project="$PROJECT_ID"
-        else
-            echo "Key ${KEY_NAME} already exists."
-        fi
-        
-        KMS_KEY_ID="projects/${PROJECT_ID}/locations/${KEYRING_LOCATION}/keyRings/${KEYRING_NAME}/cryptoKeys/${KEY_NAME}"
         echo -e "Using KMS Key: ${YELLOW}${KMS_KEY_ID}${NC}"
+    fi
+    if [[ "$ENABLE_ANALYTICS_FLAG" == "true" && "$IS_BROWNFIELD" == "false" && "$IS_CUSTOM" == "false" && -z "$CMEK_REGIONAL_ANALYTICS_KEY" ]] && stage0_declares_var "analytics_kms_key_id"; then
+        echo "Greenfield Deployment: Checking/Creating Regional Analytics KMS KeyRing and Key..."
+        if ! CMEK_REGIONAL_ANALYTICS_KEY=$(ensure_greenfield_kms_key "$PROJECT_ID" "$REGION" "gemini-enterprise-keyring-${REGION}" "analytics-key" "$COMPLIANCE_REGIME"); then
+            echo -e "${RED}Error: Failed to create or verify Greenfield Regional Analytics KMS key.${NC}"
+            return 1
+        fi
+        echo -e "Using Regional Analytics KMS Key: ${YELLOW}${CMEK_REGIONAL_ANALYTICS_KEY}${NC}"
     fi
 
     # Initialize Terraform early to check state
@@ -2554,6 +2722,13 @@ create_data_stores          = ${CREATE_DS_BOOL}
 enable_analytics            = ${ENABLE_ANALYTICS_FLAG}
 EOF
 
+    if stage0_declares_var "analytics_kms_key_id"; then
+        echo 'analytics_kms_key_id        = ""' >> gemini-stage-0/terraform.tfvars
+        if [[ -n "$CMEK_REGIONAL_ANALYTICS_KEY" ]]; then
+            update_tfvar_string gemini-stage-0/terraform.tfvars "analytics_kms_key_id" "${CMEK_REGIONAL_ANALYTICS_KEY}"
+        fi
+    fi
+
     
     # Add example data stores
     echo "enable_data_store_cmek = ${ENABLE_DS_CMEK}" >> gemini-stage-0/terraform.tfvars
@@ -2568,29 +2743,40 @@ EOF
     # Construct Access Level Lists
     LENIENT_LIST=()
     MODERATE_LIST=()
-    
+    STRICT_LIST=()
+
+    ACM_NAME_PREFIX=""
+    if stage0_declares_var "strict_device_access_levels"; then
+        ACM_PREFIX=$(_get_acm_prefix "$PREFIX")
+        ACM_NAME_PREFIX="${ACM_PREFIX}_"
+    fi
     PREFIX_PATH="accessPolicies/${ACCESS_POLICY_NUMBER}/accessLevels"
     
     if [[ "$CREATE_US_ACCESS" == "true" ]]; then
-        LENIENT_LIST+=("\"${PREFIX_PATH}/us\"")
-        MODERATE_LIST+=("\"${PREFIX_PATH}/us\"")
+        LENIENT_LIST+=("\"${PREFIX_PATH}/${ACM_NAME_PREFIX}us\"")
+        MODERATE_LIST+=("\"${PREFIX_PATH}/${ACM_NAME_PREFIX}us\"")
+        STRICT_LIST+=("\"${PREFIX_PATH}/${ACM_NAME_PREFIX}us\"")
     fi
     
     if [[ "$CREATE_IP_BASED_ACCESS" == "true" ]]; then
-         LENIENT_LIST+=("\"${PREFIX_PATH}/ip_based_access\"")
-         MODERATE_LIST+=("\"${PREFIX_PATH}/ip_based_access\"")
+         LENIENT_LIST+=("\"${PREFIX_PATH}/${ACM_NAME_PREFIX}ip_based_access\"")
+         MODERATE_LIST+=("\"${PREFIX_PATH}/${ACM_NAME_PREFIX}ip_based_access\"")
+         STRICT_LIST+=("\"${PREFIX_PATH}/${ACM_NAME_PREFIX}ip_based_access\"")
     fi
     
     if [[ "$CREATE_TIME_ACCESS" == "true" ]]; then
-        MODERATE_LIST+=("\"${PREFIX_PATH}/time\"")
+        MODERATE_LIST+=("\"${PREFIX_PATH}/${ACM_NAME_PREFIX}time\"")
+        STRICT_LIST+=("\"${PREFIX_PATH}/${ACM_NAME_PREFIX}time\"")
     fi
     
     if [[ "$CREATE_EXPIRE_ACCESS" == "true" ]]; then
-        MODERATE_LIST+=("\"${PREFIX_PATH}/expire\"")
+        MODERATE_LIST+=("\"${PREFIX_PATH}/${ACM_NAME_PREFIX}expire\"")
+        STRICT_LIST+=("\"${PREFIX_PATH}/${ACM_NAME_PREFIX}expire\"")
     fi
     
     LENIENT_STR="[$(IFS=,; echo "${LENIENT_LIST[*]}")]"
     MODERATE_STR="[$(IFS=,; echo "${MODERATE_LIST[*]}")]"
+    STRICT_STR="[$(IFS=,; echo "${STRICT_LIST[*]}")]"
 
     # Add Access Policy Creation Flags
     cat >> gemini-stage-0/terraform.tfvars <<EOF
@@ -2605,6 +2791,9 @@ enable_chrome_enterprise_premium = ${ENABLE_CEP_BOOL}
 lenient_device_access_levels    = ${LENIENT_STR}
 moderate_device_access_levels   = ${MODERATE_STR}
 EOF
+    if stage0_declares_var "strict_device_access_levels"; then
+        echo "strict_device_access_levels     = ${STRICT_STR}" >> gemini-stage-0/terraform.tfvars
+    fi
     
     # Add Time variables if set
     if [[ -n "$ACCESS_START_DAY" ]]; then
@@ -2648,34 +2837,30 @@ EOF
     return 0
 }
 
-deploy_stage_0() {
-    echo ""
-    echo -e "${BLUE}--- Deploying Stage 0 ---${NC}"
-    
-    cd gemini-stage-0
-    rm -f backend.tf
-    rm -rf .terraform
-    
-    echo "Initializing Terraform..."
-    if ! terraform init -migrate-state -backend-config="bucket=${BUCKET_NAME}" -backend-config="prefix=terraform/state/stage-0"; then
-        echo -e "${RED}Terraform Init failed! Please try resolving the error and running the Step again.${NC}"
-        cd ..
-        pause
-        return 1
-    fi
-    
-    echo ""
-    echo "Applying Terraform..."
-    if ! terraform apply -var-file="terraform.tfvars"; then
-        echo -e "${RED}Terraform Apply failed! Please try resolving the error and running the Step again.${NC}"
-        cd ..
-        pause
-        return 1
-    fi
-    
-    # Post-Deployment: Configure Observability (Audit Logs) and Default Assistants for Gemini Apps
+apply_gemini_app_post_deploy_patches() {
+    # Expects working directory to be gemini-stage-0 (after terraform apply).
     echo ""
     echo "Configuring logging and assistant compliance settings for Gemini applications..."
+    local PROJECT_ID_LOCAL="${PROJECT_ID:-}"
+    local REGIME_LOCAL="${COMPLIANCE_REGIME:-}"
+    if [[ -z "$PROJECT_ID_LOCAL" ]]; then
+        if ! PROJECT_ID_LOCAL=$(terraform output -raw main_project_id 2>/dev/null); then
+            PROJECT_ID_LOCAL=""
+        fi
+    fi
+    if [[ -z "$REGIME_LOCAL" ]]; then
+        if ! REGIME_LOCAL=$(terraform output -raw compliance_regime 2>/dev/null); then
+            REGIME_LOCAL=""
+        fi
+    fi
+    if [[ -z "$REGIME_LOCAL" && -f "terraform.tfvars" ]]; then
+        REGIME_LOCAL=$(sed 's/#.*//' terraform.tfvars | grep -E '^[[:space:]]*compliance_regime[[:space:]]*=' | tail -n1 | cut -d'=' -f2- | tr -d '[:space:]"' || echo "")
+    fi
+    if [[ -z "$PROJECT_ID_LOCAL" ]]; then
+        echo -e "${RED}Warning: Could not determine main_project_id for post-deploy compliance PATCHes.${NC}"
+        return 1
+    fi
+
     AUDIT_LOGS_MAP=$(terraform output -json gemini_apps_audit_logs 2>/dev/null || echo "{}")
     MODEL_ARMOR_MAP=$(terraform output -json gemini_apps_model_armor 2>/dev/null || echo "{}")
     MODEL_ARMOR_TEMPLATE_NAME=$(terraform output -raw model_armor_template_name 2>/dev/null || echo "")
@@ -2693,11 +2878,12 @@ deploy_stage_0() {
                     OBS_Payload='{"observabilityConfig": {"observabilityEnabled": false, "sensitiveLoggingEnabled": false}}'
                 fi
                 OBS_RESPONSE=$(curl -s -w "\n%{http_code}" -X PATCH \
-                    -H "Authorization: Bearer ${ACCESS_TOKEN}" \
+                    -K - \
                     -H "Content-Type: application/json" \
-                    -H "X-Goog-User-Project: ${PROJECT_ID}" \
-                    "https://us-discoveryengine.googleapis.com/v1alpha/projects/${PROJECT_ID}/locations/us/collections/default_collection/engines/${ENG_ID}?updateMask=observabilityConfig" \
-                    -d "${OBS_Payload}")
+                    -H "X-Goog-User-Project: ${PROJECT_ID_LOCAL}" \
+                    "https://us-discoveryengine.googleapis.com/v1alpha/projects/${PROJECT_ID_LOCAL}/locations/us/collections/default_collection/engines/${ENG_ID}?updateMask=observabilityConfig" \
+                    -d "${OBS_Payload}" \
+                    <<<"$(curl_auth_config "${ACCESS_TOKEN}")")
                 OBS_HTTP_CODE=$(echo "$OBS_RESPONSE" | tail -n1)
                 OBS_BODY=$(echo "$OBS_RESPONSE" | sed '$d')
                 if [[ "$OBS_HTTP_CODE" != "200" ]]; then
@@ -2710,9 +2896,28 @@ deploy_stage_0() {
                     fi
                 fi
 
-                # B. Configure Default Assistant Compliance
+                # B. Disable Private and Cloud Knowledge Graph for FedRAMP High, IL4, and IL5
+                if [[ "$REGIME_LOCAL" == "FEDRAMP_HIGH" || "$REGIME_LOCAL" == "IL4" || "$REGIME_LOCAL" == "IL5" ]]; then
+                    echo "Disabling Private and Cloud Knowledge Graph for Engine: ${ENG_ID} (${REGIME_LOCAL})..."
+                    KG_PAYLOAD='{"knowledgeGraphConfig": {"enablePrivateKnowledgeGraph": false, "enableCloudKnowledgeGraph": false}}'
+                    KG_RESPONSE=$(curl -s -w "\n%{http_code}" -X PATCH \
+                        -K - \
+                        -H "Content-Type: application/json" \
+                        -H "X-Goog-User-Project: ${PROJECT_ID_LOCAL}" \
+                        "https://us-discoveryengine.googleapis.com/v1alpha/projects/${PROJECT_ID_LOCAL}/locations/us/collections/default_collection/engines/${ENG_ID}?updateMask=knowledgeGraphConfig" \
+                        -d "${KG_PAYLOAD}" \
+                        <<<"$(curl_auth_config "${ACCESS_TOKEN}")")
+                    KG_HTTP_CODE=$(echo "$KG_RESPONSE" | tail -n1)
+                    KG_BODY=$(echo "$KG_RESPONSE" | sed '$d')
+                    if [[ "$KG_HTTP_CODE" != "200" ]]; then
+                        echo -e "${RED}Warning: Failed to update knowledgeGraphConfig for Engine ${ENG_ID} (HTTP ${KG_HTTP_CODE}):${NC}"
+                        echo "$KG_BODY"
+                    fi
+                fi
+
+                # C. Configure Default Assistant Compliance
                 echo "Applying compliance settings to default assistant for Engine: ${ENG_ID}..."
-                if [[ -n "$COMPLIANCE_REGIME" && "$COMPLIANCE_REGIME" != "NONE" ]]; then
+                if [[ -n "$REGIME_LOCAL" && "$REGIME_LOCAL" != "NONE" ]]; then
                      BASE_JSON='{
   "displayName": "Default Assistant",
   "webGroundingType": "WEB_GROUNDING_TYPE_ENTERPRISE_WEB_SEARCH",
@@ -2742,11 +2947,12 @@ deploy_stage_0() {
                 fi
 
                 ASST_RESPONSE=$(curl -s -w "\n%{http_code}" -X PATCH \
-                    -H "Authorization: Bearer ${ACCESS_TOKEN}" \
+                    -K - \
                     -H "Content-Type: application/json" \
-                    -H "X-Goog-User-Project: ${PROJECT_ID}" \
-                    "https://us-discoveryengine.googleapis.com/v1alpha/projects/${PROJECT_ID}/locations/us/collections/default_collection/engines/${ENG_ID}/assistants/default_assistant?updateMask=${MASK}" \
-                    -d "${ASSISTANT_BODY}")
+                    -H "X-Goog-User-Project: ${PROJECT_ID_LOCAL}" \
+                    "https://us-discoveryengine.googleapis.com/v1alpha/projects/${PROJECT_ID_LOCAL}/locations/us/collections/default_collection/engines/${ENG_ID}/assistants/default_assistant?updateMask=${MASK}" \
+                    -d "${ASSISTANT_BODY}" \
+                    <<<"$(curl_auth_config "${ACCESS_TOKEN}")")
                 ASST_HTTP_CODE=$(echo "$ASST_RESPONSE" | tail -n1)
                 ASST_BODY=$(echo "$ASST_RESPONSE" | sed '$d')
                 if [[ "$ASST_HTTP_CODE" != "200" ]]; then
@@ -2756,6 +2962,35 @@ deploy_stage_0() {
             fi
         done < <(echo "$AUDIT_LOGS_MAP" | jq -r --argjson ma "$MODEL_ARMOR_MAP" 'to_entries[] | "\(.key)\t\(.value)\t\(($ma[.key]) // false)"')
     fi
+}
+
+deploy_stage_0() {
+    echo ""
+    echo -e "${BLUE}--- Deploying Stage 0 ---${NC}"
+    
+    cd gemini-stage-0
+    rm -f backend.tf
+    rm -rf .terraform
+    
+    echo "Initializing Terraform..."
+    if ! terraform init -migrate-state -backend-config="bucket=${BUCKET_NAME}" -backend-config="prefix=terraform/state/stage-0"; then
+        echo -e "${RED}Terraform Init failed! Please try resolving the error and running the Step again.${NC}"
+        cd ..
+        pause
+        return 1
+    fi
+    
+    echo ""
+    echo "Applying Terraform..."
+    if ! terraform apply -var-file="terraform.tfvars"; then
+        echo -e "${RED}Terraform Apply failed! Please try resolving the error and running the Step again.${NC}"
+        cd ..
+        pause
+        return 1
+    fi
+    
+    # Post-Deployment: Configure Observability (Audit Logs) and Default Assistants for Gemini Apps
+    apply_gemini_app_post_deploy_patches
 
     GEMINI_IP=$(terraform output -raw gemini_enterprise_ip 2>/dev/null || echo "N/A")
     CMEK_KEY_ID=$(terraform output -raw cmek_key_id 2>/dev/null || echo "")
@@ -2773,11 +3008,12 @@ deploy_stage_0() {
                 ACCESS_TOKEN=$(gcloud auth print-access-token)
                 
                 API_RESPONSE=$(curl -s -w "\n%{http_code}" -X PATCH \
-                    -H "Authorization: Bearer ${ACCESS_TOKEN}" \
+                    -K - \
                     -H "Content-Type: application/json" \
                     -H "x-goog-user-project: ${PROJECT_ID}" \
                     "https://us-discoveryengine.googleapis.com/v1/projects/${PROJECT_ID}/locations/us/cmekConfigs/default_cmek_config?set_default=true" \
-                    -d "{\"kmsKey\": \"${CMEK_KEY_ID}\"}")
+                    -d "{\"kmsKey\": \"${CMEK_KEY_ID}\"}" \
+                    <<<"$(curl_auth_config "${ACCESS_TOKEN}")")
                     
                 HTTP_CODE=$(echo "$API_RESPONSE" | tail -n1)
                 BODY=$(echo "$API_RESPONSE" | sed '$d')
@@ -2817,7 +3053,7 @@ deploy_stage_0() {
     echo -e "${YELLOW}IMPORTANT NEXT STEPS:${NC}"
     
     if [[ "$DEPLOY_TYPE" != "none" ]]; then
-        echo -e "1. Setup DNS A Record that points the desired Gemini Enterprise subdomain (i.e. gemini.yourdomain.com) to the provisioned Load Balancer IP address (${GEMINI_IP})."
+        echo -e "1. Setup DNS A Record that points the desired Gemini Enterprise subdomain (i.e. gemini.example.com) to the provisioned Load Balancer IP address (${GEMINI_IP})."
         if [[ "$CERT_CHOICE" == "google_managed" ]]; then
             DNS_RECORDS=$(terraform -chdir=gemini-stage-0 output -json dns_auth_records 2>/dev/null)
             DNS_NAME=$(echo "$DNS_RECORDS" | jq -r '.[0].name // empty')
@@ -2930,14 +3166,16 @@ configure_gemini_apps() {
          pause
          return 1
     fi
-    
+
+    apply_gemini_app_post_deploy_patches
+
     cd ..
     
     echo -e "${GREEN}Gemini Enterprise Applications configured and deployed successfully.${NC}"
 
     echo ""
     echo -e "${YELLOW}IMPORTANT NEXT STEPS:${NC}"
-    echo -e "1. Setup DNS A Record that points the desired Gemini Enterprise subdomain (i.e. gemini.yourdomain.com) to the provisioned Load Balancer IP address (${GEMINI_IP})."
+    echo -e "1. Setup DNS A Record that points the desired Gemini Enterprise subdomain (i.e. gemini.example.com) to the provisioned Load Balancer IP address (${GEMINI_IP})."
     echo -e "2. Prepare a valid SSL Certificate (.crt/.pem and private .key) for your domain so Stage 1 can provision it via Terraform (or pre-upload one via ${YELLOW}Helper Functions > Upload SSL Certificate${NC})."
     echo -e "3. From the Main Menu select ${BLUE}Step 2 - Configure & Deploy Load Balancer / Access Policies (gemini-stage-1)${NC}."
     pause
@@ -3238,29 +3476,10 @@ import_documents_helper() {
         if [[ "$USE_EXISTING" != "y" && "$USE_EXISTING" != "Y" ]]; then
             echo ""
             read -p "Enter the path to your custom JSON schema file: " CUSTOM_SCHEMA_FILE
-            
-            # 1. Check if the file exists and is a regular file
-            if [[ ! -f "$CUSTOM_SCHEMA_FILE" ]]; then
-                echo -e "${RED}Error: File '$CUSTOM_SCHEMA_FILE' not found or is not a regular file.${NC}"
-                pause
-                return 1
-            fi
 
-            # 2. Prevent explicit path traversal strings
-            if [[ "$CUSTOM_SCHEMA_FILE" == *"../"* || "$CUSTOM_SCHEMA_FILE" == *".." ]]; then
-                echo -e "${RED}Error: Invalid file path. Path traversal sequences ('../') are not allowed.${NC}"
+            if ! validate_schema_file_path "$CUSTOM_SCHEMA_FILE"; then
                 pause
                 return 1
-            fi
-            
-            # 3. Restrict execution to only files inside the project working directory
-            BASE_DIR=$(pwd)
-            ABS_PATH=$(realpath "$CUSTOM_SCHEMA_FILE" 2>/dev/null || echo "")
-            
-            if [[ -z "$ABS_PATH" || "$ABS_PATH" != "$BASE_DIR"* ]]; then
-                 echo -e "${RED}Error: Custom schema file must be located within the project folder directory (${BASE_DIR}).${NC}"
-                 pause
-                 return 1
             fi
         fi
         
@@ -3371,11 +3590,12 @@ EOF
         PATCH_BODY=$(jq -n --argjson schema "$DE_SCHEMA_JSON" '{structSchema: $schema}')
         
         SCHEMA_RESPONSE=$(curl -s -X PATCH \
-            -H "Authorization: Bearer ${ACCESS_TOKEN}" \
+            -K - \
             -H "x-goog-user-project: ${PROJECT_ID}" \
             -H "Content-Type: application/json" \
             -d "$PATCH_BODY" \
-            "${SCHEMA_URL}")
+            "${SCHEMA_URL}" \
+            <<<"$(curl_auth_config "${ACCESS_TOKEN}")")
             
         if echo "$SCHEMA_RESPONSE" | grep -q "\"error\""; then
              echo -e "${RED}Error patching schema:${NC}"
@@ -3400,11 +3620,12 @@ EOF
         fi
         
         IMPORT_RESPONSE=$(curl -s -X POST \
-            -H "Authorization: Bearer ${ACCESS_TOKEN}" \
+            -K - \
             -H "x-goog-user-project: ${PROJECT_ID}" \
             -H "Content-Type: application/json" \
             -d "$IMPORT_BODY" \
-            "${IMPORT_URL}")
+            "${IMPORT_URL}" \
+            <<<"$(curl_auth_config "${ACCESS_TOKEN}")")
             
         if echo "$IMPORT_RESPONSE" | grep -q "\"error\""; then
              echo -e "${RED}Error starting import:${NC}"
@@ -3748,7 +3969,11 @@ deploy_analytics_dashboard() {
     local state_project_id=$(echo "$STATE_CONTENT" | jq -r '.outputs.main_project_id.value // empty')
     local state_dataset_id=$(echo "$STATE_CONTENT" | jq -r '.outputs.analytics_dataset_id.value // empty')
     local state_sa_email=$(echo "$STATE_CONTENT" | jq -r '.outputs.analytics_sa_email.value // empty')
+    local state_build_sa_email state_build_bucket_name state_region
+    state_build_sa_email=$(echo "$STATE_CONTENT" | jq -r '.outputs.analytics_build_sa_email.value // empty')
+    state_build_bucket_name=$(echo "$STATE_CONTENT" | jq -r '.outputs.analytics_build_bucket_name.value // empty')
     local state_repo_name=$(echo "$STATE_CONTENT" | jq -r '.outputs.analytics_repo_name.value // empty')
+    state_region=$(echo "$STATE_CONTENT" | jq -r '.outputs.region.value // empty')
     
     # Fallback or prompt
     if [[ -z "$state_project_id" ]]; then
@@ -3776,7 +4001,7 @@ deploy_analytics_dashboard() {
     local script_dir="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
     
     # Determine Region for AR and Cloud Run
-    local region="${REGION:-us-central1}"
+    local region="${state_region:-${REGION:-us-central1}}"
     
     # Fallback for repo name if not in state
     if [[ -z "$state_repo_name" ]]; then
@@ -3807,12 +4032,34 @@ deploy_analytics_dashboard() {
         docker build -t "$image_name" "$script_dir/analytics"
         docker push "$image_name"
     else
-        echo "Falling back to Cloud Build (US region)..."
-        
-        gcloud builds submit "$script_dir/analytics" \
-            --tag "$image_name" \
-            --project "$state_project_id" \
+        echo "Falling back to Cloud Build (${region})..."
+        local build_cmd=(
+            gcloud builds submit "$script_dir/analytics"
+            --tag "$image_name"
+            --project "$state_project_id"
             --region "$region"
+        )
+        if [[ -n "$state_build_sa_email" ]]; then
+            build_cmd+=(
+                --service-account="projects/${state_project_id}/serviceAccounts/${state_build_sa_email}"
+            )
+            if [[ -n "$state_build_bucket_name" ]]; then
+                build_cmd+=(
+                    --gcs-source-staging-dir="gs://${state_build_bucket_name}/source"
+                    --gcs-log-dir="gs://${state_build_bucket_name}/logs"
+                )
+            else
+                build_cmd+=(
+                    --default-buckets-behavior=regional-user-owned-bucket
+                )
+            fi
+        elif [[ -n "$state_build_bucket_name" ]]; then
+            build_cmd+=(
+                --gcs-source-staging-dir="gs://${state_build_bucket_name}/source"
+                --gcs-log-dir="gs://${state_build_bucket_name}/logs"
+            )
+        fi
+        "${build_cmd[@]}"
     fi
     
     # Deploy to Cloud Run
@@ -3930,17 +4177,27 @@ connect_analytics_dashboard() {
     echo "Checking Bastion VM..."
     if ! gcloud compute instances describe "$vm_name" --project="$state_project_id" --zone="$zone" &>/dev/null; then
         echo -e "${YELLOW}Bastion VM not found.${NC}"
-        
+
+        local use_shared_vpc network_project_id shared_vpc_network_name shared_vpc_subnet_name
+        use_shared_vpc=$(echo "$STATE_CONTENT" | jq -r '.outputs.use_shared_vpc.value // false')
+        network_project_id=$(echo "$STATE_CONTENT" | jq -r '.outputs.network_project_id.value // empty')
+        shared_vpc_network_name=$(echo "$STATE_CONTENT" | jq -r '.outputs.shared_vpc_network_name.value // empty')
+        shared_vpc_subnet_name=$(echo "$STATE_CONTENT" | jq -r '.outputs.shared_vpc_subnet_name.value // empty')
+
         local network_name="${prefix}-vpc"
         local subnet_name="${prefix}-vpc-subnet"
-        
+        if [[ "$use_shared_vpc" == "true" && -n "$network_project_id" && -n "$shared_vpc_network_name" && -n "$shared_vpc_subnet_name" ]]; then
+            network_name="projects/${network_project_id}/global/networks/${shared_vpc_network_name}"
+            subnet_name="projects/${network_project_id}/regions/${region}/subnetworks/${shared_vpc_subnet_name}"
+        fi
+
         echo -e "Inferred Network: ${YELLOW}$network_name${NC}"
         echo -e "Inferred Subnet: ${YELLOW}$subnet_name${NC}"
         
         read -p "Are these network details correct? [Y/n]: " NET_CONFIRM
         if [[ "$NET_CONFIRM" =~ ^[Nn]$ ]]; then
-            read -p "Enter VPC Network Name: " network_name
-            read -p "Enter Subnet Name: " subnet_name
+            read -p "Enter VPC Network Name (or projects/<host>/global/networks/<name>): " network_name
+            read -p "Enter Subnet Name (or projects/<host>/regions/<region>/subnetworks/<name>): " subnet_name
         fi
         
         echo ""
@@ -3966,7 +4223,7 @@ connect_analytics_dashboard() {
         local startup_script="#!/bin/bash
 apt-get update
 apt-get install -y google-cloud-cli-cloud-run-proxy
-gcloud run services proxy gemini-analytics-dashboard --project=${state_project_id} --region=${region} --port=8080 > /var/log/cloud-run-proxy.log 2>&1 &"
+nohup gcloud run services proxy gemini-analytics-dashboard --project=${state_project_id} --region=${region} --port=8080 > /var/log/cloud-run-proxy.log 2>&1 </dev/null &"
 
         echo "Creating Bastion VM..."
         gcloud compute instances create "$vm_name" \
@@ -3993,7 +4250,7 @@ gcloud run services proxy gemini-analytics-dashboard --project=${state_project_i
         
         # Ensure proxy is running (in case VM was restarted)
         echo "Ensuring proxy is running on VM..."
-        gcloud compute ssh "$vm_name" --project="$state_project_id" --zone="$zone" --tunnel-through-iap --command="pgrep -f 'gcloud run services proxy' || (sudo apt-get update && sudo apt-get install -y google-cloud-cli-cloud-run-proxy && gcloud run services proxy gemini-analytics-dashboard --project=${state_project_id} --region=${region} --port=8080 > /var/log/cloud-run-proxy.log 2>&1 &)" --quiet
+        gcloud compute ssh "$vm_name" --project="$state_project_id" --zone="$zone" --tunnel-through-iap --command="pgrep -x cloud-run-proxy >/dev/null || (sudo apt-get update && sudo apt-get install -y google-cloud-cli-cloud-run-proxy && nohup gcloud run services proxy gemini-analytics-dashboard --project=${state_project_id} --region=${region} --port=8080 > \"\${HOME:-/tmp}/cloud-run-proxy.log\" 2>&1 </dev/null &)" --quiet
     fi
     
     echo -e "${GREEN}Starting SSH Tunnel...${NC}"
@@ -4073,7 +4330,7 @@ configure_stage_1() {
         if [[ "$REUSE_CONFIG" != "n" && "$REUSE_CONFIG" != "N" ]]; then
             # Ensure stage_0_state_bucket is updated with sanitary BUCKET_NAME
             if [[ -n "$BUCKET_NAME" ]]; then
-                sed -i '' "s/stage_0_state_bucket *= *\".*\"/stage_0_state_bucket = \"${BUCKET_NAME}\"/" gemini-stage-1/terraform.tfvars 2>/dev/null || sed -i "s/stage_0_state_bucket *= *\".*\"/stage_0_state_bucket = \"${BUCKET_NAME}\"/" gemini-stage-1/terraform.tfvars
+                update_tfvar_string gemini-stage-1/terraform.tfvars "stage_0_state_bucket" "${BUCKET_NAME}"
             fi
             return 0
         fi
@@ -4170,8 +4427,12 @@ configure_stage_1() {
                 read -p "Select an SSL Certificate [1]: " CERT_SEL
                 CERT_SEL=${CERT_SEL:-1}
                 
-                SSL_CERT_NAME=$(echo "$CERTS_JSON" | jq -r ".[$((CERT_SEL-1))].name")
-                echo -e "Selected Certificate: ${YELLOW}${SSL_CERT_NAME}${NC}"
+                if SSL_CERT_NAME=$(select_from_json_array "$CERTS_JSON" "$CERT_SEL" "name") && [[ -n "$SSL_CERT_NAME" ]]; then
+                    echo -e "Selected Certificate: ${YELLOW}${SSL_CERT_NAME}${NC}"
+                else
+                    echo -e "${YELLOW}Invalid selection. Switching to manual entry.${NC}"
+                    read -p "Enter SSL Certificate Name (must exist in GCP): " SSL_CERT_NAME
+                fi
             else
                 echo -e "${YELLOW}No SSL Certificates found in region ${REGION}.${NC}"
                 read -p "Enter SSL Certificate Name (must exist in GCP): " SSL_CERT_NAME
@@ -4345,13 +4606,15 @@ main_menu() {
 }
 # --- Entry Point ---
 
-check_dependencies
-if ! gcloud auth print-access-token &>/dev/null; then
-    echo "Starting authentication flow..."
-    gcloud auth login
+if [[ "${BASH_SOURCE[0]}" == "${0}" ]]; then
+    check_dependencies
+    if ! gcloud auth print-access-token &>/dev/null; then
+        echo "Starting authentication flow..."
+        gcloud auth login
+    fi
+    auth_and_project_setup
+    enable_apis
+    select_deployment_type
+    discover_infrastructure
+    main_menu
 fi
-auth_and_project_setup
-enable_apis
-select_deployment_type
-discover_infrastructure
-main_menu

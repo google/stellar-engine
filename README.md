@@ -10,7 +10,7 @@ This repository provides end-to-end blueprints and reusable Terraform modules fo
 - Deploy compliant workload architectures and network patterns from the reference [blueprints](./blueprints/).
 - Compose custom infrastructure from lean, single-purpose Terraform [modules](./modules/).
 
-Deployment and stage-linking scripts (`scripts/*.sh` and `fast/stage-links.sh`) require a POSIX-compliant shell environment such as Linux, macOS, Google Cloud Shell, or WSL2 on Windows. Native Windows shells, including PowerShell, Command Prompt, Git Bash, `MINGW64`, and Cygwin, are not supported due to POSIX path, symbolic link (`ln -s`), and line-ending requirements. See the [Deployment Prerequisites](./docs/prerequisites.md) and [Scripts README](./scripts/README.md) for setup details.
+Deployment and stage-linking scripts (`scripts/*.sh` and `fast/stage-links.sh`) require a POSIX-compliant shell environment such as Linux, macOS, Google Cloud Shell (non-IL regimes only; Cloud Shell must be disabled in IL2, IL4, and IL5 organizations per [Cloud Shell restrictions](./docs/security-best-practices.md#4-cloud-shell-restrictions)), or WSL2 on Windows. Native Windows shells, including PowerShell, Command Prompt, Git Bash, `MINGW64`, and Cygwin, are not supported due to POSIX path, symbolic link (`ln -s`), and line-ending requirements. See the [Deployment Prerequisites](./docs/prerequisites.md) and [Scripts README](./scripts/README.md) for setup details.
 
 ## 2. Target audience
 
@@ -43,7 +43,7 @@ Setting up a production-ready Google Cloud organization requires coordinated ide
 
 ## 6. Terraform modules
 
-The modules under `modules/` support rapid composition and remain simple enough to fork and audit in environments that restrict third-party dependencies. Modules ending in `-se` carry Stellar Engine extensions on top of upstream Cloud Foundation Fabric modules while preserving upstream sync compatibility. Follow this convention whenever you extend an upstream module.
+The modules under `modules/` support rapid composition and remain simple enough to fork and audit in environments that restrict third-party dependencies. Upstream Cloud Foundation Fabric modules are synced in place via three-way merge as documented in the [upstream sync guide](./docs/upstream-sync.md); legacy `-se` copies remain only where listed there rather than creating new `-se` module copies.
 
 Every module stays close to the underlying provider resources, manages IAM bindings alongside resource creation, supports multi-resource instantiation where appropriate, and avoids external command side effects.
 
@@ -53,7 +53,7 @@ The module catalog covers foundational identity, resource hierarchy, networking,
 
 ## 7. Workload blueprints
 
-Stellar Engine provides workload blueprints aligned with [FRM](https://github.com/google/stellar-engine/tree/main/blueprints/fedramp-moderate), [FRH](https://github.com/google/stellar-engine/tree/main/blueprints/fedramp-high), and [IL5](https://github.com/google/stellar-engine/tree/main/blueprints/il5) baselines. These blueprints range from full boundary architectures such as Cloud Native Access Point to focused service deployments that you can adapt to tenant workloads.
+Stellar Engine provides workload blueprints aligned with FRM (no blueprint family yet, tracked in [#192](https://github.com/google/stellar-engine/issues/192)), [FRH](https://github.com/google/stellar-engine/tree/main/blueprints/fedramp-high), and [IL5](https://github.com/google/stellar-engine/tree/main/blueprints/il5) baselines. These blueprints range from full boundary architectures such as Cloud Native Access Point to focused service deployments that you can adapt to tenant workloads.
 
 See each blueprint's `README.md` file for prerequisites, inputs, and deployment steps.
 

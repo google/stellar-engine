@@ -23,6 +23,7 @@ from stellar_engine import repo as repo_lib
 from stellar_engine.gcp import api
 from stellar_engine.preflight import checks
 from stellar_engine.preflight import result
+from stellar_engine.preflight import runner
 
 Status = result.Status
 
@@ -124,6 +125,27 @@ class TestIdentity:
         assert found["identity.adc"].status == Status.FAIL
         assert "application-default login" in remedy(found["identity.adc"])
         assert "identity.bootstrap_user" not in found
+
+    def test_adc_cloud_error_preserves_gcloud_identity(self, make_ctx, cloud):
+        cloud.principal = api.CloudError(
+            "A SOCKS proxy is configured, but PySocks is not installed."
+        )
+        results = checks.check_identity(make_ctx())
+        assert [item.check_id for item in results] == [
+            "identity.gcloud",
+            "identity.adc",
+        ]
+        found = by_id(results)
+        assert found["identity.gcloud"].status == Status.PASS
+        assert found["identity.adc"].status == Status.FAIL
+        assert "PySocks" in found["identity.adc"].detail
+        assert found["identity.adc"].remedy is None
+        assert found["identity.adc"].doc == checks.DOC_WORKSTATION
+
+        run_found = by_id(runner.run(make_ctx(), [checks.check_identity]))
+        assert "identity.error" not in run_found
+        assert run_found["identity.gcloud"].status == Status.PASS
+        assert run_found["identity.adc"].status == Status.FAIL
 
     def test_impersonation_warns(self, make_ctx):
         environ = {"GOOGLE_IMPERSONATE_SERVICE_ACCOUNT": "x@y.iam.com"}
@@ -249,6 +271,128 @@ class TestIamRoles:
     def test_skipped_without_org(self, make_ctx):
         found = statuses(checks.check_iam_roles(make_ctx()))
         assert found == {"iam.roles": Status.SKIP}
+
+
+class TestCustomRoles:
+    def test_all_valid_passes(self, make_ctx, repo):
+        found = by_id(checks.check_custom_roles(resolved(make_ctx)))
+        item = found["iam.custom_roles"]
+        assert item.status == Status.PASS
+        expected_count = len(repo.custom_roles(include_optional=True))
+        assert f"{expected_count} custom roles" in item.detail
+
+    def test_sod_custom_role_unsupported_permission_fails(
+        self, make_ctx, cloud, tmp_path
+    ):
+        sod_dir = tmp_path / "fast/stages-aw/0-bootstrap/data/custom-roles-sod"
+        sod_dir.mkdir(parents=True)
+        (sod_dir / "tenant_key_manager.yaml").write_text(
+            "name: tenantKeyManager\nincludedPermissions:\n"
+            "  - cloudkms.keyRings.get\n"
+            "  - cloudkms.keyRings.fakePermission\n",
+            encoding="utf-8",
+        )
+        cloud.org_testable = {"cloudkms.keyRings.get"}
+        ctx = resolved(make_ctx)
+        ctx.repo = repo_lib.Repo(tmp_path)
+        found = by_id(checks.check_custom_roles(ctx))
+        item = found["iam.custom_roles"]
+        assert item.status == Status.FAIL
+        assert "tenant_key_manager.yaml" in item.detail
+        assert "cloudkms.keyRings.fakePermission" in item.detail
+        assert "custom-roles-sod/*.yaml" in remedy(item)
+
+    def test_unsupported_permission_fails_with_filename(
+        self, make_ctx, cloud, tmp_path
+    ):
+        custom_dir = tmp_path / "fast/stages-aw/0-bootstrap/data/custom-roles"
+        custom_dir.mkdir(parents=True)
+        (custom_dir / "bad_role.yaml").write_text(
+            "name: badRole\nincludedPermissions:\n"
+            "  - storage.buckets.get\n"
+            "  - storage.buckets.typoPermission\n",
+            encoding="utf-8",
+        )
+        cloud.org_testable = {"storage.buckets.get"}
+        ctx = resolved(make_ctx)
+        ctx.repo = repo_lib.Repo(tmp_path)
+        found = by_id(checks.check_custom_roles(ctx))
+        item = found["iam.custom_roles"]
+        assert item.status == Status.FAIL
+        assert "bad_role.yaml" in item.detail
+        assert "storage.buckets.typoPermission" in item.detail
+        assert "storage.buckets.get" not in item.detail
+        assert "custom-roles/*.yaml" in remedy(item)
+
+    def test_missing_custom_roles_dir_passes(self, make_ctx, tmp_path):
+        ctx = resolved(make_ctx)
+        ctx.repo = repo_lib.Repo(tmp_path)
+        found = by_id(checks.check_custom_roles(ctx))
+        item = found["iam.custom_roles"]
+        assert item.status == Status.PASS
+        assert "No Stage 0 custom role definitions" in item.detail
+
+    def test_empty_custom_roles_dir_passes(self, make_ctx, tmp_path):
+        custom_dir = tmp_path / "fast/stages-aw/0-bootstrap/data/custom-roles"
+        custom_dir.mkdir(parents=True)
+        ctx = resolved(make_ctx)
+        ctx.repo = repo_lib.Repo(tmp_path)
+        found = by_id(checks.check_custom_roles(ctx))
+        assert found["iam.custom_roles"].status == Status.PASS
+
+    def test_invalid_yaml_fails_cleanly(self, make_ctx, tmp_path):
+        custom_dir = tmp_path / "fast/stages-aw/0-bootstrap/data/custom-roles"
+        custom_dir.mkdir(parents=True)
+        (custom_dir / "broken.yaml").write_text(
+            "includedPermissions: [unclosed\n", encoding="utf-8"
+        )
+        ctx = resolved(make_ctx)
+        ctx.repo = repo_lib.Repo(tmp_path)
+        found = by_id(checks.check_custom_roles(ctx))
+        item = found["iam.custom_roles"]
+        assert item.status == Status.FAIL
+        assert "broken.yaml" in item.detail
+
+    def test_skipped_without_org(self, make_ctx):
+        found = statuses(checks.check_custom_roles(make_ctx()))
+        assert found == {"iam.custom_roles": Status.SKIP}
+
+    def test_not_supported_in_custom_roles_fails(
+        self, make_ctx, cloud, tmp_path
+    ):
+        custom_dir = tmp_path / "fast/stages-aw/0-bootstrap/data/custom-roles"
+        custom_dir.mkdir(parents=True)
+        (custom_dir / "strict_role.yaml").write_text(
+            "name: strictRole\nincludedPermissions:\n"
+            "  - storage.buckets.get\n"
+            "  - iam.serviceAccounts.actAs\n",
+            encoding="utf-8",
+        )
+        # Testable on the org for predefined roles, but NOT_SUPPORTED in
+        # custom roles.
+        cloud.org_testable = {
+            "storage.buckets.get",
+            "iam.serviceAccounts.actAs",
+        }
+        cloud.org_custom_role_perms = {"storage.buckets.get"}
+        ctx = resolved(make_ctx)
+        ctx.repo = repo_lib.Repo(tmp_path)
+        found = by_id(checks.check_custom_roles(ctx))
+        item = found["iam.custom_roles"]
+        assert item.status == Status.FAIL
+        assert "strict_role.yaml" in item.detail
+        assert "iam.serviceAccounts.actAs" in item.detail
+        assert "storage.buckets.get" not in item.detail
+
+    def test_cloud_error_fails(self, make_ctx, cloud):
+        def broken(full_resource_name):
+            raise api.AccessDeniedError("iam denied")
+
+        cloud.custom_role_permissions = broken
+        found = by_id(checks.check_custom_roles(resolved(make_ctx)))
+        item = found["iam.custom_roles"]
+        assert item.status == Status.FAIL
+        assert "iam denied" in item.detail
 
 
 class TestBilling:
@@ -752,7 +896,9 @@ class TestProject:
         }
 
     def test_missing_monitoring_api(self, make_ctx, repo, cloud):
-        cloud.services = set(repo.required_apis())
+        cloud.services = set(repo.required_apis()) - {
+            "monitoring.googleapis.com"
+        }
         found = by_id(checks.check_project(make_ctx()))
         apis = found["project.apis"]
         assert apis.status == Status.FAIL
@@ -1162,6 +1308,22 @@ class TestSharedOrg:
         assert found["shared.resources"].status == Status.WARN
         for name in ("tagViewer", "custom.kmsRotation", "audit-logs"):
             assert name in detail
+
+    def test_existing_sod_roles_warn_only_when_opted_in(self, make_ctx, cloud):
+        sod_role_ids = (
+            "tagEditor",
+            "tenantKeyManager",
+            "tenantProjectAdmin",
+            "tenantReadOnly",
+        )
+        cloud.custom_roles = set(sod_role_ids)
+        found = by_id(checks.check_shared_org(resolved(make_ctx)))
+        assert found["shared.resources"].status == Status.PASS
+        ctx = resolved(make_ctx, enable_tenant_sod_roles=True)
+        item = by_id(checks.check_shared_org(ctx))["shared.resources"]
+        assert item.status == Status.WARN
+        for role_id in sod_role_ids:
+            assert f"custom role {role_id}" in item.detail
 
     def test_foreign_grants_on_authoritative_roles_warn(self, make_ctx, cloud):
         prefix_sa = (

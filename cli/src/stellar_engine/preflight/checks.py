@@ -48,8 +48,8 @@ DOC_FEATURES = "docs/prerequisites.md#organization-features-and-quotas"
 DOC_TROUBLESHOOTING = "docs/ddg.md#appendices"
 DDG_STAGE0 = "docs/ddg.md#stage-0---bootstrap"
 
-# DDG prerequisite that enableServices.sh does not cover yet.
-EXTRA_APIS = ("monitoring.googleapis.com",)
+# DDG prerequisites that enableServices.sh does not cover yet.
+EXTRA_APIS: tuple[str, ...] = ()
 BILLING_ADMIN_ROLE = "roles/billing.admin"
 # Lets Stage 0 create projects on a billing account whose IAM it does not
 # manage, which is what Billing Account User grants.
@@ -206,15 +206,26 @@ def check_identity(ctx):
     )
     try:
         ctx.principal = ctx.cloud.adc_principal()
-    except api.CredentialsError as error:
+    except (api.CredentialsError, api.CloudError) as error:
+        is_credentials_error = isinstance(error, api.CredentialsError)
+        detail = (
+            f"Application Default Credentials are not usable: {error}"
+            if is_credentials_error
+            else f"Application Default Credentials check failed: {error}"
+        )
+        remedy = (
+            "Run `gcloud auth application-default login`."
+            if is_credentials_error
+            else None
+        )
         results.append(
             CheckResult(
                 "identity.adc",
                 Category.IDENTITY,
                 "Application Default Credentials",
                 Status.FAIL,
-                f"Application Default Credentials are not usable: {error}",
-                remedy="Run `gcloud auth application-default login`.",
+                detail,
+                remedy=remedy,
                 doc=DOC_WORKSTATION,
             )
         )
@@ -599,6 +610,110 @@ def _role_results(ctx):
             item = _downgraded(item)
         results.append(item)
     return results
+
+
+def check_custom_roles(ctx):
+    """Validates Stage 0 custom IAM role YAML permissions against the org.
+
+    Each YAML file under `fast/stages-aw/0-bootstrap/data/custom-roles/` and
+    `data/custom-roles-sod/` declares `includedPermissions` that Stage 0
+    creates as organization custom roles. Checking every permission against
+    `queryTestablePermissions` catches unsupported or typoed permissions
+    before `terraform apply`.
+    """
+    check_id = "iam.custom_roles"
+    title = "Custom IAM role permissions"
+    if ctx.org is None:
+        return [_skip(check_id, Category.IAM, title, "--org")]
+    try:
+        roles = ctx.repo.custom_roles(include_optional=True)
+    except repo_lib.RepoError as error:
+        return [
+            CheckResult(
+                check_id,
+                Category.IAM,
+                title,
+                Status.FAIL,
+                str(error),
+                remedy=(
+                    "Fix the YAML syntax or `includedPermissions` list under "
+                    "fast/stages-aw/0-bootstrap/data/custom-roles/ or "
+                    "data/custom-roles-sod/."
+                ),
+                doc=DOC_IAM,
+            )
+        ]
+    if not roles:
+        return [
+            CheckResult(
+                check_id,
+                Category.IAM,
+                title,
+                Status.PASS,
+                "No Stage 0 custom role definitions found under "
+                "fast/stages-aw/0-bootstrap/data/custom-roles.",
+                doc=DOC_IAM,
+            )
+        ]
+    org_resource = (
+        f"//cloudresourcemanager.googleapis.com/organizations/{ctx.org.org_id}"
+    )
+    try:
+        supported = ctx.cloud.custom_role_permissions(org_resource)
+    except api.CloudError as error:
+        return [
+            CheckResult(
+                check_id,
+                Category.IAM,
+                title,
+                Status.FAIL,
+                f"Cannot query custom role permissions on organization "
+                f"{ctx.org.org_id}: {error}",
+                doc=DOC_IAM,
+            )
+        ]
+    invalid_by_file: list[tuple[str, list[str]]] = []
+    total_permissions = 0
+    for role in roles:
+        total_permissions += len(role.permissions)
+        unsupported = sorted(set(role.permissions) - supported)
+        if unsupported:
+            invalid_by_file.append((role.filename, unsupported))
+    if invalid_by_file:
+        details = "; ".join(
+            f"{filename}: {_listed(perms)}"
+            for filename, perms in invalid_by_file
+        )
+        return [
+            CheckResult(
+                check_id,
+                Category.IAM,
+                title,
+                Status.FAIL,
+                f"Unsupported permissions in custom role YAML files: "
+                f"{details}.",
+                remedy=(
+                    "Remove or fix the unsupported permissions in "
+                    "fast/stages-aw/0-bootstrap/data/custom-roles/*.yaml "
+                    "or data/custom-roles-sod/*.yaml before running "
+                    "terraform apply."
+                ),
+                doc=DOC_IAM,
+            )
+        ]
+    perm_noun = "permission" if total_permissions == 1 else "permissions"
+    return [
+        CheckResult(
+            check_id,
+            Category.IAM,
+            title,
+            Status.PASS,
+            f"All {total_permissions} {perm_noun} across "
+            f"{_count(roles, 'custom role')} are supported on organization "
+            f"{ctx.org.org_id}.",
+            doc=DOC_IAM,
+        )
+    ]
 
 
 def check_billing(ctx):
@@ -1097,7 +1212,7 @@ def check_project(ctx):
             doc=DOC_BOOTSTRAP,
         )
     ]
-    required = [*ctx.repo.required_apis(), *EXTRA_APIS]
+    required = list(dict.fromkeys([*ctx.repo.required_apis(), *EXTRA_APIS]))
     try:
         enabled = ctx.cloud.enabled_services(project)
     except api.CloudError as error:
@@ -1621,7 +1736,9 @@ def check_shared_org(ctx):
     try:
         existing = [
             f"custom role {role_id}"
-            for role_id in ctx.repo.custom_role_ids()
+            for role_id in ctx.repo.custom_role_ids(
+                include_optional=ctx.inputs.enable_tenant_sod_roles
+            )
             if ctx.cloud.custom_role_exists(org_id, role_id)
         ]
         existing += [
@@ -1804,7 +1921,8 @@ def check_manual(ctx):
         (
             "manual.quota",
             "Project quota",
-            "Confirm that the project quota allows at least 13 new projects.",
+            "Confirm that the project quota allows at least 10 + 6 * <tenants>"
+            " new projects (22 for the default two-tenant deployment).",
             DOC_FEATURES,
         ),
     )
@@ -1821,6 +1939,7 @@ ALL_CHECKS = (
     check_identity,
     check_organization,
     check_iam_roles,
+    check_custom_roles,
     check_billing,
     check_project,
     check_groups,

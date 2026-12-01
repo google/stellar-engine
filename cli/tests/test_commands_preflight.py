@@ -144,6 +144,26 @@ def test_billing_no_iam(cli_runner, fake_cloud):
     assert "iam.roles/billing.admin" not in checks_by_id
 
 
+@pytest.mark.parametrize(
+    ("extra_args", "enabled", "status"),
+    [
+        ((), False, "pass"),
+        (("--enable-tenant-sod-roles",), True, "warn"),
+    ],
+)
+def test_enable_tenant_sod_roles(
+    cli_runner, fake_cloud, extra_args, enabled, status
+):
+    fake_cloud.custom_roles = {"tenantReadOnly"}
+    args = [*BASE_ARGS, "--json", *extra_args]
+    document = json.loads(cli_runner.invoke(cli.app, args).stdout)
+    checks_by_id = {c["check_id"]: c for c in document["checks"]}
+    assert document["inputs"]["enable_tenant_sod_roles"] is enabled
+    resources = checks_by_id["shared.resources"]
+    assert resources["status"] == status
+    assert ("tenantReadOnly" in resources["detail"]) is enabled
+
+
 def test_service_account_with_bootstrap_user(cli_runner, fake_cloud):
     sa = "sa@example-project.iam.gserviceaccount.com"
     fake_cloud.principal = conftest.api.Principal(
@@ -203,3 +223,63 @@ def test_preflight_rejects_broken_answers(
     path.write_text("prefix: [unclosed\n")
     outcome = helpers.invoke(cli_runner, "preflight", "--json")
     assert outcome.exit_code == 2
+
+
+def test_preflight_transport_flag_and_env(cli_runner, fake_cloud, monkeypatch):
+    outcome = cli_runner.invoke(
+        cli.app, [*BASE_ARGS, "--transport", "rest", "--json"]
+    )
+    assert outcome.exit_code == 0, outcome.output
+    assert fake_cloud.transport == "rest"
+
+    monkeypatch.setenv("STELLAR_GCP_TRANSPORT", "rest")
+    outcome = cli_runner.invoke(cli.app, [*BASE_ARGS, "--json"])
+    assert outcome.exit_code == 0, outcome.output
+    assert fake_cloud.transport == "rest"
+
+    outcome = cli_runner.invoke(
+        cli.app, [*BASE_ARGS, "--transport", "grpc", "--json"]
+    )
+    assert outcome.exit_code == 0, outcome.output
+    assert fake_cloud.transport == "grpc"
+
+    monkeypatch.setenv("STELLAR_GCP_TRANSPORT", "   ")
+    outcome = cli_runner.invoke(cli.app, [*BASE_ARGS, "--json"])
+    assert outcome.exit_code == 0, outcome.output
+    assert fake_cloud.transport == "grpc"
+
+
+@pytest.mark.parametrize("value", ["invalid", ""])
+def test_preflight_invalid_transport_exits_2(cli_runner, fake_cloud, value):
+    outcome = cli_runner.invoke(
+        cli.app, [*BASE_ARGS, "--transport", value, "--json"]
+    )
+    assert outcome.exit_code == 2
+    assert "Invalid transport" in outcome.output
+
+
+def test_preflight_invalid_env_transport_exits_2(
+    cli_runner, fake_cloud, monkeypatch
+):
+    monkeypatch.setenv("STELLAR_GCP_TRANSPORT", "bogus")
+    outcome = cli_runner.invoke(cli.app, [*BASE_ARGS, "--json"])
+    assert outcome.exit_code == 2
+    assert "Invalid transport" in outcome.output
+
+
+def test_preflight_includes_custom_roles_check(cli_runner, fake_cloud):
+    outcome = cli_runner.invoke(cli.app, [*BASE_ARGS, "--json"])
+    assert outcome.exit_code == 0, outcome.output
+    checks_by_id = {
+        c["check_id"]: c for c in json.loads(outcome.stdout)["checks"]
+    }
+    assert checks_by_id["iam.custom_roles"]["status"] == "pass"
+
+    fake_cloud.org_testable = set()
+    failed = cli_runner.invoke(cli.app, [*BASE_ARGS, "--json"])
+    assert failed.exit_code == 1
+    checks_by_id = {
+        c["check_id"]: c for c in json.loads(failed.stdout)["checks"]
+    }
+    assert checks_by_id["iam.custom_roles"]["status"] == "fail"
+    assert "storage_viewer.yaml" in checks_by_id["iam.custom_roles"]["detail"]
