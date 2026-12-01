@@ -41,13 +41,20 @@ class TestBlueprintAndModuleValidations(unittest.TestCase):
         self.assertIn("google_project_service.sqladmin", pg_tf)
 
     def test_il5_blueprints_omit_container_scanning_by_default(self):
-        """Ensure IL5 blueprints omit containerscanning by default."""
+        """Ensure IL5 blueprints gate containerscanning behind opt-in vars."""
+        img_vars = (
+            REPO_ROOT / "blueprints/il5/image-factory/variables.tf"
+        ).read_text(encoding="utf-8")
+        self.assertIn('variable "enable_container_scanning"', img_vars)
         img_main = (
             REPO_ROOT / "blueprints/il5/image-factory/main.tf"
         ).read_text(encoding="utf-8")
-        self.assertNotIn("containerscanning.googleapis.com", img_main)
+        self.assertIn("var.enable_container_scanning", img_main)
         self.assertIn("oslogin.googleapis.com", img_main)
-        self.assertIn("enable_vulnerability_scanning = false", img_main)
+        self.assertIn(
+            "enable_vulnerability_scanning = var.enable_container_scanning",
+            img_main,
+        )
 
         ar_vars = (
             REPO_ROOT / "blueprints/il5/artifact-registry/variables.tf"

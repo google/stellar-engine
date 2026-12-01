@@ -337,6 +337,33 @@ run "plan_private_image_factory" {
   }
 }
 
+run "plan_enable_container_scanning" {
+  command = plan
+
+  variables {
+    enable_container_scanning = true
+  }
+
+  assert {
+    condition = (
+      length(google_project_service.apis) == 6
+      && contains(
+        keys(google_project_service.apis),
+        "containerscanning.googleapis.com",
+      )
+    )
+    error_message = "Expected opt-in enable_container_scanning to enable containerscanning.googleapis.com."
+  }
+
+  assert {
+    condition = (
+      module.builder-registry.repository.vulnerability_scanning_config[0].enablement_config
+      == "INHERITED"
+    )
+    error_message = "Expected vulnerability scanning INHERITED when enable_container_scanning is true."
+  }
+}
+
 run "plan_peered_network_project_id_and_ssh_firewall" {
   command = plan
 
