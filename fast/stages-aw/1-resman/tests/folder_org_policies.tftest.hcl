@@ -649,3 +649,66 @@ run "unexpected_factory_file_rejected" {
 
   expect_failures = [terraform_data.folder_org_policy_validation]
 }
+
+run "scalar_constraint_value_rejected" {
+  command = plan
+
+  providers = {
+    google              = google
+    google-beta         = google-beta
+    google.billing      = google.billing
+    google-beta.billing = google-beta.billing
+  }
+
+  variables {
+    factories_config = {
+      folder_org_policies = {
+        tenants = "tests/fixtures/folder-org-policies/scalar-constraint/tenants"
+      }
+    }
+  }
+
+  expect_failures = [terraform_data.folder_org_policy_validation]
+}
+
+run "null_rules_yaml_factory_rejected" {
+  command = plan
+
+  providers = {
+    google              = google
+    google-beta         = google-beta
+    google.billing      = google.billing
+    google-beta.billing = google-beta.billing
+  }
+
+  variables {
+    factories_config = {
+      folder_org_policies = {
+        tenants = "tests/fixtures/folder-org-policies/null-rules/tenants"
+      }
+    }
+  }
+
+  expect_failures = [terraform_data.folder_org_policy_validation]
+}
+
+run "malformed_managed_dry_run_key_rejected" {
+  command = plan
+
+  providers = {
+    google              = google
+    google-beta         = google-beta
+    google.billing      = google.billing
+    google-beta.billing = google-beta.billing
+  }
+
+  variables {
+    factories_config = {
+      folder_org_policies = {
+        tenants = "tests/fixtures/folder-org-policies/malformed-dry-run/tenants"
+      }
+    }
+  }
+
+  expect_failures = [terraform_data.folder_org_policy_validation]
+}

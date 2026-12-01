@@ -44,7 +44,7 @@ factories_config = {
 Attach workload packs such as `tenant-service-allowlist/`, `tenant-wif-guardrails/`, `vertex-ai-grounding/`, `gke-managed/`, or `compute-data-managed/` to Stage 1 environment and tenant folders through the opt-in `factories_config.folder_org_policies` factory in `fast/stages-aw/1-resman`, which passes one subdirectory per folder to the `modules/folder` org policy factory.
 
 1. Create a base directory per scope, such as `data/folder-org-policies/envs/` and `data/folder-org-policies/tenants/`, inside `fast/stages-aw/1-resman/`.
-2. Add one subdirectory per target folder: the lowercased `envs_folders` key (for example `prod/`) for environment folders, or the lowercased `<env>-<tenant>` key (for example `prod-app/`) for tenant folders.
+2. Add one subdirectory per target folder: the lowercased `envs_folders` key, such as `prod/`, for environment folders, or the lowercased `<env>-<tenant>` key, such as `prod-app/`, for tenant folders.
 3. Copy the desired `*_policy.yaml` pack files into each subdirectory and replace template placeholders.
 4. Point `factories_config.folder_org_policies` at the base directories in your Stage 1 `terraform.tfvars` file.
 
@@ -57,7 +57,21 @@ factories_config = {
 }
 ```
 
-Stage 1 fails the plan when a base path is empty or holds no `<folder-key>/*.yaml` file, when unexpected `*.yaml` or `*.yml` files sit outside `<folder-key>/*.yaml`, when a file fails YAML decoding or does not decode to a YAML mapping, when a subdirectory does not match an existing folder key, when a file or inline `tenants.<key>.org_policies` map sets one of the Assured Workloads internal regulatory constraints listed in [Quotas, scoping, and system limits](#4-quotas-scoping-and-system-limits) or `resourcemanager.accessBoundaries`, and when a `dry_run:` key targets a constraint that does not support dry-run mode. Include the Stage 0 prefix suffix on `custom.*` keys in Stage 1 YAML files when Stage 0 sets a non-empty `var.prefix`: Stage 0 appends the alphanumeric characters of `var.prefix` to `custom.*` constraint names via `modules/organization-se`, such as `custom.kmsRotationacme` for prefix `acme`, whereas Stage 1 `modules/folder` passes policy keys verbatim without appending a prefix. Read the [Stage 1 folder organization policies](../../stages-aw/1-resman/README.md#folder-organization-policies) section for inheritance and permission caveats.
+Stage 1 fails the plan in these cases so that a typo never silently skips a guardrail and no file overrides an Assured Workloads control:
+
+- A base path is empty or contains no `<folder-key>/*.yaml` file.
+- Any `*.yaml` or `*.yml` file sits outside `<folder-key>/*.yaml`, such as a top-level file, a nested subdirectory file, or a `.yml` file.
+- A factory file fails YAML parsing, contains only comments, decodes to a non-mapping value, sets a non-object constraint value, or sets a non-list `rules` attribute.
+- A subdirectory does not match an existing environment or `<env>-<tenant>` folder key.
+- A factory file or inline `tenants.<key>.org_policies` map sets an Assured Workloads internal regulatory constraint listed in [Quotas, scoping, and system limits](#4-quotas-scoping-and-system-limits) or `resourcemanager.accessBoundaries`.
+- A `dry_run:` key targets a constraint that does not support dry-run mode.
+
+Account for these Stage 1 behaviors before enabling folder factories:
+
+- Stage 0 appends the alphanumeric characters of a non-empty `var.prefix` to `custom.*` constraint names via `modules/organization-se`, such as `custom.kmsRotationacme` for prefix `acme`, whereas Stage 1 `modules/folder` passes policy keys verbatim without appending a prefix, so include the Stage 0 prefix suffix on `custom.*` keys in Stage 1 YAML files.
+- `module.tenant-self-iac-projects` binds `parent = module.tenant-top-folders[each.key].id` without waiting on `organization_policies_ids` and enables its 24 Stage 1 automation APIs unconditionally, so attaching a live narrowed `gcp.restrictServiceUsage` pack to a tenant folder can race or fail Stage 1 apply if any of those APIs is omitted; retain the required Stage 1 automation APIs or stage the policy in dry-run mode first.
+- Neither `branch-envs.tf` nor `branch-tenants.tf` passes `var.context.condition_vars` to `modules/folder`, so `${name}` template placeholders in Stage 1 folder YAML files or inline `org_policies` fail `templatestring()`.
+- Read the [Stage 1 folder organization policies](../../stages-aw/1-resman/README.md#folder-organization-policies) section for inheritance and permission caveats.
 
 ### Using standalone organization or folder modules
 

@@ -99,6 +99,9 @@ _CONSTRAINT_KEY_RE = re.compile(
     r"^(?:dry_run:)?[a-z][a-z0-9-]*\.[a-zA-Z0-9.]+$"
 )
 _CUSTOM_CONSTRAINT_KEY_RE = re.compile(r"^custom\.[a-zA-Z][a-zA-Z0-9]{0,70}$")
+_MANAGED_CONSTRAINT_KEY_RE = re.compile(
+    r"^[a-z][a-z0-9-]*\.managed\.[a-zA-Z][a-zA-Z0-9]*$"
+)
 _RESOURCE_TYPE_RE = re.compile(r"^[a-z0-9.-]+\.googleapis\.com/[A-Za-z0-9]+$")
 _SERVICE_API_RE = re.compile(r"^[a-z0-9][a-z0-9.-]*\.googleapis\.com$")
 _TYPO_CONTRAINTS_RE = re.compile(r"contraints/", re.IGNORECASE)
@@ -117,9 +120,9 @@ _TICKET_ID_RE = re.compile(r"\b([A-Z]{2,6})-\d{4,}\b")
 
 def is_dry_run_eligible(constraint_name):
     """Returns True when GCP Organization Policy allows dry-run."""
-    return (
-        constraint_name.startswith("custom.")
-        or ".managed." in constraint_name
+    return bool(
+        _CUSTOM_CONSTRAINT_KEY_RE.match(constraint_name)
+        or _MANAGED_CONSTRAINT_KEY_RE.match(constraint_name)
         or constraint_name in _DRY_RUN_ELIGIBLE_LEGACY_CONSTRAINTS
     )
 
@@ -721,6 +724,20 @@ class TestOrgPolicyLintRejectsDefects(unittest.TestCase):
                     for e in errors
                 ),
                 f"Expected dry_run rejection for {constraint}",
+            )
+
+    def test_rejects_malformed_managed_and_custom_dry_run_names(self):
+        for constraint in (
+            ".managed.foo",
+            "compute.managed.",
+            "foo.bar.managed.baz",
+            "compute.managed.foo.bar",
+            "custom.",
+            "custom.foo.bar",
+        ):
+            self.assertFalse(
+                is_dry_run_eligible(constraint),
+                f"Expected malformed dry_run rejection for {constraint}",
             )
 
     def test_accepts_eligible_dry_run_prefixes(self):

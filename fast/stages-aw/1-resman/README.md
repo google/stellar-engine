@@ -194,8 +194,8 @@ Set `iam_deny_guardrails.enabled = true` to attach a consolidated IAM v2 Deny po
 
 Attach organization policy guardrail packs, such as tenant `gcp.restrictServiceUsage` subsets or the packs under [`fast/assets/org-policy-packs/`](../../assets/org-policy-packs/README.md), directly to Stage 1 environment and tenant folders. Both factories are disabled by default and plan zero policy resources until you set a path or an inline map.
 
-- `factories_config.folder_org_policies.envs` points to a base directory with one subdirectory per environment folder, named after the lowercased `envs_folders` key (for example `prod/`).
-- `factories_config.folder_org_policies.tenants` points to a base directory with one subdirectory per tenant folder, named after the lowercased `<env>-<tenant>` key (for example `prod-app/`), matching the tenant project factory naming.
+- `factories_config.folder_org_policies.envs` points to a base directory with one subdirectory per environment folder, named after the lowercased `envs_folders` key, such as `prod/`.
+- `factories_config.folder_org_policies.tenants` points to a base directory with one subdirectory per tenant folder, named after the lowercased `<env>-<tenant>` key, such as `prod-app/`, matching the tenant project factory naming.
 - `tenants.<key>.org_policies` sets inline policies on every environment folder of that tenant. When the same constraint appears in both, the inline entry wins because `modules/folder` merges factory YAML first and inline policies second.
 
 Each subdirectory holds `*.yaml` files in the [`modules/folder` org policy format](../../../modules/folder/README.md), including `dry_run:` keys for dry-run policies. A subdirectory that is missing leaves that folder unchanged.
@@ -213,7 +213,7 @@ Stage 1 fails the plan in these cases so that a typo never silently skips a guar
 
 - A base path is empty or contains no `<folder-key>/*.yaml` file.
 - Any `*.yaml` or `*.yml` file sits outside `<folder-key>/*.yaml`, such as a top-level file, a nested subdirectory file, or a `.yml` file.
-- A factory file fails YAML parsing, contains only comments, or decodes to a non-mapping value.
+- A factory file fails YAML parsing, contains only comments, decodes to a non-mapping value, sets a non-object constraint value, or sets a non-list `rules` attribute.
 - A subdirectory does not match an existing environment or `<env>-<tenant>` folder key.
 - A factory file or inline map sets an Assured Workloads internal regulatory constraint (`compute.disableInstanceDataAccessApis`, `pubsub.managed.disableSubscriptionMessageTransforms`, `pubsub.managed.disableTopicMessageTransforms`, `spanner.disableMultiRegionInstanceIfNoLocationSelected`, `sql.restrictNoncompliantDiagnosticDataAccess`, or `sql.restrictNoncompliantResourceCreation`), which Google Cloud configures during onboarding and documents as not to be modified, or the organization-only `resourcemanager.accessBoundaries` constraint.
 - A `dry_run:` key targets a constraint that does not support dry-run mode. Only custom constraints, managed constraints, `gcp.restrictServiceUsage`, `gcp.restrictEndpointUsage`, `gcp.restrictTLSVersion`, and `gcp.restrictTLSCipherSuites` support it.
@@ -226,6 +226,8 @@ Review inheritance and permissions before you enable the factories:
 - Stage 0 keeps owning policies on the Assured Workloads folder; these factories target only the environment and tenant folders that Stage 1 creates beneath it.
 - The factories are folder-scoped and apply regardless of `deploy_org_resources`. Google Cloud grants `roles/orgpolicy.policyAdmin` only at the organization scope, so when `deploy_org_resources.iam` is `false`, provide that grant to the Stage 1 service account through the [layer 0a handoff grants](../../../docs/multi-enclave.md#required-layer-0a--out-of-band-handoff-grants).
 - The `tenant_platform_boundary` IAM Deny rule exempts the Stage 1 service account, so Stage 1 keeps managing these policies while tenant principals cannot change them.
+- `module.tenant-self-iac-projects` binds `parent = module.tenant-top-folders[each.key].id` without waiting on `organization_policies_ids` and enables its 24 Stage 1 automation APIs unconditionally, so attaching a live narrowed `gcp.restrictServiceUsage` pack to a tenant folder can race or fail Stage 1 apply if any of those APIs is omitted; retain the required Stage 1 automation APIs or stage the policy in dry-run mode first.
+- Neither `branch-envs.tf` nor `branch-tenants.tf` passes `var.context.condition_vars` to `modules/folder`, so `${name}` template placeholders in Stage 1 folder YAML files or inline `org_policies` fail `templatestring()`.
 
 ### Additional folders
 

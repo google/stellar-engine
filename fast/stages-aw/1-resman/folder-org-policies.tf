@@ -62,7 +62,17 @@ locals {
   ])
   _fop_invalid_yaml_files = distinct([
     for f in local._fop_files : f.path
-    if !can(keys(yamldecode(file(f.path))))
+    if !can(keys(yamldecode(file(f.path)))) ? true : !alltrue([
+      for v in values(yamldecode(file(f.path))) : (
+        v == null ? true : (
+          !can(keys(v)) ? false : (
+            contains(keys(v), "rules")
+            ? (v.rules != null && can(tolist(v.rules)))
+            : true
+          )
+        )
+      )
+    ])
   ])
   _fop_valid_files = [
     for f in local._fop_files : f
@@ -111,8 +121,14 @@ locals {
   _fop_invalid_dry_run_keys = [
     for k in local._fop_keys : k
     if startswith(k, "dry_run:") && !(
-      startswith(k, "dry_run:custom.") ||
-      strcontains(k, ".managed.") ||
+      can(regex(
+        "^custom\\.[a-zA-Z][a-zA-Z0-9]{0,70}$",
+        trimprefix(k, "dry_run:")
+      )) ||
+      can(regex(
+        "^[a-z][a-z0-9-]*\\.managed\\.[a-zA-Z][a-zA-Z0-9]*$",
+        trimprefix(k, "dry_run:")
+      )) ||
       contains(
         local._fop_dry_run_legacy_constraints, trimprefix(k, "dry_run:")
       )
@@ -163,7 +179,8 @@ resource "terraform_data" "folder_org_policy_validation" {
     precondition {
       condition = length(local._fop_invalid_yaml_files) == 0
       error_message = join(" ", [
-        "Folder org policy factory files must decode to YAML mappings:",
+        "Folder org policy factory files must decode to YAML mappings",
+        "with object values and list rules:",
         "${join(", ", local._fop_invalid_yaml_files)}.",
       ])
     }
