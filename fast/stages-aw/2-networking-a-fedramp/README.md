@@ -141,8 +141,8 @@ Set `enable_psa_vpc_sc = true` (default `false`) when spoke VPCs using Private S
 | [folder_ids](variables.tf#L335) | Folders to be used for the networking resources in folders/nnnnnnnnnnn format. If null, folder will be created. | <code>object&#40;&#123;&#8230;&#125;&#41;</code> | ✓ |  |
 | [organization](variables.tf#L480) | Organization details. | <code>object&#40;&#123;&#8230;&#125;&#41;</code> | ✓ |  |
 | [prefix](variables.tf#L496) | Prefix used for resources that need unique names. Use 7 characters or less. | <code>string</code> | ✓ |  |
-| [regions](variables.tf#L563) | Region definitions. Inherited from 0-bootstrap outputs. Must be specified in bootstrap terraform.tfvars. | <code>object&#40;&#123;&#8230;&#125;&#41;</code> | ✓ |  |
-| [tenant_accounts](variables.tf#L635) | Base Tenant accounts that are created for each folder, provided as a combination of environment and tenant. | <code>map&#40;object&#40;&#123;&#8230;&#125;&#41;&#41;</code> | ✓ |  |
+| [regions](variables.tf#L572) | Region definitions. Inherited from 0-bootstrap outputs. Must be specified in bootstrap terraform.tfvars. | <code>object&#40;&#123;&#8230;&#125;&#41;</code> | ✓ |  |
+| [tenant_accounts](variables.tf#L644) | Base Tenant accounts that are created for each folder, provided as a combination of environment and tenant. | <code>map&#40;object&#40;&#123;&#8230;&#125;&#41;&#41;</code> | ✓ |  |
 | [assured_workloads](variables.tf#L22) | Configuration for Assured Workloads. | <code>object&#40;&#123;&#8230;&#125;&#41;</code> |  | <code>&#123;&#125;</code> |
 | [billing_override](variables.tf#L54) | Optional billing override configuration. If set, disables service account impersonation for project billing linkage and runs under the user account using the specified quota projects. | <code>object&#40;&#123;&#8230;&#125;&#41;</code> |  | <code>null</code> |
 | [centralized_egress](variables.tf#L63) | Optional centralized Internet Egress VPC spoke running Secure Web Proxy in next-hop routing mode with Cloud NAT. | <code>object&#40;&#123;&#8230;&#125;&#41;</code> |  | <code>&#123;&#125;</code> |
@@ -165,25 +165,25 @@ Set `enable_psa_vpc_sc = true` (default `false`) when spoke VPCs using Private S
 | [manage_oslogin_metadata](variables.tf#L374) | Set the `enable-oslogin` metadata key on the hub and spoke host projects from this stage. Null sets it only when `assured_workloads.regime` is `IL4`, `IL5`, or unset, because Stage 0 enforces `compute.requireOsLogin` for every other regime and that constraint sets the key on new projects. | <code>bool</code> |  | <code>null</code> |
 | [ncc_hubs](variables.tf#L380) | Network Connectivity Center hubs, groups, and spokes in hub_name => config format, merged with YAML definitions from factories_config.ncc_hubs. | <code>map&#40;object&#40;&#123;&#8230;&#125;&#41;&#41;</code> |  | <code>&#123;&#125;</code> |
 | [outputs_location](variables.tf#L490) | Path where providers and tfvars files for the following stages are written. Leave empty to disable. | <code>string</code> |  | <code>null</code> |
-| [proxy_subnets](variables.tf#L507) | VPC proxy-only subnet CIDRs keyed by environment. One entry per key of envs_folders is required: every environment spoke gets a proxy-only subnet in regions.primary. | <code>map&#40;string&#41;</code> |  | <code>&#123;&#125;</code> |
-| [psa_ranges](variables.tf#L520) | Optional Private Services Access (PSA) IP ranges keyed by environment name (for example prod, int, or test) for services that do not use Private Service Connect. | <code>map&#40;list&#40;object&#40;&#123;&#8230;&#125;&#41;&#41;&#41;</code> |  | <code>&#123;&#125;</code> |
-| [psc_google_apis](variables.tf#L536) | Private Service Connect endpoints for Google APIs created in the central hub VPC, environment spoke VPCs, and optional centralized egress VPC. | <code>object&#40;&#123;&#8230;&#125;&#41;</code> |  | <code>&#123;&#125;</code> |
-| [regime_mapping](variables.tf#L557) | Compliance regime shorthand mapping. | <code>any</code> |  | <code>null</code> |
-| [security_profile_group_ids](variables.tf#L572) | Optional Cloud NGFW Enterprise security profile group IDs in logical_key => //networksecurity.googleapis.com/<id> format. | <code>map&#40;string&#41;</code> |  | <code>&#123;&#125;</code> |
-| [service_accounts](variables.tf#L579) | Automation service accounts in name => email format. | <code>object&#40;&#123;&#8230;&#125;&#41;</code> |  | <code>null</code> |
-| [spoke_project_iam](variables.tf#L593) | Additional authoritative IAM bindings for environment spoke host projects, keyed by environment name (for example dev or prod) and role. | <code>map&#40;map&#40;list&#40;string&#41;&#41;&#41;</code> |  | <code>&#123;&#125;</code> |
-| [subnets](variables.tf#L600) | VPC subnet configurations keyed by network name. | <code>map&#40;list&#40;object&#40;&#123;&#8230;&#125;&#41;&#41;&#41;</code> |  | <code>&#123;&#125;</code> |
+| [proxy_subnets](variables.tf#L507) | VPC proxy-only subnet CIDRs keyed by environment. One entry per key of envs_folders (matching either lowercased or exact key) is required: every environment spoke gets a proxy-only subnet in regions.primary. | <code>map&#40;string&#41;</code> |  | <code>&#123;&#125;</code> |
+| [psa_ranges](variables.tf#L529) | Optional Private Services Access (PSA) IP ranges keyed by environment name (for example prod, int, or test) for services that do not use Private Service Connect. | <code>map&#40;list&#40;object&#40;&#123;&#8230;&#125;&#41;&#41;&#41;</code> |  | <code>&#123;&#125;</code> |
+| [psc_google_apis](variables.tf#L545) | Private Service Connect endpoints for Google APIs created in the central hub VPC, environment spoke VPCs, and optional centralized egress VPC. Defaults Service Directory registration to regions.primary when service_directory_registration or its region is unset. | <code>object&#40;&#123;&#8230;&#125;&#41;</code> |  | <code>&#123;&#125;</code> |
+| [regime_mapping](variables.tf#L566) | Compliance regime shorthand mapping. | <code>any</code> |  | <code>null</code> |
+| [security_profile_group_ids](variables.tf#L581) | Optional Cloud NGFW Enterprise security profile group IDs in logical_key => //networksecurity.googleapis.com/<id> format. | <code>map&#40;string&#41;</code> |  | <code>&#123;&#125;</code> |
+| [service_accounts](variables.tf#L588) | Automation service accounts in name => email format. | <code>object&#40;&#123;&#8230;&#125;&#41;</code> |  | <code>null</code> |
+| [spoke_project_iam](variables.tf#L602) | Additional authoritative IAM bindings for environment spoke host projects, keyed by environment name (for example dev or prod) and role. | <code>map&#40;map&#40;list&#40;string&#41;&#41;&#41;</code> |  | <code>&#123;&#125;</code> |
+| [subnets](variables.tf#L609) | VPC subnet configurations keyed by network name. | <code>map&#40;list&#40;object&#40;&#123;&#8230;&#125;&#41;&#41;&#41;</code> |  | <code>&#123;&#125;</code> |
 
 ## Outputs
 
 | name | description | sensitive |
 |---|---|:---:|
-| [host_project_ids](outputs.tf#L130) | Network project ids. |  |
-| [host_project_numbers](outputs.tf#L135) | Network project numbers. |  |
-| [hub](outputs.tf#L140) | Central hub host project, VPC, and optional SWP egress identifiers. |  |
-| [ncc_groups](outputs.tf#L145) | Network Connectivity Center group IDs keyed by hub/group. |  |
-| [ncc_hubs](outputs.tf#L150) | Network Connectivity Center hub IDs keyed by hub name. |  |
-| [ncc_spokes](outputs.tf#L155) | Network Connectivity Center spoke IDs grouped by spoke type. |  |
-| [psc_google_apis_endpoints](outputs.tf#L160) | Per-VPC Private Service Connect Google APIs endpoint addresses and forwarding rules. |  |
-| [tfvars](outputs.tf#L165) | Terraform variables file for the following stages. | ✓ |
+| [host_project_ids](outputs.tf#L136) | Network project ids. |  |
+| [host_project_numbers](outputs.tf#L141) | Network project numbers. |  |
+| [hub](outputs.tf#L146) | Central hub host project, VPC, and optional SWP egress identifiers. |  |
+| [ncc_groups](outputs.tf#L151) | Network Connectivity Center group IDs keyed by hub/group. |  |
+| [ncc_hubs](outputs.tf#L156) | Network Connectivity Center hub IDs keyed by hub name. |  |
+| [ncc_spokes](outputs.tf#L161) | Network Connectivity Center spoke IDs grouped by spoke type. |  |
+| [psc_google_apis_endpoints](outputs.tf#L166) | Per-VPC Private Service Connect Google APIs endpoint addresses and forwarding rules. |  |
+| [tfvars](outputs.tf#L171) | Terraform variables file for the following stages. | ✓ |
 <!-- END TFDOC -->

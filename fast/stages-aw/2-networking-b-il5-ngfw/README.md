@@ -427,8 +427,8 @@ When redeploying this stage with the same `prefix` after teardown or state loss,
 | [folder_ids](variables.tf#L263) | Folders to be used for the networking resources in folders/nnnnnnnnnnn format. If null, folder will be created. | <code>object&#40;&#123;&#8230;&#125;&#41;</code> | ✓ |  |
 | [organization](variables.tf#L881) | Organization details. | <code>object&#40;&#123;&#8230;&#125;&#41;</code> | ✓ |  |
 | [prefix](variables.tf#L897) | Prefix used for resources that need unique names. Use 7 characters or less. | <code>string</code> | ✓ |  |
-| [regions](variables.tf#L981) | Region definitions. Inherited from 0-bootstrap outputs. Must be specified in bootstrap terraform.tfvars. | <code>object&#40;&#123;&#8230;&#125;&#41;</code> | ✓ |  |
-| [tenant_accounts](variables.tf#L1060) | Base Tenant accounts that are created for each folder, provided as a combination of environment and tenant. | <code>map&#40;object&#40;&#123;&#8230;&#125;&#41;&#41;</code> | ✓ |  |
+| [regions](variables.tf#L996) | Region definitions. Inherited from 0-bootstrap outputs. Must be specified in bootstrap terraform.tfvars. | <code>object&#40;&#123;&#8230;&#125;&#41;</code> | ✓ |  |
+| [tenant_accounts](variables.tf#L1075) | Base Tenant accounts that are created for each folder, provided as a combination of environment and tenant. | <code>map&#40;object&#40;&#123;&#8230;&#125;&#41;&#41;</code> | ✓ |  |
 | [assured_workloads](variables.tf#L22) | Configuration for Assured Workloads. | <code>object&#40;&#123;&#8230;&#125;&#41;</code> |  | <code>&#123;&#125;</code> |
 | [billing_override](variables.tf#L54) | Optional billing override configuration. If set, disables service account impersonation for project billing linkage and runs under the user account using the specified quota projects. | <code>object&#40;&#123;&#8230;&#125;&#41;</code> |  | <code>null</code> |
 | [cidrs](variables.tf#L63) | Named CIDR ranges to use in firewall rules. | <code>map&#40;list&#40;string&#41;&#41;</code> |  | <code>&#123;&#125;</code> |
@@ -456,29 +456,30 @@ When redeploying this stage with the same `prefix` after teardown or state loss,
 | [ngfw_stig_config](variables.tf#L646) | Optional DISA STIG hardening settings for the Palo Alto NGFW bootstrap XML template. Leave null to keep legacy defaults. FIPS-CC mode requires post-boot CLI or MRT activation rather than bootstrap files. | <code>object&#40;&#123;&#8230;&#125;&#41;</code> |  | <code>null</code> |
 | [ngfw_syslog_config](variables.tf#L703) | Optional off-box TLS syslog forwarding settings for NGFW. | <code>object&#40;&#123;&#8230;&#125;&#41;</code> |  | <code>null</code> |
 | [outputs_location](variables.tf#L891) | Path where providers and tfvars files for the following stages are written. Leave empty to disable. | <code>string</code> |  | <code>null</code> |
-| [proxy_subnets](variables.tf#L908) | VPC proxy-only subnet CIDRs keyed by environment. | <code>map&#40;string&#41;</code> |  | <code>&#123;&#125;</code> |
-| [psa_ranges](variables.tf#L915) | IP ranges used for Private Service Access (e.g. CloudSQL) keyed by lowercase environment name (for example prod, int, test, or dev fallback). | <code>map&#40;list&#40;object&#40;&#123;&#8230;&#125;&#41;&#41;&#41;</code> |  | <code>&#123;&#125;</code> |
-| [psc_google_apis](variables.tf#L935) | Optional per-VPC Private Service Connect endpoints for Google APIs created in the landing hub VPC and environment spoke VPCs. Defaults Service Directory registration to regions.primary when service_directory_registration or its region is unset. | <code>object&#40;&#123;&#8230;&#125;&#41;</code> |  | <code>&#123;&#125;</code> |
-| [regime_mapping](variables.tf#L975) | Compliance regime shorthand mapping. | <code>any</code> |  | <code>null</code> |
-| [service_accounts](variables.tf#L989) | Automation service accounts in name => email format. | <code>object&#40;&#123;&#8230;&#125;&#41;</code> |  | <code>null</code> |
-| [spoke_project_iam](variables.tf#L1005) | Additional authoritative IAM bindings for environment spoke host projects, keyed by environment name (for example dev or prod) and role. | <code>map&#40;map&#40;list&#40;string&#41;&#41;&#41;</code> |  | <code>&#123;&#125;</code> |
-| [subnets](variables.tf#L1012) | VPC subnet configurations keyed by network name. | <code>map&#40;list&#40;object&#40;&#123;&#8230;&#125;&#41;&#41;&#41;</code> |  | <code>&#123;&#125;</code> |
-| [transit_mode](variables.tf#L1071) | Spoke-to-landing transit mode: peering for classic VPC peering or ncc for Network Connectivity Center. | <code>string</code> |  | <code>&#34;peering&#34;</code> |
-| [vmseries_image](variables.tf#L1085) | The image name from which to boot an instance, including a license type (bundle/flex) and version. | <code>string</code> |  | <code>&#34;vmseries-112&#34;</code> |
+| [proxy_subnets](variables.tf#L908) | VPC proxy-only subnet CIDRs keyed by environment. One entry per key of envs_folders (matching either lowercased or exact key) is required: every environment spoke gets a proxy-only subnet in regions.primary. | <code>map&#40;string&#41;</code> |  | <code>&#123;&#125;</code> |
+| [psa_ranges](variables.tf#L930) | IP ranges used for Private Service Access (e.g. CloudSQL) keyed by lowercase environment name (for example prod, int, test, or dev fallback). | <code>map&#40;list&#40;object&#40;&#123;&#8230;&#125;&#41;&#41;&#41;</code> |  | <code>&#123;&#125;</code> |
+| [psc_google_apis](variables.tf#L950) | Optional per-VPC Private Service Connect endpoints for Google APIs created in the landing hub VPC and environment spoke VPCs. Defaults Service Directory registration to regions.primary when service_directory_registration or its region is unset. | <code>object&#40;&#123;&#8230;&#125;&#41;</code> |  | <code>&#123;&#125;</code> |
+| [regime_mapping](variables.tf#L990) | Compliance regime shorthand mapping. | <code>any</code> |  | <code>null</code> |
+| [service_accounts](variables.tf#L1004) | Automation service accounts in name => email format. | <code>object&#40;&#123;&#8230;&#125;&#41;</code> |  | <code>null</code> |
+| [spoke_project_iam](variables.tf#L1020) | Additional authoritative IAM bindings for environment spoke host projects, keyed by environment name (for example dev or prod) and role. | <code>map&#40;map&#40;list&#40;string&#41;&#41;&#41;</code> |  | <code>&#123;&#125;</code> |
+| [subnets](variables.tf#L1027) | VPC subnet configurations keyed by network name. | <code>map&#40;list&#40;object&#40;&#123;&#8230;&#125;&#41;&#41;&#41;</code> |  | <code>&#123;&#125;</code> |
+| [transit_mode](variables.tf#L1086) | Spoke-to-landing transit mode: peering for classic VPC peering or ncc for Network Connectivity Center. | <code>string</code> |  | <code>&#34;peering&#34;</code> |
+| [vmseries_image](variables.tf#L1100) | Optional VM-Series image family; null uses image name only. | <code>string</code> |  | <code>&#34;vmseries-112&#34;</code> |
+| [vmseries_image_name](variables.tf#L1122) | Optional exact VM-Series image name; null uses family only. | <code>string</code> |  | <code>&#34;vmseries-flex-byol-1120&#34;</code> |
 
 ## Outputs
 
 | name | description | sensitive |
 |---|---|:---:|
-| [dns_forwarding_zones](outputs.tf#L123) | Optional hybrid Cloud DNS forwarding zones created in the VDSS host project. |  |
-| [host_project_ids](outputs.tf#L128) | Network project ids. |  |
-| [host_project_numbers](outputs.tf#L133) | Network project numbers. |  |
-| [ncc_groups](outputs.tf#L138) | Network Connectivity Center group IDs keyed by hub/group. |  |
-| [ncc_hubs](outputs.tf#L143) | Network Connectivity Center hub IDs keyed by hub name. |  |
-| [ncc_spokes](outputs.tf#L148) | Network Connectivity Center spoke IDs grouped by spoke type. |  |
-| [ngfw_admin_password_secret_id](outputs.tf#L153) | Regional Secret Manager secret ID storing the NGFW administrator password when ngfw_admin_password_secret.enabled is true. |  |
-| [ngfw_password](outputs.tf#L161) | Password for authenticating to the NGFW. Returns null when ngfw_admin_password_secret.enabled is true. | ✓ |
-| [ngfw_ssh_private_key_secret_id](outputs.tf#L167) | Secret Manager secret ID storing the NGFW SSH private key. |  |
-| [psc_google_apis_endpoints](outputs.tf#L172) | Per-VPC Private Service Connect Google APIs endpoint addresses and forwarding rules. |  |
-| [tfvars](outputs.tf#L177) | Terraform variables file for the following stages. | ✓ |
+| [dns_forwarding_zones](outputs.tf#L130) | Optional hybrid Cloud DNS forwarding zones created in the VDSS host project. |  |
+| [host_project_ids](outputs.tf#L135) | Network project ids. |  |
+| [host_project_numbers](outputs.tf#L140) | Network project numbers. |  |
+| [ncc_groups](outputs.tf#L145) | Network Connectivity Center group IDs keyed by hub/group. |  |
+| [ncc_hubs](outputs.tf#L150) | Network Connectivity Center hub IDs keyed by hub name. |  |
+| [ncc_spokes](outputs.tf#L155) | Network Connectivity Center spoke IDs grouped by spoke type. |  |
+| [ngfw_admin_password_secret_id](outputs.tf#L160) | Regional Secret Manager secret ID storing the NGFW administrator password when ngfw_admin_password_secret.enabled is true. |  |
+| [ngfw_password](outputs.tf#L168) | Password for authenticating to the NGFW. Returns null when ngfw_admin_password_secret.enabled is true. | ✓ |
+| [ngfw_ssh_private_key_secret_id](outputs.tf#L174) | Secret Manager secret ID storing the NGFW SSH private key. |  |
+| [psc_google_apis_endpoints](outputs.tf#L179) | Per-VPC Private Service Connect Google APIs endpoint addresses and forwarding rules. |  |
+| [tfvars](outputs.tf#L184) | Terraform variables file for the following stages. | ✓ |
 <!-- END TFDOC -->

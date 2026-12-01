@@ -206,9 +206,23 @@ data "google_storage_project_service_account" "gcs_account" {
 }
 
 data "google_compute_image" "vmseries" {
-  filter      = "name=vmseries-flex-byol-1120 AND family=${var.vmseries_image}"
+  filter = join(" AND ", compact([
+    var.vmseries_image_name != null ? "name=${var.vmseries_image_name}" : null,
+    var.vmseries_image != null ? "family=${var.vmseries_image}" : null,
+  ]))
   most_recent = true
   project     = "paloaltonetworksgcp-public"
+
+  lifecycle {
+    precondition {
+      condition = (
+        var.vmseries_image_name != null || var.vmseries_image != null
+      )
+      error_message = (
+        "Set at least one of vmseries_image or vmseries_image_name."
+      )
+    }
+  }
 }
 
 data "google_compute_zones" "available" {

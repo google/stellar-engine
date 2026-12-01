@@ -906,10 +906,25 @@ variable "prefix" {
 }
 
 variable "proxy_subnets" {
-  description = "VPC proxy-only subnet CIDRs keyed by environment."
+  description = "VPC proxy-only subnet CIDRs keyed by environment. One entry per key of envs_folders (matching either lowercased or exact key) is required: every environment spoke gets a proxy-only subnet in regions.primary."
   type        = map(string)
   default     = {}
   nullable    = false
+  validation {
+    condition = alltrue([
+      for k in keys(var.envs_folders) : try(
+        length(trimspace(coalesce(
+          lookup(var.proxy_subnets, lower(k), null),
+          lookup(var.proxy_subnets, k, null)
+        ))) > 0,
+        false
+      )
+    ])
+    error_message = <<-EOT
+      proxy_subnets needs a non-empty entry for every key of envs_folders
+      matching either the lowercased or exact key.
+    EOT
+  }
 }
 
 variable "psa_ranges" {
@@ -1079,11 +1094,51 @@ variable "transit_mode" {
   }
 }
 
-# To get a list of available official images, please run the following command:
+# To get a list of available official image families, run:
 # `gcloud compute images list --filter="family ~ vmseries" --project paloaltonetworksgcp-public --no-standard-images`
 
 variable "vmseries_image" {
-  description = "The image name from which to boot an instance, including a license type (bundle/flex) and version."
-  default     = "vmseries-112"
-  type        = string
+  description = "Optional VM-Series image family; null uses image name only."
+  # GCP image family in paloaltonetworksgcp-public, such as vmseries-112 or a
+  # license-specific family. Set to null to filter by vmseries_image_name only.
+  default  = "vmseries-112"
+  type     = string
+  nullable = true
+  validation {
+    condition = (
+      var.vmseries_image == null
+      ? true
+      : can(regex(
+        "^[a-z0-9](?:[a-z0-9-]*[a-z0-9])?$",
+        var.vmseries_image
+      ))
+    )
+    error_message = (
+      "vmseries_image must be null or a valid GCE image family name."
+    )
+  }
+}
+
+variable "vmseries_image_name" {
+  description = "Optional exact VM-Series image name; null uses family only."
+  # Exact GCP image name in paloaltonetworksgcp-public. Defaults to
+  # vmseries-flex-byol-1120 to preserve BYOL licensing and avoid unexpected
+  # NGFW replacement on existing deployments. Set to a newer BYOL image name
+  # to upgrade PAN-OS, or set to null with a license-specific vmseries_image.
+  default  = "vmseries-flex-byol-1120"
+  type     = string
+  nullable = true
+  validation {
+    condition = (
+      var.vmseries_image_name == null
+      ? true
+      : can(regex(
+        "^[a-z0-9](?:[a-z0-9-]*[a-z0-9])?$",
+        var.vmseries_image_name
+      ))
+    )
+    error_message = (
+      "vmseries_image_name must be null or a valid GCE image name."
+    )
+  }
 }

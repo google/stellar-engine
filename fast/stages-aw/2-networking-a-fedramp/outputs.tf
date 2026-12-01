@@ -19,9 +19,15 @@ locals {
     folder = v
     vpc    = module.env-spoke-vpc[name].id
     region = var.regions.primary
-    shared_subnet = module.env-spoke-vpc[name].subnet_self_links[
-      "${var.regions.primary}/${[for s in try(var.subnets[lower(name)], []) : s.name if s.tenant != null][0]}"
-    ]
+    shared_subnet = try(
+      module.env-spoke-vpc[name].subnet_self_links[
+        "${var.regions.primary}/${[
+          for s in try(var.subnets[lower(name)], []) :
+          s.name if s.tenant != null && s.region == var.regions.primary
+        ][0]}"
+      ],
+      null
+    )
     host_project = module.env-spoke-projects[name].project_id
     proxy_only   = module.env-spoke-vpc[name].subnets_proxy_only["${var.regions.primary}/proxy-${var.regions.primary}"].self_link
     psc_api_ip   = var.psc_google_apis.enabled ? local._psc_spoke_ips[name] : null
