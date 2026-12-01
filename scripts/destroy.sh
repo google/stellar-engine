@@ -511,6 +511,185 @@ if promptUser "Would you like to reauthenticate?"; then
   gcloud auth application-default login
 fi
 
+# Append a normalized Assured Workloads location to AW_REGIONS once.
+add_aw_region() {
+  local candidate="${1:-}"
+  local existing
+  candidate=$(printf '%s' "${candidate}" | tr -d '[:space:]' | tr '[:upper:]' '[:lower:]')
+  [[ "${candidate}" =~ ^[a-z0-9-]+$ ]] || return 0
+  if [[ ${#AW_REGIONS[@]} -gt 0 ]]; then
+    for existing in "${AW_REGIONS[@]}"; do
+      if [[ "${existing}" == "${candidate}" ]]; then
+        return 0
+      fi
+    done
+  fi
+  AW_REGIONS+=("${candidate}")
+}
+
+# Populate AW_REGIONS with configured regions first, followed by all documented
+# GCP Assured Workloads locations (cloud.google.com/assured-workloads/docs/locations).
+populate_aw_regions() {
+  local documented_locations=(
+    "us"
+    "europe"
+    "ca"
+    "us-east4"
+    "us-west1"
+    "us-central1"
+    "us-east1"
+    "us-east5"
+    "us-south1"
+    "us-west2"
+    "us-west3"
+    "us-west4"
+    "northamerica-northeast1"
+    "northamerica-northeast2"
+    "southamerica-east1"
+    "southamerica-west1"
+    "europe-central2"
+    "europe-north1"
+    "europe-north2"
+    "europe-southwest1"
+    "europe-west1"
+    "europe-west2"
+    "europe-west3"
+    "europe-west4"
+    "europe-west6"
+    "europe-west8"
+    "europe-west9"
+    "europe-west10"
+    "europe-west12"
+    "asia-east1"
+    "asia-east2"
+    "asia-northeast1"
+    "asia-northeast2"
+    "asia-northeast3"
+    "asia-south1"
+    "asia-south2"
+    "asia-southeast1"
+    "asia-southeast2"
+    "australia-southeast1"
+    "australia-southeast2"
+    "africa-south1"
+    "me-central1"
+    "me-central2"
+    "me-west1"
+  )
+  local bootstrap_tfvars="${SCRIPT_DIR}/../fast/stages-aw/0-bootstrap/terraform.tfvars"
+  local bootstrap_auto_json="${SCRIPT_DIR}/../fast/stages-aw/0-bootstrap/0-bootstrap.auto.tfvars.json"
+  local tf_aw_location=""
+  local loc=""
+
+  AW_REGIONS=()
+  add_aw_region "${AW_REGION:-}"
+  add_aw_region "${REGION:-}"
+
+  if [[ -f "./0-bootstrap.auto.tfvars.json" ]] && command -v jq >/dev/null 2>&1; then
+    tf_aw_location=$(jq -r '.assured_workloads.location // empty' "./0-bootstrap.auto.tfvars.json" 2>/dev/null || echo "")
+    add_aw_region "${tf_aw_location}"
+  fi
+  if [[ -f "${bootstrap_auto_json}" ]] && command -v jq >/dev/null 2>&1; then
+    tf_aw_location=$(jq -r '.assured_workloads.location // empty' "${bootstrap_auto_json}" 2>/dev/null || echo "")
+    add_aw_region "${tf_aw_location}"
+  fi
+  if [[ -f "${bootstrap_tfvars}" ]]; then
+    tf_aw_location=$(awk '
+      /^[[:space:]]*(#|\/\/)/ { next }
+      /^[[:space:]]*assured_workloads[[:space:]]*=[[:space:]]*\{/ { in_aw=1 }
+      in_aw && /location[[:space:]]*=/ {
+        line=$0
+        sub(/^.*location[[:space:]]*=[[:space:]]*"/, "", line)
+        sub(/".*$/, "", line)
+        print line
+        exit
+      }
+      in_aw && /\}/ { in_aw=0 }
+    ' "${bootstrap_tfvars}" 2>/dev/null || echo "")
+    add_aw_region "${tf_aw_location}"
+  fi
+
+  for loc in "${documented_locations[@]}"; do
+    add_aw_region "${loc}"
+  done
+}
+
+# Cache the organization's Assured Workloads inventory once per run so orphaned
+# project checks do not repeat serial gcloud calls across every location.
+load_aw_workload_inventory() {
+  local aw_location=""
+  local location_workloads=""
+  local entry=""
+
+  if [[ "${AW_INVENTORY_LOADED:-false}" == "true" ]]; then
+    return 0
+  fi
+
+  populate_aw_regions
+  AW_WORKLOAD_INVENTORY=()
+
+  if [[ ${#AW_REGIONS[@]} -gt 0 ]]; then
+    for aw_location in "${AW_REGIONS[@]}"; do
+      location_workloads=$(gcloud assured workloads list \
+        --organization="${ORGANIZATION_ID}" \
+        --location="${aw_location}" \
+        --format="value(name,resources[].resourceId)" 2>/dev/null || echo "")
+      if [[ -n "${location_workloads}" ]]; then
+        while IFS= read -r entry; do
+          [[ -n "${entry}" ]] || continue
+          AW_WORKLOAD_INVENTORY+=("${aw_location}"$'\t'"${entry}")
+        done <<< "${location_workloads}"
+      fi
+    done
+  fi
+
+  AW_INVENTORY_LOADED="true"
+}
+
+# Match an orphaned project ID or project number against the cached Assured
+# Workloads inventory. Sets MATCHED_AW_WORKLOAD and MATCHED_AW_LOCATION on hit.
+find_aw_workload_for_project() {
+  local target_project="${1:-}"
+  local target_project_number="${2:-}"
+  local entry=""
+  local aw_location=""
+  local workload_name=""
+  local resource_ids=""
+  local normalized=""
+
+  MATCHED_AW_WORKLOAD=""
+  MATCHED_AW_LOCATION=""
+
+  [[ -n "${target_project}" || -n "${target_project_number}" ]] || return 1
+
+  load_aw_workload_inventory
+  if [[ ${#AW_WORKLOAD_INVENTORY[@]} -eq 0 ]]; then
+    return 1
+  fi
+
+  for entry in "${AW_WORKLOAD_INVENTORY[@]}"; do
+    IFS=$'\t' read -r aw_location workload_name resource_ids <<< "${entry}"
+    [[ -n "${resource_ids}" ]] || continue
+    normalized=" ${resource_ids//;/ } "
+    normalized="${normalized//,/ }"
+    normalized="${normalized//$'\t'/ }"
+    if [[ -n "${target_project}" ]] && \
+      [[ "${normalized}" == *" ${target_project} "* || "${normalized}" == *" projects/${target_project} "* ]]; then
+      MATCHED_AW_WORKLOAD="${workload_name}"
+      MATCHED_AW_LOCATION="${aw_location}"
+      return 0
+    fi
+    if [[ -n "${target_project_number}" ]] && \
+      [[ "${normalized}" == *" ${target_project_number} "* || "${normalized}" == *" projects/${target_project_number} "* ]]; then
+      MATCHED_AW_WORKLOAD="${workload_name}"
+      MATCHED_AW_LOCATION="${aw_location}"
+      return 0
+    fi
+  done
+
+  return 1
+}
+
 
 ########### Stage 3 - Security ############
 echo -e "\n#######################################################"
@@ -1147,25 +1326,34 @@ EOF
             log_info "Waiting 90 seconds for IAM policy changes..."; sleep 90
           fi
 
-          # List and delete Assured Workloads (with proper project cleanup)
-          log_info "Listing Assured Workloads in organization ${ORGANIZATION_ID}..."
-          local workloads
-          workloads=$(gcloud assured workloads list \
-            --organization="${ORGANIZATION_ID}" \
-            --location="${AW_REGION:-us-east4}" \
-            --format="value(name)" 2>/dev/null)
+          # List and delete Assured Workloads across all configured/documented locations
+          populate_aw_regions
+          log_info "Listing Assured Workloads in organization ${ORGANIZATION_ID} across locations: ${AW_REGIONS[*]}..."
+          local aw_location
+          local found_workloads=false
+          for aw_location in "${AW_REGIONS[@]}"; do
+            local workloads
+            workloads=$(gcloud assured workloads list \
+              --organization="${ORGANIZATION_ID}" \
+              --location="${aw_location}" \
+              --format="value(name)" 2>/dev/null || echo "")
 
-          if [[ -n "$workloads" ]]; then
-            log_info "Found Assured Workloads to delete:"
+            if [[ -z "$workloads" ]]; then
+              continue
+            fi
+
+            found_workloads=true
+            log_info "Found Assured Workloads to delete in ${aw_location}:"
             echo "$workloads"
 
+            local workload
             for workload in $workloads; do
               log_info "Processing Assured Workload: $workload"
 
               # First, get all projects in this workload
               local workload_projects
               workload_projects=$(gcloud assured workloads describe "$workload" \
-                --location="${AW_REGION:-us-east4}" \
+                --location="${aw_location}" \
                 --format="value(resources[].resourceId)" 2>/dev/null | grep "^projects/" | sed 's|projects/||' || echo "")
 
               if [[ -n "$workload_projects" ]]; then
@@ -1173,6 +1361,7 @@ EOF
                 echo "$workload_projects"
 
                 # Delete each project in the workload
+                local project
                 for project in $workload_projects; do
                   log_info "Attempting to delete project $project from workload"
 
@@ -1208,7 +1397,7 @@ EOF
               while [[ $attempt -le $max_attempts ]]; do
                 log_info "Attempt $attempt/$max_attempts to delete workload $workload"
 
-                if gcloud_safe assured workloads delete "$workload" --location="${AW_REGION:-us-east4}"; then
+                if gcloud_safe assured workloads delete "$workload" --location="${aw_location}"; then
                   log_info "Successfully deleted Assured Workload: $workload"
                   break
                 else
@@ -1218,7 +1407,7 @@ EOF
                     log_info "Checking workload contents..."
                     local remaining_resources
                     remaining_resources=$(gcloud assured workloads describe "$workload" \
-                      --location="${AW_REGION:-us-east4}" \
+                      --location="${aw_location}" \
                       --format="value(resources[].resourceId)" 2>/dev/null || echo "")
 
                     if [[ -n "$remaining_resources" ]]; then
@@ -1230,6 +1419,7 @@ EOF
                       local max_wait=24  # 2 minutes in 5-second intervals
                       while [[ $wait_count -lt $max_wait ]]; do
                         local still_exists=false
+                        local resource
                         for resource in $remaining_resources; do
                           if [[ "$resource" =~ ^projects/ ]]; then
                             local project_id=${resource#projects/}
@@ -1268,20 +1458,22 @@ EOF
             done
 
             # Verify workloads are actually deleted
-            log_info "Verifying Assured Workloads deletion..."
+            log_info "Verifying Assured Workloads deletion in ${aw_location}..."
             local remaining_workloads
             remaining_workloads=$(gcloud assured workloads list \
               --organization="${ORGANIZATION_ID}" \
-              --location="${AW_REGION:-us-east4}" \
+              --location="${aw_location}" \
               --format="value(name)" 2>/dev/null || echo "")
 
             if [[ -n "$remaining_workloads" ]]; then
-              log_warn "Some workloads may still exist: $remaining_workloads"
+              log_warn "Some workloads may still exist in ${aw_location}: $remaining_workloads"
               log_warn "This may cause issues with terraform destroy"
             else
-              log_info "All Assured Workloads successfully deleted"
+              log_info "All Assured Workloads successfully deleted in ${aw_location}"
             fi
-          else
+          done
+
+          if [[ "$found_workloads" == "false" ]]; then
             log_info "No Assured Workloads found to delete"
           fi
 
@@ -1340,20 +1532,8 @@ EOF
   log_info "Checking ALL regions for Assured Workloads..."
   current_account=$(gcloud config list --format 'value(core.account)')
 
-  # Check multiple regions (not just one)
-  AW_REGIONS=("us-east4" "us-west1" "us-central1" "us-east1")
-  if [[ -n "${AW_REGION:-}" ]]; then
-    # Add configured region if not already in list
-    if [[ ! " ${AW_REGIONS[*]} " == *" ${AW_REGION} "* ]]; then
-      AW_REGIONS+=("${AW_REGION}")
-    fi
-  fi
-  if [[ -n "${REGION:-}" ]]; then
-    # Add configured primary region if not already in list
-    if [[ ! " ${AW_REGIONS[*]} " == *" ${REGION} "* ]]; then
-      AW_REGIONS+=("${REGION}")
-    fi
-  fi
+  # Discover configured and documented Assured Workloads locations
+  populate_aw_regions
 
   log_info "Will check regions: ${AW_REGIONS[*]}"
   echo
@@ -1835,21 +2015,23 @@ if promptUser "Would you like to check for and clean up any orphaned resources?"
             log_info "Project creation time: $creation_time"
 
             # Check if part of Assured Workloads and handle automatically
-            if gcloud assured workloads list --organization="${ORGANIZATION_ID}" --location="${AW_REGION:-us-east4}" 2>/dev/null | grep -q "$project"; then
-              log_warn "Project $project is part of Assured Workloads - attempting automatic cleanup"
+            containing_workload=""
+            containing_location=""
+            if find_aw_workload_for_project "${project}" "${project_number:-}"; then
+              containing_workload="${MATCHED_AW_WORKLOAD}"
+              containing_location="${MATCHED_AW_LOCATION}"
+            fi
 
-                        # Find the specific workload containing this project
-                        containing_workload=$(gcloud assured workloads list \
-                          --organization="${ORGANIZATION_ID}" \                --location="${AW_REGION:-us-east4}" \
-                --format="table(name)" --filter="resources.resourceId:projects/$project" \
-                --format="value(name)" 2>/dev/null | head -1)
+            if [[ -n "$containing_location" ]]; then
+              log_warn "Project $project is part of Assured Workloads in ${containing_location} - attempting automatic cleanup"
 
               if [[ -n "$containing_workload" ]]; then
                 log_info "Found workload containing project: $containing_workload"
 
-                            # Grant Assured Workloads admin if needed
-                            current_account=$(gcloud config list --format 'value(core.account)')
-                            if ! gcloud organizations get-iam-policy "${ORGANIZATION_ID}" --flatten="bindings[].members" --format="table(bindings.role,bindings.members)" | grep -q "roles/assuredworkloads.admin.*$current_account"; then                  log_info "Granting Assured Workloads admin role to $current_account"
+                # Grant Assured Workloads admin if needed
+                current_account=$(gcloud config list --format 'value(core.account)')
+                if ! gcloud organizations get-iam-policy "${ORGANIZATION_ID}" --flatten="bindings[].members" --format="table(bindings.role,bindings.members)" | grep -q "roles/assuredworkloads.admin.*$current_account"; then
+                  log_info "Granting Assured Workloads admin role to $current_account"
                   gcloud_safe organizations add-iam-policy-binding "${ORGANIZATION_ID}" \
                     --member="user:$current_account" \
                     --role="roles/assuredworkloads.admin"
@@ -1858,7 +2040,7 @@ if promptUser "Would you like to check for and clean up any orphaned resources?"
 
                 # Try to delete the entire workload (which should delete projects)
                 log_info "Attempting to delete workload $containing_workload (which will delete project $project)"
-                if gcloud_safe assured workloads delete "$containing_workload" --location="${AW_REGION:-us-east4}"; then
+                if gcloud_safe assured workloads delete "$containing_workload" --location="${containing_location}"; then
                   log_info "Successfully deleted workload and project via Assured Workloads"
                 else
                   log_error "Failed to delete workload automatically"
