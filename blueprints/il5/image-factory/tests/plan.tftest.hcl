@@ -66,13 +66,17 @@ run "plan_private_image_factory" {
 
   assert {
     condition = (
-      length(google_project_service.apis) == 6
+      length(google_project_service.apis) == 5
       && contains(
+        keys(google_project_service.apis),
+        "oslogin.googleapis.com",
+      )
+      && !contains(
         keys(google_project_service.apis),
         "containerscanning.googleapis.com",
       )
     )
-    error_message = "Expected all 6 required project APIs to be enabled."
+    error_message = "Expected 5 IL5-compliant project APIs without containerscanning.googleapis.com."
   }
 
   assert {
@@ -174,6 +178,14 @@ run "plan_private_image_factory" {
   assert {
     condition     = module.builder-registry.repository.format == "DOCKER"
     error_message = "Expected DOCKER format on Artifact Registry."
+  }
+
+  assert {
+    condition = (
+      module.builder-registry.repository.vulnerability_scanning_config[0].enablement_config
+      == "DISABLED"
+    )
+    error_message = "Expected vulnerability scanning DISABLED on builder-registry."
   }
 
   assert {

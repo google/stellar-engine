@@ -177,7 +177,6 @@ locals {
     "artifactregistry.googleapis.com",
     "cloudbuild.googleapis.com",
     "compute.googleapis.com",
-    "containerscanning.googleapis.com",
     "oslogin.googleapis.com",
     "storage.googleapis.com",
   ])
@@ -347,7 +346,7 @@ module "builder-registry" {
   name                          = var.artifact_registry_name
   description                   = "Private CMEK mirror for image builders."
   encryption_key                = var.kms_key_id
-  enable_vulnerability_scanning = true
+  enable_vulnerability_scanning = false
   labels                        = var.labels
 
   format = {
