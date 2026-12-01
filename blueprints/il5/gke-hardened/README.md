@@ -64,7 +64,7 @@ terraform destroy
 
 Verify the cluster, node pool, and Policy Controller configuration from the bastion host or an authorized workstation:
 
-1. Connect to the bastion VM. Identity-Aware Proxy TCP forwarding, including `35.235.240.0/20` ingress and `--tunnel-through-iap`, applies only to FedRAMP High deployments and is not compliant with Assured Workloads Data Boundary for IL5 per [IL5 administrative access and service scope](../../../docs/assured-workloads-operations.md#administrative-access-boundaries).
+1. Connect to the bastion VM. Identity-Aware Proxy TCP forwarding, including `35.235.240.0/20` ingress and `--tunnel-through-iap`, applies only to FedRAMP High deployments and is not compliant with Assured Workloads Data Boundary for IL5 per [IL5 administrative access and service scope](../../../docs/assured-workloads-operations.md#administrative-access-boundaries). Until gated by a compliance regime variable, `blueprints/il5/gke-hardened/main.tf` still unconditionally creates the `google_compute_firewall.allow_iap` rule for `35.235.240.0/20` and attaches the `allow-iap` network tag to the bastion VM; remove or block that rule before deploying in IL5.
 
    In DoD IL5 deployments, connect from an approved private workstation over BCAP, HA VPN, or Interconnect paths permitted by `local_admin_external_ip`:
 

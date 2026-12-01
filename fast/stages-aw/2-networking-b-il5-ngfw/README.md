@@ -409,7 +409,7 @@ Gather three prerequisites to reach the Palo Alto web management console:
 
 Identity-Aware Proxy TCP forwarding is not compliant with Assured Workloads Data Boundary for IL5, so confirm that IAP TCP forwarding is in scope for your compliance regime before using the following tunnel. In DoD IL5 deployments, reach `management-bastion` from an approved private workstation over BCAP, HA VPN, or Interconnect instead, as described in [IL5 administrative access and service scope](../../../docs/assured-workloads-operations.md#administrative-access-boundaries) and the [Bastion pattern blueprint](../../../blueprints/il5/bastion-pattern/README.md#private-bcap-vpn-or-interconnect-access-default-and-dod-il5) with default `access_mode = "bcap"`.
 
-Where IAP TCP forwarding is permitted, open an Identity-Aware Proxy SSH tunnel through `management-bastion` in its deployed `<ZONE>`, `${var.regions.primary}-c`, targeting the `<vdss-host-project-id>` project named `<prefix>-net-vdss-host`:
+Where IAP TCP forwarding is permitted, open an Identity-Aware Proxy SSH tunnel through `management-bastion` in its deployed `<ZONE>`, which defaults to `${var.regions.primary}-c` when available in the region or falls back to the first zone in `var.regions.primary`, targeting the `<vdss-host-project-id>` project named `<prefix>-net-vdss-host`:
 
 ```bash
 gcloud compute ssh management-bastion --project=<vdss-host-project-id> --zone <ZONE> --tunnel-through-iap -- -L 8443:<ip-of-ngfw>:443

@@ -202,9 +202,49 @@ Before running Stage 0:
 - Export `FAST_PREFIX` from the Stage 0 `terraform.tfvars` if you want to reuse
   the DDG copy-and-paste commands.
 
+## Corporate proxy and custom CA
+
+Workstations and private CI/CD runners behind a TLS-inspecting proxy must trust the corporate root and intermediate certificate authority chain across the operating system, Terraform, `gcloud`, and the Stellar Engine CLI.
+
+1. Install the corporate PEM bundle in the Linux or WSL2 system trust store so Go and Terraform clients verify TLS certificates:
+
+   ```bash
+   sudo cp /path/to/corporate-ca.pem /usr/local/share/ca-certificates/corporate-ca.crt
+   sudo update-ca-certificates
+   ```
+
+2. Export certificate bundle and proxy variables in your shell profile, keeping loopback and instance metadata hosts in `NO_PROXY`:
+
+   ```bash
+   export SSL_CERT_FILE="/etc/ssl/certs/ca-certificates.crt"
+   export REQUESTS_CA_BUNDLE="/etc/ssl/certs/ca-certificates.crt"
+   export CLOUDSDK_CORE_CUSTOM_CA_CERTS_FILE="/etc/ssl/certs/ca-certificates.crt"
+   export HTTPS_PROXY="http://proxy.example.com:8080"
+   export HTTP_PROXY="http://proxy.example.com:8080"
+   export NO_PROXY="127.0.0.1,localhost,169.254.169.254,metadata.google.internal"
+   ```
+
+3. Set persistent `gcloud` properties when needed and verify certificate validation:
+
+   ```bash
+   gcloud config set core/custom_ca_certs_file /etc/ssl/certs/ca-certificates.crt
+   gcloud config set proxy/type http
+   gcloud config set proxy/address proxy.example.com
+   gcloud config set proxy/port 8080
+   gcloud info --run-diagnostics --check-certs=compute.googleapis.com
+   ```
+
+- The Stellar Engine CLI resolves custom CA settings in precedence order: `REQUESTS_CA_BUNDLE`, `CURL_CA_BUNDLE`, and `SSL_CERT_FILE` override `CLOUDSDK_CORE_CUSTOM_CA_CERTS_FILE`, which overrides `gcloud` `core/custom_ca_certs_file`; `HTTPS_PROXY` and `HTTP_PROXY` override `gcloud` `proxy/*` properties.
+- Set `STELLAR_GCP_TRANSPORT=rest` or pass `--transport rest` to `stellar preflight` when a TLS-inspecting proxy interrupts HTTP/2 gRPC streams.
+- Modern Python TLS defaults enforce `ssl.VERIFY_X509_STRICT` and reject proxy root or intermediate CAs that omit an Authority Key Identifier extension. Reissue the proxy CA certificate with an Authority Key Identifier extension, or temporarily pin `CLOUDSDK_PYTHON` to the Cloud SDK bundled interpreter rather than weakening strict verification globally.
+
+> [!CAUTION]
+> Never set `gcloud config set auth/disable_ssl_validation true`, `GIT_SSL_NO_VERIFY=true`, or global `ssl.VERIFY_X509_STRICT = 0` overrides. Disabling TLS validation violates NIST SP 800-53 SC-8 and SC-23 and exposes OAuth tokens and API traffic to interception.
+
 ## Related References
 
 - [Detailed Deployment Guide](ddg.md)
 - [Stage 0 bootstrap sample tfvars](../fast/stages-aw/0-bootstrap/terraform.tfvars.sample)
 - [Stage 0 generated IAM reference](../fast/stages-aw/0-bootstrap/IAM.md)
 - [FAST architecture notes](../fast/docs/README.md)
+- [Tenant guide proxy configuration](tenant-guide.md#3-corporate-tls-inspecting-proxy-and-custom-ca-configuration)

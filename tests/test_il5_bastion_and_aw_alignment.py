@@ -23,6 +23,7 @@ _REPO_ROOT = pathlib.Path(__file__).resolve().parents[1]
 _BASTION_DIR = _REPO_ROOT / "blueprints/il5/bastion-pattern"
 _FEDRAMP_BASTION_LINK = _REPO_ROOT / "blueprints/fedramp-high/bastion-pattern"
 _AW_OPS_DOC = _REPO_ROOT / "docs/assured-workloads-operations.md"
+_PREREQS_DOC = _REPO_ROOT / "docs/prerequisites.md"
 
 _DOC_FILES = [
     _BASTION_DIR / "README.md",
@@ -92,6 +93,46 @@ class TestIl5BastionAndAwAlignment(unittest.TestCase):
         self.assertIn("us-central1", text)
         self.assertIn("gcp.restrictNonCmekServices", text)
         self.assertIn("google_vertex_ai_metadata_store", text)
+        self.assertIn("Service and sub-feature caveats", text)
+        self.assertIn("Native backup alternatives", text)
+        self.assertIn("google_compute_resource_policy", text)
+        self.assertIn("backupdr.googleapis.com", text)
+        self.assertIn("gkebackup.googleapis.com", text)
+        self.assertIn("CP-9", text)
+
+    def test_prerequisites_documents_tls_proxy_and_ca_guidance(self):
+        text = _PREREQS_DOC.read_text(encoding="utf-8")
+        section = "## Corporate proxy and custom CA"
+        self.assertIn(section, text)
+        self.assertIn("CLOUDSDK_CORE_CUSTOM_CA_CERTS_FILE", text)
+        self.assertIn("SSL_CERT_FILE", text)
+        self.assertIn("REQUESTS_CA_BUNDLE", text)
+        self.assertIn("VERIFY_X509_STRICT", text)
+        self.assertIn("Authority Key Identifier", text)
+        self.assertIn("disable_ssl_validation", text)
+
+        added = text[text.index(section) :]
+        for idx, line in enumerate(_strip_fenced_code_blocks(added), start=1):
+            self.assertNotIn("\u2014", line, f"Em-dash at line {idx}.")
+            self.assertNotIn("...", line, f"Ellipsis at line {idx}.")
+            self.assertIsNone(
+                _BOLD_COLON_BULLET_RE.match(line),
+                f"Bold colon bullet at line {idx}: {line}",
+            )
+            heading = _HEADING_RE.match(line)
+            if heading:
+                heading_text = heading.group(1)
+                self.assertNotIn("`", heading_text)
+                self.assertNotIn("&", heading_text)
+            prose_no_code = _INLINE_CODE_RE.sub("", line)
+            self.assertIsNone(
+                _PROSE_DOUBLE_DASH_RE.search(prose_no_code),
+                f"Prose double-dash at line {idx}: {line}",
+            )
+            self.assertIsNone(
+                _FIRST_PERSON_RE.search(prose_no_code),
+                f"First-person pronoun at line {idx}: {line}",
+            )
 
     def test_touched_docs_follow_prose_hygiene(self):
         for path in _DOC_FILES:
