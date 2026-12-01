@@ -413,7 +413,7 @@ terraform {
                 {"validate-title": "Validate Title"},
             ),
             "labeler.yml": (
-                "Pull Request",
+                "Labeler",
                 {"label": "Apply Labels"},
             ),
             "release.yml": (

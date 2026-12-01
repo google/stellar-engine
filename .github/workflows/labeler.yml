@@ -12,25 +12,24 @@
 # See the License for the specific language governing permissions and
 # limitations under the License.
 
-name: Pull Request
+name: Labeler
 
 # Pull requests opened from external forks receive a read-only GITHUB_TOKEN
 # under the standard `pull_request` trigger, which causes both `actions/labeler`
-# and the GitHub Issues Labels API to fail with 403 Forbidden. Using
-# `pull_request_target` runs the workflow in the base repository context so it
-# has `pull-requests: write` permission to apply labels on fork pull requests.
-# This is safe because the workflow never checks out or executes code from the
-# pull request head ref, passes all event fields strictly through environment
-# variables rather than template interpolation, and only posts fixed curated
-# label names to the GitHub Labels endpoint.
+# and the GitHub Issues Labels API to fail with 403 Forbidden. Running on
+# `workflow_run` after the `Pull Request` validation workflow completes executes
+# in the base repository context with `pull-requests: write` permission. This is
+# safe because the workflow never checks out or executes code from the pull
+# request head ref, never downloads workflow artifacts, resolves pull request
+# metadata strictly via the GitHub REST API, passes all event fields through
+# environment variables rather than template interpolation, and only posts fixed
+# curated label names to the GitHub Labels endpoint.
 on: # zizmor: ignore[dangerous-triggers]
-  pull_request_target:
+  workflow_run:
+    workflows:
+      - Pull Request
     types:
-      - opened
-      - edited
-      - synchronize
-      - reopened
-      - ready_for_review
+      - completed
   issues:
     types:
       - opened
@@ -48,24 +47,48 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 10
     steps:
+      - name: Resolve Pull Request
+        id: resolve-pr
+        if: github.event_name == 'workflow_run' && github.event.workflow_run.event == 'pull_request'
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          GITHUB_REPOSITORY: ${{ github.repository }}
+          DIRECT_PR_NUMBER: ${{ github.event.workflow_run.pull_requests[0].number }}
+          HEAD_OWNER: ${{ github.event.workflow_run.head_repository.owner.login }}
+          HEAD_BRANCH: ${{ github.event.workflow_run.head_branch }}
+          HEAD_SHA: ${{ github.event.workflow_run.head_sha }}
+        run: |
+          pr_number="${DIRECT_PR_NUMBER:-}"
+          if [[ -z "$pr_number" && -n "${HEAD_OWNER:-}" && -n "${HEAD_BRANCH:-}" ]]; then
+            pr_number="$(
+              gh api -X GET "repos/${GITHUB_REPOSITORY}/pulls" \
+                -f state=open \
+                -f base=main \
+                -f head="${HEAD_OWNER}:${HEAD_BRANCH}" \
+                | jq -r --arg sha "${HEAD_SHA:-}" \
+                  'if type == "array" then ([.[] | select(.head.sha == $sha)][0].number // .[0].number // empty) else empty end' \
+                || true
+            )"
+          fi
+          if [[ "$pr_number" =~ ^[0-9]+$ ]]; then
+            echo "pr_number=${pr_number}" >> "$GITHUB_OUTPUT"
+          fi
+
       - name: Apply PR Labels
-        if: github.event_name == 'pull_request_target'
+        if: github.event_name == 'workflow_run' && steps.resolve-pr.outputs.pr_number != ''
         uses: actions/labeler@bf12e9b00b37c5c0ca2b87b79b2daf7891dbda13 # v7.0.0
         with:
           configuration-path: .github/labeler.yml
           sync-labels: false
+          pr-number: ${{ steps.resolve-pr.outputs.pr_number }}
 
       - name: Infer Curated Triage Labels
+        if: github.event_name == 'issues' || (github.event_name == 'workflow_run' && steps.resolve-pr.outputs.pr_number != '')
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
           GITHUB_REPOSITORY: ${{ github.repository }}
           EVENT_NAME: ${{ github.event_name }}
-          PR_NUMBER: ${{ github.event.pull_request.number }}
-          PR_TITLE: ${{ github.event.pull_request.title }}
-          PR_BODY: ${{ github.event.pull_request.body }}
-          PR_ADDITIONS: ${{ github.event.pull_request.additions }}
-          PR_DELETIONS: ${{ github.event.pull_request.deletions }}
-          PR_CHANGED_FILES: ${{ github.event.pull_request.changed_files }}
+          PR_NUMBER: ${{ steps.resolve-pr.outputs.pr_number }}
           ISSUE_NUMBER: ${{ github.event.issue.number }}
           ISSUE_TITLE: ${{ github.event.issue.title }}
           ISSUE_BODY: ${{ github.event.issue.body }}
@@ -77,10 +100,26 @@ jobs:
             [[ "$subject" =~ $pattern ]] && inferred+=("$label") || true
           }
 
-          if [[ "$EVENT_NAME" == "pull_request_target" ]]; then
+          pr_additions=0 pr_deletions=0 pr_changed_files=0 head_ref=""
+          if [[ "$EVENT_NAME" == "workflow_run" ]]; then
             item_number="${PR_NUMBER:-}"
-            title="${PR_TITLE:-}"
-            raw_body="${PR_BODY:-}"
+            [[ -n "$item_number" ]] || exit 0
+            if [[ -n "${PR_TITLE+x}" || -n "${PR_BODY+x}" ]]; then
+              title="${PR_TITLE:-}"
+              raw_body="${PR_BODY:-}"
+              pr_additions="${PR_ADDITIONS:-0}"
+              pr_deletions="${PR_DELETIONS:-0}"
+              pr_changed_files="${PR_CHANGED_FILES:-0}"
+              head_ref="${PR_HEAD_REF:-}"
+            else
+              pr_json="$(gh api "repos/${GITHUB_REPOSITORY}/pulls/${item_number}")"
+              title="$(jq -r '.title // ""' <<< "$pr_json")"
+              raw_body="$(jq -r '.body // ""' <<< "$pr_json")"
+              pr_additions="$(jq -r '.additions // 0' <<< "$pr_json")"
+              pr_deletions="$(jq -r '.deletions // 0' <<< "$pr_json")"
+              pr_changed_files="$(jq -r '.changed_files // 0' <<< "$pr_json")"
+              head_ref="$(jq -r '.head.ref // ""' <<< "$pr_json")"
+            fi
           elif [[ "$EVENT_NAME" == "issues" ]]; then
             item_number="${ISSUE_NUMBER:-}"
             title="${ISSUE_TITLE:-}"
@@ -105,7 +144,7 @@ jobs:
           add_if "$body" '[-*][[:space:]]+\[x\][[:space:]]+DoD[[:space:]]+IL5' "Framework - IL5"
 
           pr_type="" pr_scope="" is_breaking=0
-          if [[ "$EVENT_NAME" == "pull_request_target" ]]; then
+          if [[ "$EVENT_NAME" == "workflow_run" ]]; then
             re_cc='^[[:space:]]*([a-z]+)(\(([^)]+)\))?(!?):[[:space:]]+'
             if [[ "$title" =~ $re_cc ]]; then
               pr_type="${BASH_REMATCH[1]}"
@@ -125,6 +164,28 @@ jobs:
             add_if "$pr_scope" '^modules(/|$)' "Scope - Module"
             add_if "$pr_scope" '^(fast|stages-aw|0-bootstrap|1-resman|2-networking|3-security|cli|scripts)(/|$)' "Scope - Fast"
             add_if "$pr_scope" '^(blueprints|gitlab|gke|beyondcorp|gem4gov|gem4gov-cli|gemini-enterprise|fedramp-high|fedramp-moderate|il4|il5)(/|$)' "Scope - Blueprint"
+
+            # actions/labeler only reads head-branch from pull_request payloads,
+            # so match the curated .github/labeler.yml head-branch rules here.
+            if [[ -n "$head_ref" ]]; then
+              add_if "$head_ref" '(security|cve|ghsa|trivy|zizmor|cmek|vpc-sc)' "Security"
+              add_if "$head_ref" 'fedramp[-_]?mod(erate)?' "Framework - FedRAMP Moderate"
+              add_if "$head_ref" 'fedramp[-_]?high' "Framework - FedRAMP High"
+              add_if "$head_ref" '(^|[^a-z0-9])il4([^a-z0-9]|$)' "Framework - IL4"
+              add_if "$head_ref" '(^|[^a-z0-9])il5([^a-z0-9]|$)' "Framework - IL5"
+              add_if "$head_ref" 'gemini[-_]?enterprise' "Gemini - Enterprise"
+              add_if "$head_ref" '(gem4gov|g4g|gemini[-_]?for[-_]?government)' "Gemini - Government"
+              if [[ "$head_ref" =~ ^dependabot/github_actions/ || "$head_ref" =~ deps ]]; then
+                if [[ -n "${PR_CHANGED_FILE_PATHS_OVERRIDE+x}" ]]; then
+                  changed_paths="$PR_CHANGED_FILE_PATHS_OVERRIDE"
+                else
+                  changed_paths="$(gh api "repos/${GITHUB_REPOSITORY}/pulls/${item_number}/files" --paginate --jq '.[].filename' || true)"
+                fi
+                if grep -Eq '^\.github/(workflows|actions)/' <<< "$changed_paths"; then
+                  inferred+=("Dependencies - GitHub Actions")
+                fi
+              fi
+            fi
           else
             add_if "$title" '^[[:space:]]*(\[bug\]|bug:|fix(\([^)]+\))?:)' "Bug"
             add_if "$title" '^[[:space:]]*(\[(feature([[:space:]]+request)?|enhancement|feat)\]|(feature([[:space:]]+request)?|enhancement|feat):)' "Enhancement"
@@ -161,10 +222,10 @@ jobs:
           has_label() { grep -Fxq "$1" <<< "$all_labels"; }
           has_prefix() { grep -Eq "^$1" <<< "$all_labels"; }
 
-          if [[ "$EVENT_NAME" == "pull_request_target" ]]; then
+          if [[ "$EVENT_NAME" == "workflow_run" ]]; then
             if ! has_prefix "Level of Effort - "; then
-              lines=$(( ${PR_ADDITIONS:-0} + ${PR_DELETIONS:-0} ))
-              files=$(( ${PR_CHANGED_FILES:-0} ))
+              lines=$(( ${pr_additions:-0} + ${pr_deletions:-0} ))
+              files=$(( ${pr_changed_files:-0} ))
               if (( lines <= 150 && files <= 5 )); then
                 inferred+=("Level of Effort - Low")
               elif (( lines <= 600 && files <= 20 )); then
