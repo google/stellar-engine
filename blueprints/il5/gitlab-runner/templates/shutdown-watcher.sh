@@ -20,7 +20,7 @@
 set -uo pipefail
 
 readonly MD_URL='http://metadata.google.internal/computeMetadata/v1'
-readonly STATUS_URL="${MD_URL}/instance/attributes/shutdown-status"
+readonly STATUS_URL="${MD_URL}/instance/shutdown-status"
 
 shutdown_status() {
   curl -sf --max-time 10 -H 'Metadata-Flavor: Google' "${STATUS_URL}" ||
