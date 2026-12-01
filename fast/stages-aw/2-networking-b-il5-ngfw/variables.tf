@@ -557,6 +557,172 @@ variable "ngfw_byol_license" {
   }
 }
 
+variable "ngfw_extra_transit_zone" {
+  description = "Optional extra NGFW dataplane interface (ethernet1/3), PAN-OS zone, transit VPC, and internal load balancer for a dedicated hybrid or partner transit segment. Leave null to keep the three-NIC layout."
+  # name builds vdss-<name>-0, <name>-default, nva-<name>-<region key>, and
+  # the firewall_rules key for the transit VPC. subnets is keyed by regions
+  # key. destination_ranges lists remote CIDRs that the NGFW routes out of
+  # ethernet1/3. ilb_route_ranges lists transit VPC static routes to the
+  # transit internal load balancer. vpc_reuse attaches to an existing
+  # vdss-<name>-0 VPC in the VDSS host project instead of creating it. A null
+  # flow_logs_config enables 5-second, full-sampling, all-metadata flow logs.
+  type = object({
+    name               = optional(string, "transit")
+    zone_name          = optional(string, "Transit")
+    destination_ranges = optional(list(string), [])
+    ilb_route_ranges   = optional(list(string), ["0.0.0.0/0"])
+    vpc_reuse          = optional(bool, false)
+    subnets = map(object({
+      ip_cidr_range         = string
+      description           = optional(string)
+      enable_private_access = optional(bool, true)
+      flow_logs_config = optional(object({
+        aggregation_interval = optional(string)
+        filter_expression    = optional(string)
+        flow_sampling        = optional(number)
+        metadata             = optional(string)
+        metadata_fields      = optional(list(string))
+      }))
+    }))
+  })
+  default = null
+  validation {
+    condition = (
+      var.ngfw_extra_transit_zone == null ||
+      try(
+        can(regex(
+          "^[a-z][a-z0-9-]{0,13}[a-z0-9]$",
+          var.ngfw_extra_transit_zone.name
+        )) &&
+        !contains(
+          concat(
+            ["dmz", "landing", "mgmt", "vdss"],
+            [for k in keys(var.envs_folders) : lower(k)]
+          ),
+          var.ngfw_extra_transit_zone.name
+        ),
+        false
+      )
+    )
+    error_message = "ngfw_extra_transit_zone.name must be 2 to 15 lowercase letters, digits, or hyphens and cannot reuse dmz, landing, mgmt, vdss, or an environment name."
+  }
+  validation {
+    condition = (
+      var.ngfw_extra_transit_zone == null ||
+      try(
+        can(regex(
+          "^[A-Za-z0-9][A-Za-z0-9_.-]{0,30}$",
+          var.ngfw_extra_transit_zone.zone_name
+        )) &&
+        !contains(
+          ["trust", "untrust"],
+          lower(var.ngfw_extra_transit_zone.zone_name)
+        ),
+        false
+      )
+    )
+    error_message = "ngfw_extra_transit_zone.zone_name must be 1 to 31 letters, digits, underscores, periods, or hyphens and cannot be Trust or Untrust."
+  }
+  validation {
+    condition = (
+      var.ngfw_extra_transit_zone == null ||
+      try(
+        toset(keys(var.ngfw_extra_transit_zone.subnets)) ==
+        toset(keys(var.regions)) &&
+        alltrue([
+          for _, s in var.ngfw_extra_transit_zone.subnets :
+          can(cidrhost(s.ip_cidr_range, 0)) &&
+          !strcontains(s.ip_cidr_range, ":")
+        ]),
+        false
+      )
+    )
+    error_message = "ngfw_extra_transit_zone.subnets needs exactly one valid IPv4 subnet per regions key."
+  }
+  validation {
+    condition = (
+      var.ngfw_extra_transit_zone == null ||
+      try(
+        alltrue([
+          for r in var.ngfw_extra_transit_zone.destination_ranges :
+          can(cidrhost(r, 0)) && !strcontains(r, ":") &&
+          !endswith(r, "/0")
+        ]),
+        false
+      )
+    )
+    error_message = "ngfw_extra_transit_zone.destination_ranges must be IPv4 CIDRs other than a /0 default route, which stays on the DMZ interface."
+  }
+  validation {
+    condition = (
+      var.ngfw_extra_transit_zone == null ||
+      try(
+        length(var.ngfw_extra_transit_zone.ilb_route_ranges) > 0 &&
+        alltrue([
+          for r in var.ngfw_extra_transit_zone.ilb_route_ranges :
+          can(cidrhost(r, 0)) && !strcontains(r, ":")
+        ]),
+        false
+      )
+    )
+    error_message = "ngfw_extra_transit_zone.ilb_route_ranges must list at least one IPv4 CIDR."
+  }
+  validation {
+    # PAN-OS needs a single route per destination, and a transit range that
+    # matches a VDSS or spoke range would steer that range out of the wrong
+    # interface.
+    condition = (
+      var.ngfw_extra_transit_zone == null ||
+      try(
+        length(setintersection(
+          toset(concat(
+            var.ngfw_extra_transit_zone.destination_ranges,
+            [
+              for _, s in var.ngfw_extra_transit_zone.subnets :
+              s.ip_cidr_range
+            ]
+          )),
+          toset(concat(
+            values(var.proxy_subnets),
+            flatten([
+              for _, nets in var.subnets : [
+                for s in nets : concat(
+                  [s.ip_cidr_range],
+                  [
+                    for _, r in(
+                      s.secondary_ip_ranges == null
+                      ? {}
+                      : s.secondary_ip_ranges
+                    ) : r.ip_cidr_range if r.ip_cidr_range != null
+                  ]
+                )
+              ]
+            ])
+          ))
+        )) == 0,
+        false
+      )
+    )
+    error_message = "ngfw_extra_transit_zone subnet and destination_ranges CIDRs cannot repeat a CIDR from subnets or proxy_subnets."
+  }
+  validation {
+    # Compute Engine allows one vNIC per vCPU between 2 and 10 vCPUs, so the
+    # fourth NGFW NIC needs at least 4 vCPUs.
+    condition = (
+      var.ngfw_extra_transit_zone == null ||
+      try(
+        tonumber(
+          strcontains(var.ngfw_machine_type, "custom-")
+          ? regex("custom-([0-9]+)-", var.ngfw_machine_type)[0]
+          : regex("^[a-z0-9]+-[a-z0-9]+-([0-9]+)", var.ngfw_machine_type)[0]
+        ) >= 4,
+        false
+      )
+    )
+    error_message = "ngfw_extra_transit_zone needs an ngfw_machine_type with at least 4 vCPUs, such as n2d-standard-4, because each vCPU supports one vNIC."
+  }
+}
+
 variable "ngfw_health_check" {
   description = "Health check configuration for NGFW managed instance groups and internal load balancers. Defaults to TCP port 22 for backward compatibility; set protocol to HTTPS with port 443 and request_path /unauth/php/health.php for dataplane health probing after adding TCP/443 health check firewall rules on landing and dmz."
   type = object({

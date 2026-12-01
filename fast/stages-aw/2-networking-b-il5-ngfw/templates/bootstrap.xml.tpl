@@ -185,7 +185,29 @@
                 </dhcp-client>
                 <interface-management-profile>ssh-https-ping</interface-management-profile>
               </layer3>
-            </entry>
+            </entry>%{ if transit_zone != null }
+            <entry name="${ transit_zone.interface }">
+              <layer3>
+                <ndp-proxy>
+                  <enabled>no</enabled>
+                </ndp-proxy>
+                <sdwan-link-settings>
+                  <upstream-nat>
+                    <enable>no</enable>
+                    <static-ip/>
+                  </upstream-nat>
+                  <enable>no</enable>
+                  <ipv6-enable>no</ipv6-enable>
+                </sdwan-link-settings>
+                <lldp>
+                  <enable>no</enable>
+                </lldp>
+                <dhcp-client>
+                  <create-default-route>no</create-default-route>
+                </dhcp-client>
+                <interface-management-profile>ssh-healthcheck</interface-management-profile>
+              </layer3>
+            </entry>%{ endif }
           </ethernet>
         </interface>
         <profiles>
@@ -384,7 +406,8 @@
             </ecmp>
             <interface>
               <member>ethernet1/1</member>
-              <member>ethernet1/2</member>
+              <member>ethernet1/2</member>%{ if transit_zone != null }
+              <member>${ transit_zone.interface }</member>%{ endif }
             </interface>
             <routing-table>
               <ip>
@@ -404,7 +427,21 @@
                       <unicast/>
                     </route-table>
                   </entry>
-                  %{ endfor }
+                  %{ endfor }%{ if transit_zone != null }%{ for name, cidr in transit_zone.routes }
+                  <entry name="${name}">
+                    <nexthop>
+                      <ip-address>${transit_zone.gateway_ip}</ip-address>
+                    </nexthop>
+                    <bfd>
+                      <profile>None</profile>
+                    </bfd>
+                    <interface>${transit_zone.interface}</interface>
+                    <metric>10</metric>
+                    <destination>${cidr}</destination>
+                    <route-table>
+                      <unicast/>
+                    </route-table>
+                  </entry>%{ endfor }%{ endif }
                 </static-route>
               </ip>
             </routing-table>
@@ -498,7 +535,14 @@
                   <member>ethernet1/1</member>
                 </layer3>
               </network>
-            </entry>
+            </entry>%{ if transit_zone != null }
+            <entry name="${ transit_zone.zone }">
+              <network>
+                <layer3>
+                  <member>${ transit_zone.interface }</member>
+                </layer3>
+              </network>
+            </entry>%{ endif }
           </zone>
           <service/>
           <service-group/>
@@ -590,7 +634,8 @@
             <network>
               <interface>
                 <member>ethernet1/1</member>
-                <member>ethernet1/2</member>
+                <member>ethernet1/2</member>%{ if transit_zone != null }
+                <member>${ transit_zone.interface }</member>%{ endif }
               </interface>
             </network>
           </import>

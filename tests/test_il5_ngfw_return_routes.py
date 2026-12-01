@@ -124,6 +124,7 @@ output "bootstrap_xml" {
     syslog_format                 = "IETF"
     syslog_server                 = ""
     syslog_facility               = "LOG_USER"
+    transit_zone                  = null
   })
 }
 """
@@ -164,7 +165,15 @@ class TestIl5NgfwReturnRouteWiring(unittest.TestCase):
     def test_trusted_interface_has_no_default_route(self):
         # This is why the static routes matter: without one, a reply follows
         # the DMZ interface's default route.
-        text = re.sub(r"%\{[^}]*\}", "", _TEMPLATE.read_text("utf-8"))
+        # Drop the optional ethernet1/3 transit zone blocks, which render only
+        # when ngfw_extra_transit_zone is set.
+        text = re.sub(
+            r"%\{ if transit_zone != null \}.*?%\{ endif \}",
+            "",
+            _TEMPLATE.read_text("utf-8"),
+            flags=re.DOTALL,
+        )
+        text = re.sub(r"%\{[^}]*\}", "", text)
         root = ElementTree.fromstring(re.sub(r"\$\{[^}]*\}", "x", text))
         interfaces = root.find(".//network/interface/ethernet")
         trusted = interfaces.find("entry[@name='ethernet1/2']/layer3")

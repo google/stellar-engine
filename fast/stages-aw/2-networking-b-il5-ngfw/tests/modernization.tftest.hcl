@@ -222,6 +222,7 @@ run "defaults_preserve_peering_and_legacy_behavior" {
             syslog_format                 = local._ngfw_syslog_format
             syslog_server                 = local._ngfw_syslog_server
             syslog_facility               = local._ngfw_syslog_facility
+            transit_zone                  = null
           }),
           expected
         )
@@ -259,6 +260,7 @@ run "defaults_preserve_peering_and_legacy_behavior" {
             syslog_format                 = local._ngfw_syslog_format
             syslog_server                 = local._ngfw_syslog_server
             syslog_facility               = local._ngfw_syslog_facility
+            transit_zone                  = null
           }),
           omitted
         )
@@ -531,6 +533,7 @@ run "ngfw_hardening_stig_secret_and_dns_forwarding_plan_cleanly" {
             syslog_format                 = local._ngfw_syslog_format
             syslog_server                 = local._ngfw_syslog_server
             syslog_facility               = local._ngfw_syslog_facility
+            transit_zone                  = null
           }),
           expected
         )
@@ -561,6 +564,7 @@ run "ngfw_hardening_stig_secret_and_dns_forwarding_plan_cleanly" {
           syslog_format                 = local._ngfw_syslog_format
           syslog_server                 = local._ngfw_syslog_server
           syslog_facility               = local._ngfw_syslog_facility
+          transit_zone                  = null
         }),
         "<log-setting>"
       ) &&
@@ -1205,6 +1209,7 @@ run "ngfw_syslog_tls_ietf_with_ca_secret_and_machine_type" {
           syslog_format                 = local._ngfw_syslog_format
           syslog_server                 = local._ngfw_syslog_server
           syslog_facility               = local._ngfw_syslog_facility
+          transit_zone                  = null
         }),
         expected
       )
@@ -1276,6 +1281,7 @@ run "ngfw_syslog_bsd_fqdn_without_default_rule_forwarding" {
             syslog_format                 = local._ngfw_syslog_format
             syslog_server                 = local._ngfw_syslog_server
             syslog_facility               = local._ngfw_syslog_facility
+            transit_zone                  = null
           }),
           expected
         )
@@ -1310,6 +1316,7 @@ run "ngfw_syslog_bsd_fqdn_without_default_rule_forwarding" {
             syslog_format                 = local._ngfw_syslog_format
             syslog_server                 = local._ngfw_syslog_server
             syslog_facility               = local._ngfw_syslog_facility
+            transit_zone                  = null
           }),
           omitted
         )

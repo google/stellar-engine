@@ -46,6 +46,7 @@ Stage 2 deploys centralized hub-and-spoke Shared VPC infrastructure inspected by
   - [Private Services Access VPC Service Controls](#private-services-access-vpc-service-controls)
   - [Hybrid Cloud DNS forwarding](#hybrid-cloud-dns-forwarding)
   - [NGFW health checks and load balancers](#ngfw-health-checks-and-load-balancers)
+  - [NGFW extra transit zone](#ngfw-extra-transit-zone)
   - [NGFW STIG hardening and secrets](#ngfw-stig-hardening-and-secrets)
   - [NGFW TLS syslog forwarding](#ngfw-tls-syslog-forwarding)
   - [NGFW BYOL licensing](#ngfw-byol-licensing)
@@ -152,7 +153,7 @@ This stage does not deploy VPN or Interconnect tunnels by default. When hybrid c
 
 ### Routing
 
-Each [`net-vpc`](../../../modules/net-vpc) call in `net-vdss.tf` and `branch-net-envs.tf` configures Private Google Access routes (unless `psc_google_apis.enabled = true`), while `ngfw-routes.tf` computes NGFW return routes across every spoke primary subnet, secondary range, and proxy-only subnet for `templates/bootstrap.xml.tpl`, `ngfw.tf` configures `default-route-nva` in `vdss-landing-0`, `net-vdss.tf` configures `default-route-mgmt` in `vdss-mgmt-0`, and `factory-ncc.tf` with `ngfw.tf` configures spoke default routes when `transit_mode = "ncc"`.
+Each [`net-vpc`](../../../modules/net-vpc) call in `net-vdss.tf` and `branch-net-envs.tf` configures Private Google Access routes (unless `psc_google_apis.enabled = true`), while `ngfw-routes.tf` computes NGFW return routes across every spoke primary subnet, secondary range, and proxy-only subnet for `templates/bootstrap.xml.tpl`, `ngfw.tf` configures `default-route-nva` in `vdss-landing-0`, `net-vdss.tf` configures `default-route-mgmt` in `vdss-mgmt-0`, and `factory-ncc.tf` with `ngfw.tf` configures spoke default routes when `transit_mode = "ncc"`. When `ngfw_extra_transit_zone` is set, `ngfw-transit-zone.tf` adds the transit VPC, its internal load balancer, and its routes to that load balancer.
 
 ### Firewalls
 
@@ -330,6 +331,21 @@ Customize dataplane probing and load balancer failover behavior with `ngfw_healt
 - Set `ngfw_ilb_config.persist_conn_on_unhealthy = "NEVER_PERSIST"` with optional `connection_draining_timeout_sec` and `failover_config` to drop stale sessions when an NGFW instance fails health checks.
 - Set `ngfw_ilb_config.trusted_static_ips` and `ngfw_ilb_config.untrusted_static_ips` keyed by region name or alias to reserve deterministic internal VIPs through `modules/net-address`.
 
+### NGFW extra transit zone
+
+Set `ngfw_extra_transit_zone` to put a dedicated transit segment, such as a hybrid, partner, or cross-cloud VPN or Interconnect landing VPC, behind its own NGFW interface and PAN-OS zone instead of attaching it to `vdss-landing-0`:
+
+- Leaving `ngfw_extra_transit_zone = null` keeps the three-NIC instance template, renders `bootstrap.xml` byte for byte as before, and plans no new resources.
+- When set, Stage 2 creates `vdss-<name>-0` (`name` defaults to `transit`) with a flow-logged `<name>-default` subnet per `regions` key through `modules/net-vpc`, deletes the default internet route, and keeps the `private.googleapis.com` and `restricted.googleapis.com` routes. Set `vpc_reuse = true` to attach to an existing `vdss-<name>-0` VPC in the VDSS host project instead; Stage 2 then manages only the subnet.
+- Stage 2 appends the transit NIC as `nic3` after the DMZ, management, and landing NICs. With `mgmt-interface-swap`, existing interfaces keep their `ethernet1/1`, management, and `ethernet1/2` mappings, and the new NIC becomes `ethernet1/3` in the `zone_name` zone (`Transit` by default).
+- Compute Engine allows one vNIC per vCPU for machine types with 2 to 10 vCPUs, so plan-time validation requires an `ngfw_machine_type` with at least 4 vCPUs, which the default `n2d-standard-4` meets.
+- An internal passthrough load balancer (`nva-<name>-<region key>`) in the transit VPC uses the same NGFW managed instance groups, health check, and connection tracking as the landing and DMZ load balancers, so symmetric hashing returns both directions of a flow to the same NGFW. Static routes in the transit VPC send `ilb_route_ranges` (`0.0.0.0/0` by default) to that load balancer.
+- PAN-OS static routes send the transit subnet and every `destination_ranges` CIDR (for example on-premises or partner ranges) out of `ethernet1/3`. Plan-time validation rejects `/0`, IPv6, and CIDRs that repeat a `subnets` or `proxy_subnets` range.
+- `bootstrap.xml` adds no security, NAT, or allow-all rule for the new zone. Traffic between the transit zone and the `Trust` or `Untrust` zones hits `interzone-default` (`deny`), and Stage 2 turns on `log-end` for the default rules whenever the transit zone is set. Add explicit zone-to-zone rules with security profiles in PAN-OS or Panorama for each flow you approve.
+- The transit VPC firewall allows only logged Google health check probes to the `nva` tag by default. Add ingress rules for approved transit sources under `firewall_rules.<name>`, and allow the transit source ranges in the spoke VPC firewalls, because the NGFW forwards transit traffic without source NAT.
+- Keep `vdss-<name>-0` out of `ncc_hubs` and VPC peering, and advertise spoke ranges to on-premises networks through Cloud Router custom advertisements in the transit VPC, so every flow between the transit segment and the landing or spoke VPCs crosses the NGFW.
+- Enabling, disabling, or changing the transit zone changes the NGFW instance template and `bootstrap.xml`, so the managed instance group replaces running NGFW instances as described in [Bootstrap XML updates](#bootstrap-xml-updates).
+
 ### NGFW STIG hardening and secrets
 
 Configure DISA STIG bootstrap defaults, instance sizing, and write-only Secret Manager storage with `ngfw_stig_config`, `ngfw_machine_type`, and `ngfw_admin_password_secret`:
@@ -409,6 +425,7 @@ After changing firewall settings in the Palo Alto console, export the running co
 - `return_routes` and `lz_gateway_ip` wrap the static-route template loop from `%{ for` to `%{ endfor`.
 - `timezone` and `login_banner` appear under `deviceconfig` and `system`, and `admin_lockout_enabled`, `admin_lockout_failed_attempts`, and `admin_lockout_time_minutes` appear under `deviceconfig`, `setting`, and `management`.
 - `log_default_security_rules` and `syslog_forward_default_rules` render `<default-security-rules>` under `vsys1` and `rulebase`.
+- `transit_zone` renders the optional `ethernet1/3` interface, virtual router and import members, static routes, and zone entry, and stays `null` unless `ngfw_extra_transit_zone` is set.
 
 Terraform builds `return_routes` from every spoke subnet, secondary range, and proxy-only subnet, and the NGFW instance template tracks the hash of the rendered `bootstrap.xml` file. Adding or removing a spoke range causes the next `terraform apply` to create a new instance template and replace running NGFW instances through the managed instance group, dropping active connections on replaced instances and discarding any live NGFW changes not merged into `templates/bootstrap.xml.tpl`.
 
@@ -425,10 +442,10 @@ When redeploying this stage with the same `prefix` after teardown or state loss,
 | [billing_account](variables.tf#L41) | Billing account id. If billing account is not part of the same org set `is_org_level` to false. | <code>object&#40;&#123;&#8230;&#125;&#41;</code> | ✓ |  |
 | [envs_folders](variables.tf#L176) | List of environments to be created for projects to go into. | <code>map&#40;object&#40;&#123;&#8230;&#125;&#41;&#41;</code> | ✓ |  |
 | [folder_ids](variables.tf#L263) | Folders to be used for the networking resources in folders/nnnnnnnnnnn format. If null, folder will be created. | <code>object&#40;&#123;&#8230;&#125;&#41;</code> | ✓ |  |
-| [organization](variables.tf#L881) | Organization details. | <code>object&#40;&#123;&#8230;&#125;&#41;</code> | ✓ |  |
-| [prefix](variables.tf#L897) | Prefix used for resources that need unique names. Use 7 characters or less. | <code>string</code> | ✓ |  |
-| [regions](variables.tf#L981) | Region definitions. Inherited from 0-bootstrap outputs. Must be specified in bootstrap terraform.tfvars. | <code>object&#40;&#123;&#8230;&#125;&#41;</code> | ✓ |  |
-| [tenant_accounts](variables.tf#L1060) | Base Tenant accounts that are created for each folder, provided as a combination of environment and tenant. | <code>map&#40;object&#40;&#123;&#8230;&#125;&#41;&#41;</code> | ✓ |  |
+| [organization](variables.tf#L1047) | Organization details. | <code>object&#40;&#123;&#8230;&#125;&#41;</code> | ✓ |  |
+| [prefix](variables.tf#L1063) | Prefix used for resources that need unique names. Use 7 characters or less. | <code>string</code> | ✓ |  |
+| [regions](variables.tf#L1147) | Region definitions. Inherited from 0-bootstrap outputs. Must be specified in bootstrap terraform.tfvars. | <code>object&#40;&#123;&#8230;&#125;&#41;</code> | ✓ |  |
+| [tenant_accounts](variables.tf#L1226) | Base Tenant accounts that are created for each folder, provided as a combination of environment and tenant. | <code>map&#40;object&#40;&#123;&#8230;&#125;&#41;&#41;</code> | ✓ |  |
 | [assured_workloads](variables.tf#L22) | Configuration for Assured Workloads. | <code>object&#40;&#123;&#8230;&#125;&#41;</code> |  | <code>&#123;&#125;</code> |
 | [billing_override](variables.tf#L54) | Optional billing override configuration. If set, disables service account impersonation for project billing linkage and runs under the user account using the specified quota projects. | <code>object&#40;&#123;&#8230;&#125;&#41;</code> |  | <code>null</code> |
 | [cidrs](variables.tf#L63) | Named CIDR ranges to use in firewall rules. | <code>map&#40;list&#40;string&#41;&#41;</code> |  | <code>&#123;&#125;</code> |
@@ -450,21 +467,22 @@ When redeploying this stage with the same `prefix` after teardown or state loss,
 | [ncc_hubs](variables.tf#L330) | Network Connectivity Center hubs, groups, and spokes in hub_name => config format, merged with YAML definitions from factories_config.ncc_hubs. | <code>map&#40;object&#40;&#123;&#8230;&#125;&#41;&#41;</code> |  | <code>&#123;&#125;</code> |
 | [ngfw_admin_password_secret](variables.tf#L457) | Opt-in NGFW password secret; raise wo_version on rotation. | <code>object&#40;&#123;&#8230;&#125;&#41;</code> |  | <code>&#123;&#125;</code> |
 | [ngfw_byol_license](variables.tf#L491) | Regional Secret Manager reference for NGFW BYOL auth code. | <code>object&#40;&#123;&#8230;&#125;&#41;</code> |  | <code>null</code> |
-| [ngfw_health_check](variables.tf#L560) | Health check configuration for NGFW managed instance groups and internal load balancers. Defaults to TCP port 22 for backward compatibility; set protocol to HTTPS with port 443 and request_path /unauth/php/health.php for dataplane health probing after adding TCP/443 health check firewall rules on landing and dmz. | <code>object&#40;&#123;&#8230;&#125;&#41;</code> |  | <code>&#123;&#125;</code> |
-| [ngfw_ilb_config](variables.tf#L596) | Optional internal passthrough load balancer hardening and static VIP configuration for the NGFW trusted landing and untrusted DMZ frontends. | <code>object&#40;&#123;&#8230;&#125;&#41;</code> |  | <code>&#123;&#125;</code> |
-| [ngfw_machine_type](variables.tf#L633) | Compute Engine machine type for Palo Alto NGFW instances. | <code>string</code> |  | <code>&#34;n2d-standard-4&#34;</code> |
-| [ngfw_stig_config](variables.tf#L646) | Optional DISA STIG hardening settings for the Palo Alto NGFW bootstrap XML template. Leave null to keep legacy defaults. FIPS-CC mode requires post-boot CLI or MRT activation rather than bootstrap files. | <code>object&#40;&#123;&#8230;&#125;&#41;</code> |  | <code>null</code> |
-| [ngfw_syslog_config](variables.tf#L703) | Optional off-box TLS syslog forwarding settings for NGFW. | <code>object&#40;&#123;&#8230;&#125;&#41;</code> |  | <code>null</code> |
-| [outputs_location](variables.tf#L891) | Path where providers and tfvars files for the following stages are written. Leave empty to disable. | <code>string</code> |  | <code>null</code> |
-| [proxy_subnets](variables.tf#L908) | VPC proxy-only subnet CIDRs keyed by environment. | <code>map&#40;string&#41;</code> |  | <code>&#123;&#125;</code> |
-| [psa_ranges](variables.tf#L915) | IP ranges used for Private Service Access (e.g. CloudSQL) keyed by lowercase environment name (for example prod, int, test, or dev fallback). | <code>map&#40;list&#40;object&#40;&#123;&#8230;&#125;&#41;&#41;&#41;</code> |  | <code>&#123;&#125;</code> |
-| [psc_google_apis](variables.tf#L935) | Optional per-VPC Private Service Connect endpoints for Google APIs created in the landing hub VPC and environment spoke VPCs. Defaults Service Directory registration to regions.primary when service_directory_registration or its region is unset. | <code>object&#40;&#123;&#8230;&#125;&#41;</code> |  | <code>&#123;&#125;</code> |
-| [regime_mapping](variables.tf#L975) | Compliance regime shorthand mapping. | <code>any</code> |  | <code>null</code> |
-| [service_accounts](variables.tf#L989) | Automation service accounts in name => email format. | <code>object&#40;&#123;&#8230;&#125;&#41;</code> |  | <code>null</code> |
-| [spoke_project_iam](variables.tf#L1005) | Additional authoritative IAM bindings for environment spoke host projects, keyed by environment name (for example dev or prod) and role. | <code>map&#40;map&#40;list&#40;string&#41;&#41;&#41;</code> |  | <code>&#123;&#125;</code> |
-| [subnets](variables.tf#L1012) | VPC subnet configurations keyed by network name. | <code>map&#40;list&#40;object&#40;&#123;&#8230;&#125;&#41;&#41;&#41;</code> |  | <code>&#123;&#125;</code> |
-| [transit_mode](variables.tf#L1071) | Spoke-to-landing transit mode: peering for classic VPC peering or ncc for Network Connectivity Center. | <code>string</code> |  | <code>&#34;peering&#34;</code> |
-| [vmseries_image](variables.tf#L1085) | The image name from which to boot an instance, including a license type (bundle/flex) and version. | <code>string</code> |  | <code>&#34;vmseries-112&#34;</code> |
+| [ngfw_extra_transit_zone](variables.tf#L560) | Optional extra NGFW dataplane interface (ethernet1/3), PAN-OS zone, transit VPC, and internal load balancer for a dedicated hybrid or partner transit segment. Leave null to keep the three-NIC layout. | <code>object&#40;&#123;&#8230;&#125;&#41;</code> |  | <code>null</code> |
+| [ngfw_health_check](variables.tf#L726) | Health check configuration for NGFW managed instance groups and internal load balancers. Defaults to TCP port 22 for backward compatibility; set protocol to HTTPS with port 443 and request_path /unauth/php/health.php for dataplane health probing after adding TCP/443 health check firewall rules on landing and dmz. | <code>object&#40;&#123;&#8230;&#125;&#41;</code> |  | <code>&#123;&#125;</code> |
+| [ngfw_ilb_config](variables.tf#L762) | Optional internal passthrough load balancer hardening and static VIP configuration for the NGFW trusted landing and untrusted DMZ frontends. | <code>object&#40;&#123;&#8230;&#125;&#41;</code> |  | <code>&#123;&#125;</code> |
+| [ngfw_machine_type](variables.tf#L799) | Compute Engine machine type for Palo Alto NGFW instances. | <code>string</code> |  | <code>&#34;n2d-standard-4&#34;</code> |
+| [ngfw_stig_config](variables.tf#L812) | Optional DISA STIG hardening settings for the Palo Alto NGFW bootstrap XML template. Leave null to keep legacy defaults. FIPS-CC mode requires post-boot CLI or MRT activation rather than bootstrap files. | <code>object&#40;&#123;&#8230;&#125;&#41;</code> |  | <code>null</code> |
+| [ngfw_syslog_config](variables.tf#L869) | Optional off-box TLS syslog forwarding settings for NGFW. | <code>object&#40;&#123;&#8230;&#125;&#41;</code> |  | <code>null</code> |
+| [outputs_location](variables.tf#L1057) | Path where providers and tfvars files for the following stages are written. Leave empty to disable. | <code>string</code> |  | <code>null</code> |
+| [proxy_subnets](variables.tf#L1074) | VPC proxy-only subnet CIDRs keyed by environment. | <code>map&#40;string&#41;</code> |  | <code>&#123;&#125;</code> |
+| [psa_ranges](variables.tf#L1081) | IP ranges used for Private Service Access (e.g. CloudSQL) keyed by lowercase environment name (for example prod, int, test, or dev fallback). | <code>map&#40;list&#40;object&#40;&#123;&#8230;&#125;&#41;&#41;&#41;</code> |  | <code>&#123;&#125;</code> |
+| [psc_google_apis](variables.tf#L1101) | Optional per-VPC Private Service Connect endpoints for Google APIs created in the landing hub VPC and environment spoke VPCs. Defaults Service Directory registration to regions.primary when service_directory_registration or its region is unset. | <code>object&#40;&#123;&#8230;&#125;&#41;</code> |  | <code>&#123;&#125;</code> |
+| [regime_mapping](variables.tf#L1141) | Compliance regime shorthand mapping. | <code>any</code> |  | <code>null</code> |
+| [service_accounts](variables.tf#L1155) | Automation service accounts in name => email format. | <code>object&#40;&#123;&#8230;&#125;&#41;</code> |  | <code>null</code> |
+| [spoke_project_iam](variables.tf#L1171) | Additional authoritative IAM bindings for environment spoke host projects, keyed by environment name (for example dev or prod) and role. | <code>map&#40;map&#40;list&#40;string&#41;&#41;&#41;</code> |  | <code>&#123;&#125;</code> |
+| [subnets](variables.tf#L1178) | VPC subnet configurations keyed by network name. | <code>map&#40;list&#40;object&#40;&#123;&#8230;&#125;&#41;&#41;&#41;</code> |  | <code>&#123;&#125;</code> |
+| [transit_mode](variables.tf#L1237) | Spoke-to-landing transit mode: peering for classic VPC peering or ncc for Network Connectivity Center. | <code>string</code> |  | <code>&#34;peering&#34;</code> |
+| [vmseries_image](variables.tf#L1251) | The image name from which to boot an instance, including a license type (bundle/flex) and version. | <code>string</code> |  | <code>&#34;vmseries-112&#34;</code> |
 
 ## Outputs
 

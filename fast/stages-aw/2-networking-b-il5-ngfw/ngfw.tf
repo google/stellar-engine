@@ -64,9 +64,11 @@ locals {
     local._ngfw_syslog_enabled &&
     try(var.ngfw_syslog_config.forward_default_rules, false)
   )
+  # The extra transit zone relies on interzone-default deny, so log it.
   _ngfw_log_default_security_rules = (
     try(var.ngfw_stig_config.log_default_security_rules, false) ||
-    local._ngfw_syslog_forward_default_rules
+    local._ngfw_syslog_forward_default_rules ||
+    var.ngfw_extra_transit_zone != null
   )
   _ngfw_syslog_ca_data = (
     data.google_secret_manager_regional_secret_version.ngfw_syslog_ca
@@ -502,6 +504,7 @@ resource "google_storage_bucket_object" "bootstrap_xml" {
     syslog_format                 = local._ngfw_syslog_format
     syslog_server                 = local._ngfw_syslog_server
     syslog_facility               = local._ngfw_syslog_facility
+    transit_zone                  = local._ngfw_xt_bootstrap[each.key]
   })
   bucket = module.ngfw-bootstrap-bucket[each.key].name
 }
@@ -568,6 +571,20 @@ resource "google_compute_region_instance_template" "ngfw_template" {
   network_interface {
     network    = module.vdss-vpc.self_link
     subnetwork = try(module.vdss-vpc.subnet_self_links["${each.value}/landing-default"], null)
+  }
+  # Appended last so nic0 to nic2 keep their ethernet1/1, management, and
+  # ethernet1/2 mappings; the optional transit NIC becomes ethernet1/3.
+  dynamic "network_interface" {
+    for_each = local._ngfw_xt_enabled ? [""] : []
+    content {
+      network = module.ngfw-transit-vpc[0].self_link
+      subnetwork = try(
+        module.ngfw-transit-vpc[0].subnet_self_links[
+          "${each.value}/${local._ngfw_xt_subnet}"
+        ],
+        null
+      )
+    }
   }
 
   metadata = merge(
