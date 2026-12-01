@@ -14,8 +14,12 @@
 
 """Checks the NGFW instance template and bootstrap hardening in Stage 2b."""
 
+import json
 import pathlib
 import re
+import shutil
+import subprocess
+import tempfile
 import unittest
 from xml.etree import ElementTree
 
@@ -347,6 +351,166 @@ class TestNgfwTemplateHardening(unittest.TestCase):
                 self.assertEqual(
                     hc_rule.findtext("log-setting"), "Forward-To-Syslog"
                 )
+
+    def test_empty_healthcheck_cidrs_omits_lb_health_check_permitted_ip(self):
+        if not shutil.which("terraform"):
+            self.skipTest("terraform is required to render bootstrap.xml.tpl")
+        template = _IL5_NET_DIR / "templates/bootstrap.xml.tpl"
+        harness = """
+variable "template" {
+  type = string
+}
+
+variable "healthcheck_cidrs" {
+  type = list(string)
+}
+
+variable "ilb_health_check" {
+  type = object({
+    trusted_vip    = string
+    untrusted_vip  = string
+    dmz_gateway_ip = string
+    port           = number
+    ssh            = bool
+    https          = bool
+  })
+  default = null
+}
+
+output "xml" {
+  value = templatefile(var.template, {
+    password_hash                 = "hash"
+    ssh_pubkey                    = "ssh-rsa key"
+    healthcheck_cidrs             = var.healthcheck_cidrs
+    iap_cidrs                     = ["35.235.240.0/20"]
+    return_routes                 = {}
+    lz_gateway_ip                 = "10.64.0.1"
+    min_password_length           = 12
+    timezone                      = "US/Pacific"
+    login_banner                  = ""
+    enable_https_healthcheck      = false
+    admin_lockout_enabled         = false
+    admin_lockout_failed_attempts = 0
+    admin_lockout_time_minutes    = 0
+    log_default_security_rules    = false
+    syslog_enabled                = false
+    syslog_forward_default_rules  = false
+    syslog_ca_cert                = ""
+    syslog_ca_cert_algorithm      = "RSA"
+    syslog_profile_name           = "syslog-collector"
+    syslog_transport              = "SSL"
+    syslog_port                   = 6514
+    syslog_format                 = "IETF"
+    syslog_server                 = ""
+    syslog_facility               = "LOG_USER"
+    ilb_health_check              = var.ilb_health_check
+  })
+}
+"""
+        with tempfile.TemporaryDirectory() as tmp:
+            workdir = pathlib.Path(tmp)
+            (workdir / "main.tf").write_text(harness, encoding="utf-8")
+            subprocess.run(
+                ["terraform", "init", "-backend=false", "-input=false"],
+                cwd=workdir,
+                check=True,
+                capture_output=True,
+                text=True,
+            )
+
+            def _render(healthcheck_cidrs, ilb_health_check):
+                vars_payload = {
+                    "template": str(template),
+                    "healthcheck_cidrs": healthcheck_cidrs,
+                    "ilb_health_check": ilb_health_check,
+                }
+                (workdir / "vars.tfvars.json").write_text(
+                    json.dumps(vars_payload), encoding="utf-8"
+                )
+                subprocess.run(
+                    [
+                        "terraform",
+                        "plan",
+                        "-input=false",
+                        "-var-file=vars.tfvars.json",
+                        "-out=plan",
+                    ],
+                    cwd=workdir,
+                    check=True,
+                    capture_output=True,
+                    text=True,
+                )
+                show = subprocess.run(
+                    ["terraform", "show", "-json", "plan"],
+                    cwd=workdir,
+                    check=True,
+                    capture_output=True,
+                    text=True,
+                )
+                plan = json.loads(show.stdout)
+                return plan["planned_values"]["outputs"]["xml"]["value"]
+
+            ilb_cfg = {
+                "trusted_vip": "10.64.0.10",
+                "untrusted_vip": "10.64.1.10",
+                "dmz_gateway_ip": "10.64.1.1",
+                "port": 22,
+                "ssh": True,
+                "https": False,
+            }
+            xml_empty = _render([], ilb_cfg)
+            self.assertNotIn("<permitted-ip></permitted-ip>", xml_empty)
+            root_empty = ElementTree.fromstring(xml_empty)
+            self.assertIsNone(
+                root_empty.find(
+                    ".//network/profiles/interface-management-profile/"
+                    "entry[@name='lb-health-check']"
+                )
+            )
+            for lb_name in ("loopback.1", "loopback.2"):
+                lb = root_empty.find(
+                    f".//network/interface/loopback/units/"
+                    f"entry[@name='{lb_name}']"
+                )
+                self.assertIsNotNone(lb)
+                self.assertIsNone(lb.find("interface-management-profile"))
+            self.assertEqual(
+                [
+                    e.get("name")
+                    for e in root_empty.findall(".//static-route/entry")
+                    if (e.get("name") or "").startswith("lb-hc-")
+                ],
+                [],
+            )
+            for rule_name in ("Allow ILB HC Untrust", "Allow ILB HC Trust"):
+                self.assertIsNone(
+                    root_empty.find(
+                        f".//rulebase/security/rules/entry[@name='{rule_name}']"
+                    )
+                )
+
+            xml_disabled = _render(["35.191.0.0/16"], None)
+            root_disabled = ElementTree.fromstring(xml_disabled)
+            self.assertIsNone(
+                root_disabled.find(".//network/interface/loopback")
+            )
+            self.assertIsNone(
+                root_disabled.find(
+                    ".//network/profiles/interface-management-profile/"
+                    "entry[@name='lb-health-check']"
+                )
+            )
+            self.assertIsNone(
+                root_disabled.find(
+                    ".//virtual-router/entry[@name='default']/ecmp/"
+                    "symmetric-return"
+                )
+            )
+            self.assertIsNone(
+                root_disabled.find(
+                    ".//vsys/entry[@name='vsys1']/zone/entry[@name='lb-checks']"
+                )
+            )
 
 
 if __name__ == "__main__":

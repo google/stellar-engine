@@ -609,9 +609,10 @@ variable "ngfw_health_check" {
 }
 
 variable "ngfw_ilb_config" {
-  description = "Optional internal passthrough load balancer hardening and static VIP configuration for the NGFW trusted landing and untrusted DMZ frontends."
+  description = "Optional internal passthrough load balancer hardening, static VIP, and opt-in loopback health-check configuration for the NGFW trusted landing and untrusted DMZ frontends."
   type = object({
     connection_draining_timeout_sec = optional(number)
+    enable_loopback_health_checks   = optional(bool, false)
     failover_config = optional(object({
       disable_conn_drain        = optional(bool)
       drop_traffic_if_unhealthy = optional(bool)

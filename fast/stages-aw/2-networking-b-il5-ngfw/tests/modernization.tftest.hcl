@@ -165,12 +165,13 @@ run "defaults_preserve_peering_and_legacy_behavior" {
 
   assert {
     condition = (
-      length(module.ngfw-ilb-addresses) == 1 &&
-      toset(keys(module.ngfw-ilb-addresses[0].internal_addresses)) == toset(["nva-dmz-primary", "nva-vdss-primary"]) &&
-      local._ngfw_ilb_addresses["nva-dmz-primary"].address == null &&
-      local._ngfw_ilb_addresses["nva-vdss-primary"].address == null
+      local._ngfw_loopback_hc_enabled == false &&
+      length(module.ngfw-ilb-addresses) == 0 &&
+      length(local._ngfw_ilb_addresses) == 0 &&
+      local._ngfw_ilb_vips["primary"].trusted == null &&
+      local._ngfw_ilb_vips["primary"].untrusted == null
     )
-    error_message = "Default deployment must reserve dynamic internal ILB VIPs for PAN-OS health check loopbacks."
+    error_message = "Default deployment with enable_loopback_health_checks = false and unset static IPs must not reserve ngfw-ilb-addresses."
   }
 
   assert {
@@ -201,22 +202,7 @@ run "defaults_preserve_peering_and_legacy_behavior" {
           "version=\"11.2.0\"",
           "<vm_series version=\"5.1.0\">",
           "<op-command-modes>mgmt-interface-swap</op-command-modes>",
-          "<entry name=\"loopback.1\">",
-          "<entry name=\"10.64.0.10/32\"/>",
-          "<entry name=\"loopback.2\">",
-          "<entry name=\"10.64.1.10/32\"/>",
-          "<interface-management-profile>lb-health-check</interface-management-profile>",
-          "<entry name=\"lb-health-check\">",
-          "<symmetric-return>yes</symmetric-return>",
-          "<entry name=\"lb-hc-dmz-0\">",
-          "<entry name=\"lb-hc-vdss-0\">",
-          "<entry name=\"lb-checks\">",
-          "<entry name=\"svc-ilb-health-check\">",
-          "<port>22</port>",
-          "<entry name=\"Allow ILB HC Untrust\"",
-          "<entry name=\"Allow ILB HC Trust\"",
-          "<member>10.64.0.10</member>",
-          "<member>10.64.1.10</member>",
+          "<service/>",
           ] : strcontains(
           templatefile("./templates/bootstrap.xml.tpl", {
             password_hash                 = "mock"
@@ -243,14 +229,7 @@ run "defaults_preserve_peering_and_legacy_behavior" {
             syslog_format                 = local._ngfw_syslog_format
             syslog_server                 = local._ngfw_syslog_server
             syslog_facility               = local._ngfw_syslog_facility
-            ilb_health_check = {
-              trusted_vip    = "10.64.0.10"
-              untrusted_vip  = "10.64.1.10"
-              dmz_gateway_ip = "10.64.1.1"
-              port           = local._ngfw_hc_port
-              ssh            = local._ngfw_hc_ssh
-              https          = local._ngfw_hc_https
-            }
+            ilb_health_check              = null
           }),
           expected
         )
@@ -262,6 +241,15 @@ run "defaults_preserve_peering_and_legacy_behavior" {
           "<default-security-rules>",
           "<log-settings>",
           "<certificate>",
+          "<loopback>",
+          "lb-health-check",
+          "<symmetric-return>",
+          "lb-hc-dmz-",
+          "lb-hc-vdss-",
+          "lb-checks",
+          "svc-ilb-health-check",
+          "Allow ILB HC Untrust",
+          "Allow ILB HC Trust",
           ] : !strcontains(
           templatefile("./templates/bootstrap.xml.tpl", {
             password_hash                 = "mock"
@@ -288,14 +276,7 @@ run "defaults_preserve_peering_and_legacy_behavior" {
             syslog_format                 = local._ngfw_syslog_format
             syslog_server                 = local._ngfw_syslog_server
             syslog_facility               = local._ngfw_syslog_facility
-            ilb_health_check = {
-              trusted_vip    = "10.64.0.10"
-              untrusted_vip  = "10.64.1.10"
-              dmz_gateway_ip = "10.64.1.1"
-              port           = local._ngfw_hc_port
-              ssh            = local._ngfw_hc_ssh
-              https          = local._ngfw_hc_https
-            }
+            ilb_health_check              = null
           }),
           omitted
         )
@@ -334,16 +315,152 @@ run "defaults_preserve_peering_and_legacy_behavior" {
   }
 }
 
-run "ncc_transit_and_per_vpc_psc_plan_cleanly" {
+run "opt_in_loopback_health_checks_reserves_vips_and_renders_loopbacks" {
   command = plan
 
-  override_resource {
-    target          = module.ngfw-ilb-addresses[0].google_compute_address.internal["nva-vdss-primary"]
-    override_during = plan
-    values = {
-      address = "10.64.0.10"
+  providers = {
+    google              = google
+    google.billing      = google.billing
+    google-beta         = google-beta
+    google-beta.billing = google-beta.billing
+    external            = external
+    local               = local
+    random              = random
+    time                = time
+    tls                 = tls
+  }
+
+  variables {
+    ngfw_ilb_config = {
+      enable_loopback_health_checks = true
     }
   }
+
+  assert {
+    condition = (
+      local._ngfw_loopback_hc_enabled == true &&
+      length(module.ngfw-ilb-addresses) == 1 &&
+      toset(keys(module.ngfw-ilb-addresses[0].internal_addresses)) == toset(["nva-dmz-primary", "nva-vdss-primary"]) &&
+      local._ngfw_ilb_addresses["nva-dmz-primary"].address == null &&
+      local._ngfw_ilb_addresses["nva-vdss-primary"].address == null
+    )
+    error_message = "Opting in to enable_loopback_health_checks must reserve both dynamic internal ILB VIPs for PAN-OS health check loopbacks."
+  }
+
+  assert {
+    condition = alltrue([
+      for expected in [
+        "<entry name=\"loopback.1\">",
+        "<entry name=\"10.64.0.10/32\"/>",
+        "<entry name=\"loopback.2\">",
+        "<entry name=\"10.64.1.10/32\"/>",
+        "<interface-management-profile>lb-health-check</interface-management-profile>",
+        "<entry name=\"lb-health-check\">",
+        "<symmetric-return>yes</symmetric-return>",
+        "<entry name=\"lb-hc-dmz-0\">",
+        "<entry name=\"lb-hc-vdss-0\">",
+        "<entry name=\"lb-checks\">",
+        "<entry name=\"svc-ilb-health-check\">",
+        "<port>22</port>",
+        "<entry name=\"Allow ILB HC Untrust\"",
+        "<entry name=\"Allow ILB HC Trust\"",
+        "<member>10.64.0.10</member>",
+        "<member>10.64.1.10</member>",
+        ] : strcontains(
+        templatefile("./templates/bootstrap.xml.tpl", {
+          password_hash                 = "mock"
+          ssh_pubkey                    = "ssh-rsa mock"
+          healthcheck_cidrs             = var.cidrs["healthchecks"]
+          iap_cidrs                     = var.cidrs["iap"]
+          return_routes                 = {}
+          lz_gateway_ip                 = "10.64.0.1"
+          min_password_length           = local._ngfw_min_password_length
+          timezone                      = local._ngfw_timezone
+          login_banner                  = local._ngfw_login_banner
+          enable_https_healthcheck      = local._ngfw_hc_https
+          admin_lockout_enabled         = local._ngfw_admin_lockout_enabled
+          admin_lockout_failed_attempts = local._ngfw_lockout_attempts
+          admin_lockout_time_minutes    = local._ngfw_lockout_minutes
+          log_default_security_rules    = local._ngfw_log_default_security_rules
+          syslog_enabled                = local._ngfw_syslog_enabled
+          syslog_forward_default_rules  = local._ngfw_syslog_forward_default_rules
+          syslog_ca_cert                = local._ngfw_syslog_ca_cert
+          syslog_ca_cert_algorithm      = local._ngfw_syslog_ca_cert_algorithm
+          syslog_profile_name           = local._ngfw_syslog_profile_name
+          syslog_transport              = local._ngfw_syslog_transport
+          syslog_port                   = local._ngfw_syslog_port
+          syslog_format                 = local._ngfw_syslog_format
+          syslog_server                 = local._ngfw_syslog_server
+          syslog_facility               = local._ngfw_syslog_facility
+          ilb_health_check = {
+            trusted_vip    = "10.64.0.10"
+            untrusted_vip  = "10.64.1.10"
+            dmz_gateway_ip = "10.64.1.1"
+            port           = local._ngfw_hc_port
+            ssh            = local._ngfw_hc_ssh
+            https          = local._ngfw_hc_https
+          }
+        }),
+        expected
+      )
+    ])
+    error_message = "Opt-in loopback health checks must render loopback VIPs, lb-health-check profile, ECMP symmetric return, routes, and security rules."
+  }
+
+  assert {
+    condition = alltrue([
+      for omitted in [
+        "<entry name=\"lb-health-check\">",
+        "<interface-management-profile>lb-health-check</interface-management-profile>",
+        "lb-hc-dmz-",
+        "lb-hc-vdss-",
+        "Allow ILB HC Untrust",
+        "Allow ILB HC Trust",
+        "<permitted-ip></permitted-ip>",
+        ] : !strcontains(
+        templatefile("./templates/bootstrap.xml.tpl", {
+          password_hash                 = "mock"
+          ssh_pubkey                    = "ssh-rsa mock"
+          healthcheck_cidrs             = []
+          iap_cidrs                     = var.cidrs["iap"]
+          return_routes                 = {}
+          lz_gateway_ip                 = "10.64.0.1"
+          min_password_length           = local._ngfw_min_password_length
+          timezone                      = local._ngfw_timezone
+          login_banner                  = local._ngfw_login_banner
+          enable_https_healthcheck      = local._ngfw_hc_https
+          admin_lockout_enabled         = local._ngfw_admin_lockout_enabled
+          admin_lockout_failed_attempts = local._ngfw_lockout_attempts
+          admin_lockout_time_minutes    = local._ngfw_lockout_minutes
+          log_default_security_rules    = local._ngfw_log_default_security_rules
+          syslog_enabled                = local._ngfw_syslog_enabled
+          syslog_forward_default_rules  = local._ngfw_syslog_forward_default_rules
+          syslog_ca_cert                = local._ngfw_syslog_ca_cert
+          syslog_ca_cert_algorithm      = local._ngfw_syslog_ca_cert_algorithm
+          syslog_profile_name           = local._ngfw_syslog_profile_name
+          syslog_transport              = local._ngfw_syslog_transport
+          syslog_port                   = local._ngfw_syslog_port
+          syslog_format                 = local._ngfw_syslog_format
+          syslog_server                 = local._ngfw_syslog_server
+          syslog_facility               = local._ngfw_syslog_facility
+          ilb_health_check = {
+            trusted_vip    = "10.64.0.10"
+            untrusted_vip  = "10.64.1.10"
+            dmz_gateway_ip = "10.64.1.1"
+            port           = local._ngfw_hc_port
+            ssh            = local._ngfw_hc_ssh
+            https          = local._ngfw_hc_https
+          }
+        }),
+        omitted
+      )
+    ])
+    error_message = "Empty healthcheck_cidrs must omit lb-health-check profile, loopback profile references, lb-hc routes, and health-check rules so PAN-OS never renders an empty permitted-ip block."
+  }
+}
+
+run "ncc_transit_and_per_vpc_psc_plan_cleanly" {
+  command = plan
 
   override_resource {
     target          = module.ilb-nva-vdss["primary"].google_compute_forwarding_rule.default[""]

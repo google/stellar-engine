@@ -173,9 +173,13 @@ locals {
       lookup(var.ngfw_ilb_config.untrusted_static_ips, k, null)
     )
   }
-  # Every ILB VIP is a reserved address, so bootstrap.xml can bind it to a
-  # loopback without a dependency cycle through the MIG and backend service.
-  # A null static IP lets Google Cloud allocate the address in the subnet.
+  _ngfw_loopback_hc_enabled = (
+    var.ngfw_ilb_config.enable_loopback_health_checks
+  )
+  # When loopback health checks are enabled, reserve both ILB VIPs so
+  # bootstrap.xml can bind them to loopbacks without a MIG dependency cycle.
+  # When disabled, only explicit static IPs are reserved to avoid brownfield
+  # ForceNew forwarding rule replacement.
   _ngfw_ilb_addresses = merge(
     {
       for k, ip in local._ngfw_trusted_static_ips :
@@ -187,6 +191,7 @@ locals {
           null
         )
       }
+      if local._ngfw_loopback_hc_enabled || ip != null
     },
     {
       for k, ip in local._ngfw_untrusted_static_ips :
@@ -198,13 +203,26 @@ locals {
           null
         )
       }
+      if local._ngfw_loopback_hc_enabled || ip != null
     }
   )
-  _ngfw_ilb_addrs = module.ngfw-ilb-addresses[0].internal_addresses
+  _ngfw_ilb_addrs = (
+    length(local._ngfw_ilb_addresses) > 0
+    ? module.ngfw-ilb-addresses[0].internal_addresses
+    : {}
+  )
   _ngfw_ilb_vips = {
     for k in keys(var.regions) : k => {
-      trusted   = local._ngfw_ilb_addrs["nva-vdss-${k}"].address
-      untrusted = local._ngfw_ilb_addrs["nva-dmz-${k}"].address
+      trusted = (
+        contains(keys(local._ngfw_ilb_addresses), "nva-vdss-${k}")
+        ? local._ngfw_ilb_addrs["nva-vdss-${k}"].address
+        : null
+      )
+      untrusted = (
+        contains(keys(local._ngfw_ilb_addresses), "nva-dmz-${k}")
+        ? local._ngfw_ilb_addrs["nva-dmz-${k}"].address
+        : null
+      )
     }
   }
 }
@@ -511,16 +529,20 @@ resource "google_storage_bucket_object" "bootstrap_xml" {
     syslog_format                 = local._ngfw_syslog_format
     syslog_server                 = local._ngfw_syslog_server
     syslog_facility               = local._ngfw_syslog_facility
-    ilb_health_check = {
-      trusted_vip   = local._ngfw_ilb_vips[each.key].trusted
-      untrusted_vip = local._ngfw_ilb_vips[each.key].untrusted
-      dmz_gateway_ip = (
-        module.dmz-vpc.subnets["${each.value}/dmz-default"].gateway_address
-      )
-      port  = local._ngfw_hc_port
-      ssh   = local._ngfw_hc_ssh
-      https = local._ngfw_hc_https
-    }
+    ilb_health_check = (
+      local._ngfw_loopback_hc_enabled
+      ? {
+        trusted_vip   = local._ngfw_ilb_vips[each.key].trusted
+        untrusted_vip = local._ngfw_ilb_vips[each.key].untrusted
+        dmz_gateway_ip = (
+          module.dmz-vpc.subnets["${each.value}/dmz-default"].gateway_address
+        )
+        port  = local._ngfw_hc_port
+        ssh   = local._ngfw_hc_ssh
+        https = local._ngfw_hc_https
+      }
+      : null
+    )
   })
   bucket = module.ngfw-bootstrap-bucket[each.key].name
 }

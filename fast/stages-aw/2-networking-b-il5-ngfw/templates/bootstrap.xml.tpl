@@ -186,7 +186,7 @@
                 <interface-management-profile>ssh-https-ping</interface-management-profile>
               </layer3>
             </entry>
-          </ethernet>
+          </ethernet>%{ if ilb_health_check != null }
           <loopback>
             <units>
               <entry name="loopback.1">
@@ -195,8 +195,8 @@
                 </adjust-tcp-mss>
                 <ip>
                   <entry name="${ ilb_health_check.trusted_vip }/32"/>
-                </ip>
-                <interface-management-profile>lb-health-check</interface-management-profile>
+                </ip>%{ if length(healthcheck_cidrs) > 0 }
+                <interface-management-profile>lb-health-check</interface-management-profile>%{ endif }
               </entry>
               <entry name="loopback.2">
                 <adjust-tcp-mss>
@@ -204,11 +204,11 @@
                 </adjust-tcp-mss>
                 <ip>
                   <entry name="${ ilb_health_check.untrusted_vip }/32"/>
-                </ip>
-                <interface-management-profile>lb-health-check</interface-management-profile>
+                </ip>%{ if length(healthcheck_cidrs) > 0 }
+                <interface-management-profile>lb-health-check</interface-management-profile>%{ endif }
               </entry>
             </units>
-          </loopback>
+          </loopback>%{ endif }
         </interface>
         <profiles>
           <monitor-profile>
@@ -236,7 +236,7 @@
               </permitted-ip>
               <ssh>yes</ssh>%{ if enable_https_healthcheck }
               <https>yes</https>%{ endif }
-            </entry>
+            </entry>%{ if ilb_health_check != null && length(healthcheck_cidrs) > 0 }
             <entry name="lb-health-check">
               <permitted-ip>
                 %{ for cidr in healthcheck_cidrs ~}
@@ -245,7 +245,7 @@
               </permitted-ip>%{ if ilb_health_check.ssh }
               <ssh>yes</ssh>%{ endif }%{ if ilb_health_check.https }
               <https>yes</https>%{ endif }
-            </entry>
+            </entry>%{ endif }
           </interface-management-profile>
         </profiles>
         <ike>
@@ -411,20 +411,20 @@
             <ecmp>
               <algorithm>
                 <ip-modulo/>
-              </algorithm>
+              </algorithm>%{ if ilb_health_check != null }
               <enable>yes</enable>
               <symmetric-return>yes</symmetric-return>
-              <max-path>4</max-path>
+              <max-path>4</max-path>%{ endif }
             </ecmp>
             <interface>
               <member>ethernet1/1</member>
-              <member>ethernet1/2</member>
+              <member>ethernet1/2</member>%{ if ilb_health_check != null }
               <member>loopback.1</member>
-              <member>loopback.2</member>
+              <member>loopback.2</member>%{ endif }
             </interface>
             <routing-table>
               <ip>
-                <static-route>
+                <static-route>%{ if ilb_health_check != null && length(healthcheck_cidrs) > 0 }
                   %{ for idx, cidr in healthcheck_cidrs ~}
                   <entry name="lb-hc-dmz-${idx}">
                     <nexthop>
@@ -454,7 +454,7 @@
                       <unicast/>
                     </route-table>
                   </entry>
-                  %{ endfor ~}
+                  %{ endfor ~}%{ endif }
                   %{ for name, cidr in return_routes ~}
                   <entry name="${name}">
                     <nexthop>
@@ -564,7 +564,7 @@
                   <member>ethernet1/1</member>
                 </layer3>
               </network>
-            </entry>
+            </entry>%{ if ilb_health_check != null }
             <entry name="lb-checks">
               <network>
                 <layer3>
@@ -572,8 +572,8 @@
                   <member>loopback.2</member>
                 </layer3>
               </network>
-            </entry>
-          </zone>
+            </entry>%{ endif }
+          </zone>%{ if ilb_health_check != null }
           <service>
             <entry name="svc-ilb-health-check">
               <protocol>
@@ -582,12 +582,13 @@
                 </tcp>
               </protocol>
             </entry>
-          </service>
+          </service>%{ else }
+          <service/>%{ endif }
           <service-group/>
           <schedule/>
           <rulebase>
             <security>
-              <rules>%{ if length(healthcheck_cidrs) > 0 }
+              <rules>%{ if ilb_health_check != null && length(healthcheck_cidrs) > 0 }
                 <entry name="Allow ILB HC Untrust" uuid="6d3c7b4a-5e2b-4d4a-9b88-5d1a9c4b0e12">
                   <to>
                     <member>lb-checks</member>
@@ -746,9 +747,9 @@
             <network>
               <interface>
                 <member>ethernet1/1</member>
-                <member>ethernet1/2</member>
+                <member>ethernet1/2</member>%{ if ilb_health_check != null }
                 <member>loopback.1</member>
-                <member>loopback.2</member>
+                <member>loopback.2</member>%{ endif }
               </interface>
             </network>
           </import>
