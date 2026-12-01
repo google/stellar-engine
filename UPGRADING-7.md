@@ -213,6 +213,8 @@ Schedule maintenance windows for the changes below because each triggers instanc
 - Enforcing 8 KB request-body blocks in `cloud-armor` and `cnap`, encrypted Endpoint Verification with `iap_user` replacement in `beyondcorp`, and all `conditions` via `AND` in `access-context-manager` rejects oversized payloads or non-compliant devices immediately.
 - Running `sa_lockdown.sh` without the `--sa` flag disables `-0r` plan, Stage 3 branch, and `envs` accounts, halting CI/CD `plan` pipelines until re-enabled with comma-separated names like `./sa_lockdown.sh --enable --sa "bootstrap-r,resman-r,networking-r,security-r"`.
 - Using `vpc_sc.perimeter_default.dry_run_spec` in `3-security` shares `access_levels`, `ingress_policies`, `egress_policies`, and `resource_discovery` with enforced `status`, so define trial rules under distinct keys and list trial projects in `resource_discovery.ignore_projects`.
+- Existing `3-security` deployments omitting `kms_keys.*.locations` must pin `locations = ["us", "us-east4", "us-central1"]` before upgrading because defaulting `locations` to `[var.regions.primary]` drops `us` and `us-central1`, destroys those KMS keyrings and keys since `modules/kms/main.tf` has no `prevent_destroy`, and removes those keys from `3-security/outputs.tf`.
+- Existing `4-tenant-factory` deployments with `regions.primary != "us-east4"` omitting `storage_location` must pin `storage_location = "us-east4"` before upgrading to avoid `ForceNew` replacement of tenant `tf-state` buckets, Log Analytics buckets, and SIEM Pub/Sub regions; ensure KMS key regions such as `logging.bucket_kms_key` match `default_storage_location`.
 
 ### 2.4 Multi-pass Terraform applies
 

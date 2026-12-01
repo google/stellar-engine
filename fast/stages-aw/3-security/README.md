@@ -362,6 +362,9 @@ kms_keys = {
 
 The stage creates one keyring for each resolved location and creates keys on each keyring. Omitting `locations` on a key entry defaults that key to `[var.regions.primary]`, setting an explicit list overrides it, and passing `[]` skips creating that key in any location.
 
+> [!WARNING]
+> Existing deployments that omit `locations` on any `kms_keys` entry must pin `locations = ["us", "us-east4", "us-central1"]` before upgrading. Defaulting `locations` to `[var.regions.primary]` drops `us` and `us-central1`, destroys those KMS keyrings and keys because `modules/kms/main.tf` has no `prevent_destroy`, and removes those keys from `3-security/outputs.tf`.
+
 ### VPC Service Controls configuration
 
 The `vpc_sc` variable controls VPC-SC configuration and project auto-discovery via Cloud Asset Inventory. VPC-SC configuration can also leverage YAML factories via the `factories_config` variable. Both variables mostly pass through to the underlying [`vpc-sc` module](../../../modules/vpc-sc/), which serves as a reference for their individual types.

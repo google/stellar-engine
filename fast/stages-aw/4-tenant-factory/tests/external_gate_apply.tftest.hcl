@@ -136,3 +136,123 @@ run "apply_external_gate_phase2_billing_linked_reuses_shell" {
     error_message = "Expected phase 2 to adopt the shell via project_reuse."
   }
 }
+
+# Phase 3: BigQuery CMEK per-instance time_sleep trigger and logging data source
+# resolve exact service account members after module.tenant-projects completes.
+run "apply_bq_cmek_per_instance_sleep_and_logging_depends_on" {
+  command = apply
+
+  override_resource {
+    target = module.project-factory.module.folder-2["dev/gated"].google_folder.folder[0]
+    values = {
+      id   = "folders/900000000010"
+      name = "folders/900000000010"
+    }
+  }
+
+  override_resource {
+    target = google_project.tenant_project_shells["dev/gated/data-0"]
+    values = {
+      name   = "Gated Dev Data 0"
+      number = "100000000011"
+    }
+  }
+
+  override_data {
+    target = data.google_bigquery_default_service_account.tenant_bq["dev/gated/data-0"]
+    values = {
+      email  = "bq-100000000011@bigquery-encryption.iam.gserviceaccount.com"
+      member = "serviceAccount:bq-100000000011@bigquery-encryption.iam.gserviceaccount.com"
+    }
+  }
+
+  override_data {
+    target = data.google_logging_project_settings.tenant_logging["se-dev-gated-data-0"]
+    values = {
+      kms_service_account_id = "service-100000000011@gcp-sa-logging.iam.gserviceaccount.com"
+    }
+  }
+
+  override_data {
+    target = data.google_project.tenant_logging["se-dev-gated-data-0"]
+    values = {
+      number = "100000000011"
+    }
+  }
+
+  override_resource {
+    target = module.tenant-logging-folder-sinks["dev/gated"].google_logging_folder_sink.sink["se-dev-gated-log-bucket"]
+    values = {
+      writer_identity = "serviceAccount:service-org-123456789012@gcp-sa-logging.iam.gserviceaccount.com"
+    }
+  }
+
+  override_resource {
+    target = module.tenant-logging-folder-sinks["dev/gated"].google_logging_folder_sink.sink["se-dev-gated-siem-tier1"]
+    values = {
+      writer_identity = "serviceAccount:service-org-123456789012@gcp-sa-logging.iam.gserviceaccount.com"
+    }
+  }
+
+  variables {
+    logging = {
+      project_id = "se-dev-gated-data-0"
+    }
+    tenants = {
+      gated = {
+        descriptive_name = "Gated Dev"
+        environment      = "dev"
+        lifecycle_state  = "active"
+        logging = {
+          enabled        = true
+          bucket_kms_key = "us-east4-tenant"
+          location       = "us-east4"
+          retention_days = 90
+          siem_pubsub = {
+            enabled  = true
+            location = "us-east4"
+            subscribers = [
+              "serviceAccount:siem-reader@sec-0.iam.gserviceaccount.com",
+            ]
+          }
+        }
+        projects = {
+          data-0 = {
+            billing_enabled  = true
+            descriptive_name = "Gated Dev Data 0"
+            services = [
+              "bigquery.googleapis.com",
+              "logging.googleapis.com",
+            ]
+            kms_services = {
+              "bigquery.googleapis.com" = ["us-east4-tenant"]
+            }
+          }
+        }
+      }
+    }
+  }
+
+  assert {
+    condition = (
+      time_sleep.tenant_bq_sa_propagation["dev/gated/data-0"].create_duration == "60s" &&
+      time_sleep.tenant_bq_sa_propagation["dev/gated/data-0"].triggers["sa_email"] == (
+        "bq-100000000011@bigquery-encryption.iam.gserviceaccount.com"
+      ) &&
+      google_kms_crypto_key_iam_member.tenant_bigquery_cmek["dev/gated/data-0/0"].member == (
+        "serviceAccount:bq-100000000011@bigquery-encryption.iam.gserviceaccount.com"
+      ) &&
+      google_kms_crypto_key_iam_member.tenant_log_bucket_cmek[
+        "se-dev-gated-data-0|projects/sec-0/locations/us-east4/keyRings/t/cryptoKeys/k"
+        ].member == (
+        "serviceAccount:service-100000000011@gcp-sa-logging.iam.gserviceaccount.com"
+      ) &&
+      google_kms_crypto_key_iam_member.tenant_siem_pubsub_cmek[
+        "se-dev-gated-data-0|projects/sec-0/locations/us-east4/keyRings/t/cryptoKeys/k"
+        ].member == (
+        "serviceAccount:service-100000000011@gcp-sa-pubsub.iam.gserviceaccount.com"
+      )
+    )
+    error_message = "Expected per-instance BQ sleep trigger and tenant logging CMEK member after project apply."
+  }
+}

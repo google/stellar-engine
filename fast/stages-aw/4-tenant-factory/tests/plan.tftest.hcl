@@ -1991,6 +1991,14 @@ run "plan_regions_primary_routes_default_storage_and_logging_locations" {
   }
 
   variables {
+    kms_keys = {
+      us-east4-tenant = (
+        "projects/sec-0/locations/us-east4/keyRings/t/cryptoKeys/k"
+      )
+      us-west1-tenant = (
+        "projects/sec-0/locations/us-west1/keyRings/t/cryptoKeys/k"
+      )
+    }
     regions = {
       primary = "us-west1"
     }
@@ -2010,7 +2018,7 @@ run "plan_regions_primary_routes_default_storage_and_logging_locations" {
         }
         logging = {
           enabled        = true
-          bucket_kms_key = "us-east4-tenant"
+          bucket_kms_key = "us-west1-tenant"
           siem_pubsub = {
             enabled = true
           }
@@ -2055,6 +2063,14 @@ run "plan_explicit_storage_location_overrides_regions_primary" {
   }
 
   variables {
+    kms_keys = {
+      us-east4-tenant = (
+        "projects/sec-0/locations/us-east4/keyRings/t/cryptoKeys/k"
+      )
+      us-central1-tenant = (
+        "projects/sec-0/locations/us-central1/keyRings/t/cryptoKeys/k"
+      )
+    }
     regions = {
       primary = "us-west1"
     }
@@ -2075,7 +2091,7 @@ run "plan_explicit_storage_location_overrides_regions_primary" {
         }
         logging = {
           enabled        = true
-          bucket_kms_key = "us-east4-tenant"
+          bucket_kms_key = "us-central1-tenant"
           siem_pubsub = {
             enabled = true
           }
