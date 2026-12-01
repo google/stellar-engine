@@ -39,9 +39,29 @@ factories_config = {
 }
 ```
 
+### Using Stage 1 folder factories
+
+Attach workload packs such as `tenant-service-allowlist/`, `tenant-wif-guardrails/`, `vertex-ai-grounding/`, `gke-managed/`, or `compute-data-managed/` to Stage 1 environment and tenant folders through the opt-in `factories_config.folder_org_policies` factory in `fast/stages-aw/1-resman`, which passes one subdirectory per folder to the `modules/folder` org policy factory.
+
+1. Create a base directory per scope, such as `data/folder-org-policies/envs/` and `data/folder-org-policies/tenants/`, inside `fast/stages-aw/1-resman/`.
+2. Add one subdirectory per target folder: the lowercased `envs_folders` key (for example `prod/`) for environment folders, or the lowercased `<env>-<tenant>` key (for example `prod-app/`) for tenant folders.
+3. Copy the desired `*_policy.yaml` pack files into each subdirectory and replace template placeholders.
+4. Point `factories_config.folder_org_policies` at the base directories in your Stage 1 `terraform.tfvars` file.
+
+```hcl
+factories_config = {
+  folder_org_policies = {
+    envs    = "data/folder-org-policies/envs"
+    tenants = "data/folder-org-policies/tenants"
+  }
+}
+```
+
+Stage 1 fails the plan when a base path is empty or holds no `<folder-key>/*.yaml` file, when unexpected `*.yaml` or `*.yml` files sit outside `<folder-key>/*.yaml`, when a file fails YAML decoding or does not decode to a YAML mapping, when a subdirectory does not match an existing folder key, when a file or inline `tenants.<key>.org_policies` map sets one of the Assured Workloads internal regulatory constraints listed in [Quotas, scoping, and system limits](#4-quotas-scoping-and-system-limits) or `resourcemanager.accessBoundaries`, and when a `dry_run:` key targets a constraint that does not support dry-run mode. Include the Stage 0 prefix suffix on `custom.*` keys in Stage 1 YAML files when Stage 0 sets a non-empty `var.prefix`: Stage 0 appends the alphanumeric characters of `var.prefix` to `custom.*` constraint names via `modules/organization-se`, such as `custom.kmsRotationacme` for prefix `acme`, whereas Stage 1 `modules/folder` passes policy keys verbatim without appending a prefix. Read the [Stage 1 folder organization policies](../../stages-aw/1-resman/README.md#folder-organization-policies) section for inheritance and permission caveats.
+
 ### Using standalone organization or folder modules
 
-When you manage guardrails in a separate policy repository or attach workload packs such as `tenant-service-allowlist/`, `tenant-wif-guardrails/`, or `vertex-ai-grounding/` at the tenant parent folder layer, pass pack paths directly to `modules/organization-se` or `modules/folder`.
+When you manage guardrails in a separate policy repository, define custom constraints at the organization, or attach packs to folders that Stage 1 does not create, pass pack paths directly to `modules/organization-se` or `modules/folder`.
 
 ```hcl
 module "organization_guardrails" {
@@ -63,7 +83,7 @@ Check how the `prefix` variable affects `custom.*` names before splitting constr
 
 ### Tenant allowlist and ungoverned API caveats
 
-Attach `tenant-service-allowlist/tenant_service_allowlist_policy.yaml` to a tenant parent folder rather than the Assured Workloads root folder, and confirm every entry exists on the parent Assured Workloads regime allowlist before applying.
+Attach `tenant-service-allowlist/tenant_service_allowlist_policy.yaml` to tenant folders through the Stage 1 `factories_config.folder_org_policies.tenants` factory rather than the Assured Workloads root folder, and confirm every entry exists on the parent Assured Workloads regime allowlist before applying.
 
 - `gcp.restrictServiceUsage` does not govern core management APIs including `billingbudgets.googleapis.com`, `cloudasset.googleapis.com`, `cloudbilling.googleapis.com`, `cloudquotas.googleapis.com`, `cloudresourcemanager.googleapis.com`, `essentialcontacts.googleapis.com`, `iam.googleapis.com`, `iamcredentials.googleapis.com`, `logging.googleapis.com`, `monitoring.googleapis.com`, `servicenetworking.googleapis.com`, `serviceusage.googleapis.com`, and `sts.googleapis.com`. Leave these APIs out of child `gcp.restrictServiceUsage` allowlists and govern them via IAM Deny and least-privilege RBAC.
 - A child folder or project that declares its own live `gcp.restrictServiceUsage` policy overrides both live and dry-run parent policies. Audit and remove legacy child overrides before relying on a central parent allowlist.

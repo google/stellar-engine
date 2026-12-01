@@ -42,6 +42,9 @@ module "branch-envs-folders" {
   name         = "${lookup(var.regime_mapping, var.assured_workloads.regime, var.assured_workloads.regime)} ${each.key}"
   iam          = local._envs_folder_iam
   tag_bindings = null
+  factories_config = {
+    org_policies = local.folder_org_policy_paths.envs[each.key]
+  }
 }
 
 module "branch-envs-sa" {

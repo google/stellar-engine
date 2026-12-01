@@ -417,6 +417,10 @@ module "tenant-top-folders" {
   iam_by_principals = contains(local._tenant_custom_folder_roles, "roles/browser") ? {} : {
     (each.value.tenant_info.admin_principal) = ["roles/browser"]
   }
+  factories_config = {
+    org_policies = local.folder_org_policy_paths.tenants[each.key]
+  }
+  org_policies = local.folder_tenant_org_policies[each.value.tenant]
 }
 
 module "tenant-top-folders-iam" {

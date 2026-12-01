@@ -31,6 +31,11 @@ _STAGE0_ORG_POLICIES_DIR = (
 _STAGE0_CUSTOM_CONSTRAINTS_DIR = (
     _REPO_ROOT / "fast/stages-aw/0-bootstrap/data/custom-constraint-policies"
 )
+_STAGE1_DIR = _REPO_ROOT / "fast/stages-aw/1-resman"
+_STAGE1_FOLDER_ORG_POLICIES_TF = _STAGE1_DIR / "folder-org-policies.tf"
+_STAGE1_FOLDER_ORG_POLICY_FIXTURES = (
+    _STAGE1_DIR / "tests/fixtures/folder-org-policies"
+)
 _SCHEMAS_DIR = _REPO_ROOT / "modules/organization-se/schemas"
 _ORG_POLICIES_SCHEMA = _SCHEMAS_DIR / "org-policies.schema.json"
 _CUSTOM_CONSTRAINTS_SCHEMA = (
@@ -786,6 +791,75 @@ class TestOrgPolicyLintRejectsDefects(unittest.TestCase):
         self.assertTrue(any("numeric IDs" in e for e in errors))
         self.assertTrue(any("email addresses" in e for e in errors))
         self.assertTrue(any("internal links or domains" in e for e in errors))
+
+
+class TestStage1FolderOrgPolicyFactory(unittest.TestCase):
+    """Keeps Stage 1 folder factory guards aligned with the pack lint."""
+
+    @classmethod
+    def setUpClass(cls):
+        cls.org_policies_schema = json.loads(
+            _ORG_POLICIES_SCHEMA.read_text(encoding="utf-8")
+        )
+        cls.tf_text = _STAGE1_FOLDER_ORG_POLICIES_TF.read_text(encoding="utf-8")
+
+    def _tf_string_list(self, local_name):
+        match = re.search(
+            rf"^\s*{re.escape(local_name)}\s*=\s*\[(.*?)\]",
+            self.tf_text,
+            re.MULTILINE | re.DOTALL,
+        )
+        self.assertIsNotNone(match, f"local {local_name} not found")
+        return frozenset(re.findall(r'"([^"]+)"', match.group(1)))
+
+    def _fixture_mapping(self, case, scope, folder_key):
+        folder = _STAGE1_FOLDER_ORG_POLICY_FIXTURES / case / scope / folder_key
+        files = sorted(folder.glob("*.yaml"))
+        self.assertTrue(files, f"No fixture YAML files in {folder}")
+        data = {}
+        for path in files:
+            data.update(yaml.safe_load(path.read_text(encoding="utf-8")))
+        return data
+
+    def test_blocked_constraints_match_aw_internal_list(self):
+        self.assertEqual(
+            self._tf_string_list("_fop_blocked_constraints"),
+            _AW_INTERNAL_REGULATORY_CONSTRAINTS
+            | {"resourcemanager.accessBoundaries"},
+        )
+
+    def test_dry_run_legacy_constraints_match_lint(self):
+        self.assertEqual(
+            self._tf_string_list("_fop_dry_run_legacy_constraints"),
+            _DRY_RUN_ELIGIBLE_LEGACY_CONSTRAINTS,
+        )
+
+    def test_valid_fixtures_pass_lint(self):
+        for scope, folder_key in (("envs", "prod"), ("tenants", "prod-app")):
+            data = self._fixture_mapping("valid", scope, folder_key)
+            errors = lint_org_policy_mapping(
+                data, f"{scope}/{folder_key}", self.org_policies_schema
+            )
+            self.assertEqual(errors, [], "\n".join(errors))
+
+    def test_rejection_fixtures_trigger_matching_guards(self):
+        aw_keys = self._fixture_mapping("aw-internal", "tenants", "prod-app")
+        self.assertTrue(
+            any(
+                k.removeprefix("dry_run:")
+                in _AW_INTERNAL_REGULATORY_CONSTRAINTS
+                for k in aw_keys
+            )
+        )
+        dry_run = self._fixture_mapping(
+            "ineligible-dry-run", "tenants", "prod-app"
+        )
+        errors = lint_org_policy_mapping(
+            dry_run, "ineligible-dry-run", self.org_policies_schema
+        )
+        self.assertTrue(
+            any("does not support the 'dry_run:' prefix" in e for e in errors)
+        )
 
 
 if __name__ == "__main__":
