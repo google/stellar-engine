@@ -327,6 +327,7 @@ Complete the repository setup manually after `terraform apply`:
   - For GitHub, use `source = "git@github.com:my-org/fast-modules.git//$1?ref=v1.0"`.
   - For GitLab, use `source = "git::ssh://git@gitlab.com/my-org/fast-modules.git//$1?ref=v1.0"`.
   - For Secure Source Manager, configure the `gcloud.sh` credential helper (`git config --global credential.'https://*.*.sourcemanager.dev'.helper gcloud.sh`) and use `source = "git::https://<instance-id>-<project-number>-git.<location>.sourcemanager.dev/<project-id>/fast-modules.git//$1?ref=v1.0"`.
+  - Once the default branch of each newly created SSM repository has been seeded with its initial commit, enable default-branch protection by setting `ssm_config.branch_protection.enabled = true` (which requires pull requests and at least one approval on the default branch).
 - Copy each generated workflow file from the Stage 0 outputs bucket or local `outputs_location` directory into `.github/workflows/` for GitHub, `.gitlab-ci.yml` for GitLab, or `.cloudbuild/workflow.yaml` and `.cloudbuild/triggers.yaml` (from `<stage>-triggers.yaml`) on the default branch for Secure Source Manager.
 - If `deploy_org_resources.iam` or `deploy_org_resources.custom_roles` is set to `false`, ensure the manual service account IAM grants described in [Organization IAM](#organization-iam) are applied before triggering CI/CD `plan` and `apply` runs.
 
@@ -376,26 +377,26 @@ Feature toggles in `fast_features` are experimental and not officially supported
 | [project_parent_ids](variables.tf#L390) | Optional parents for projects created here in folders/nnnnnnn format. Null values will use the organization as parent. | <code>object&#40;&#123;&#8230;&#125;&#41;</code> |  | <code>&#123;&#125;</code> |
 | [regime_mapping](variables.tf#L401) | Mapping of compliance regime names to short codes. | <code>map&#40;string&#41;</code> |  | <code>&#123;&#8230;&#125;</code> |
 | [regions](variables.tf#L434) | Region definitions. Must be specified in terraform.tfvars. Example: us-east4 for FedRAMP High compliance. | <code>object&#40;&#123;&#8230;&#125;&#41;</code> |  | <code>&#123;&#8230;&#125;</code> |
-| [ssm_config](variables.tf#L445) | Optional Secure Source Manager instance configuration. Defaults location to 'us-central1' (in the US, SSM supports 'us-central1' and 'us-east1'). | <code>object&#40;&#123;&#8230;&#125;&#41;</code> |  | <code>&#123;&#125;</code> |
-| [workforce_identity_pool](variables.tf#L457) | Workforce Identity Federation pool configuration. | <code>object&#40;&#123;&#8230;&#125;&#41;</code> |  | <code>null</code> |
+| [ssm_config](variables.tf#L445) | Optional Secure Source Manager instance configuration. Defaults location to 'us-central1' (in the US, SSM supports 'us-central1' and 'us-east1') and default-branch protection opt-in via branch_protection.enabled. | <code>object&#40;&#123;&#8230;&#125;&#41;</code> |  | <code>&#123;&#125;</code> |
+| [workforce_identity_pool](variables.tf#L463) | Workforce Identity Federation pool configuration. | <code>object&#40;&#123;&#8230;&#125;&#41;</code> |  | <code>null</code> |
 
 ## Outputs
 
 | name | description | sensitive |
 |---|---|:---:|
-| [alert_email](outputs.tf#L154) | Email to receive log alerts. |  |
-| [assured_workload](outputs.tf#L159) | Assured Workload folder for the deployment. |  |
-| [automation](outputs.tf#L164) | Automation resources. |  |
-| [billing_dataset](outputs.tf#L169) | BigQuery dataset prepared for billing export. |  |
-| [cicd_repositories](outputs.tf#L174) | CI/CD repository configurations. |  |
-| [common_services_folder](outputs.tf#L186) | Common services folder where non-tenant related resources should be kept. |  |
-| [custom_roles](outputs.tf#L191) | Organization-level custom roles. |  |
-| [kms_protection_level](outputs.tf#L196) | KMS protection level. |  |
-| [outputs_bucket](outputs.tf#L201) | GCS bucket where generated output files are stored. |  |
-| [project_ids](outputs.tf#L206) | Projects created by this stage. |  |
-| [providers](outputs.tf#L216) | Terraform provider files for this stage and dependent stages. | ✓ |
-| [service_accounts](outputs.tf#L223) | Automation service accounts created by this stage. |  |
-| [tfvars](outputs.tf#L241) | Terraform variable files for the following stages. | ✓ |
-| [workforce_identity_pool](outputs.tf#L247) | Workforce Identity Federation pool. |  |
-| [workload_identity_pool](outputs.tf#L256) | Workload Identity Federation pool and providers. |  |
+| [alert_email](outputs.tf#L155) | Email to receive log alerts. |  |
+| [assured_workload](outputs.tf#L160) | Assured Workload folder for the deployment. |  |
+| [automation](outputs.tf#L165) | Automation resources. |  |
+| [billing_dataset](outputs.tf#L170) | BigQuery dataset prepared for billing export. |  |
+| [cicd_repositories](outputs.tf#L175) | CI/CD repository configurations. |  |
+| [common_services_folder](outputs.tf#L187) | Common services folder where non-tenant related resources should be kept. |  |
+| [custom_roles](outputs.tf#L192) | Organization-level custom roles. |  |
+| [kms_protection_level](outputs.tf#L197) | KMS protection level. |  |
+| [outputs_bucket](outputs.tf#L202) | GCS bucket where generated output files are stored. |  |
+| [project_ids](outputs.tf#L207) | Projects created by this stage. |  |
+| [providers](outputs.tf#L217) | Terraform provider files for this stage and dependent stages. | ✓ |
+| [service_accounts](outputs.tf#L224) | Automation service accounts created by this stage. |  |
+| [tfvars](outputs.tf#L242) | Terraform variable files for the following stages. | ✓ |
+| [workforce_identity_pool](outputs.tf#L248) | Workforce Identity Federation pool. |  |
+| [workload_identity_pool](outputs.tf#L257) | Workload Identity Federation pool and providers. |  |
 <!-- END TFDOC -->

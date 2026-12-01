@@ -36,9 +36,20 @@ module "branch-gcve-dev-cicd-repo" {
       initial_config = {
         default_branch = coalesce(each.value.branch, "main")
       }
+      branch_rules = !local.ssm_instance.branch_protection.enabled ? {} : {
+        default = {
+          allow_stale_reviews       = false
+          include_pattern           = coalesce(each.value.branch, "main")
+          minimum_approvals_count   = local.ssm_instance.branch_protection.minimum_approvals_count
+          require_comments_resolved = local.ssm_instance.branch_protection.require_comments_resolved
+          require_linear_history    = local.ssm_instance.branch_protection.require_linear_history
+          require_pull_request      = true
+        }
+      }
       iam = {
         "roles/securesourcemanager.repoAdmin" = compact([
-          try(module.branch-gcve-dev-sa[0].iam_email, "")
+          try(module.branch-gcve-dev-sa[0].iam_email, ""),
+          "serviceAccount:${var.automation.service_accounts.resman}",
         ])
         "roles/securesourcemanager.repoReader" = compact([
           try(module.branch-gcve-dev-r-sa[0].iam_email, ""),
@@ -72,9 +83,20 @@ module "branch-gcve-prod-cicd-repo" {
       initial_config = {
         default_branch = coalesce(each.value.branch, "main")
       }
+      branch_rules = !local.ssm_instance.branch_protection.enabled ? {} : {
+        default = {
+          allow_stale_reviews       = false
+          include_pattern           = coalesce(each.value.branch, "main")
+          minimum_approvals_count   = local.ssm_instance.branch_protection.minimum_approvals_count
+          require_comments_resolved = local.ssm_instance.branch_protection.require_comments_resolved
+          require_linear_history    = local.ssm_instance.branch_protection.require_linear_history
+          require_pull_request      = true
+        }
+      }
       iam = {
         "roles/securesourcemanager.repoAdmin" = compact([
-          try(module.branch-gcve-prod-sa[0].iam_email, "")
+          try(module.branch-gcve-prod-sa[0].iam_email, ""),
+          "serviceAccount:${var.automation.service_accounts.resman}",
         ])
         "roles/securesourcemanager.repoReader" = compact([
           try(module.branch-gcve-prod-r-sa[0].iam_email, ""),

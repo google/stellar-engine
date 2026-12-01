@@ -13,7 +13,7 @@
 # limitations under the License.
 
 steps:
-  - name: alpine:3
+  - name: mirror.gcr.io/library/alpine:3.21
     id: tf-download
     entrypoint: sh
     args:
@@ -22,11 +22,12 @@ steps:
     - -c
     - |-
       mkdir -p /builder/home/.local/bin
-      wget https://releases.hashicorp.com/terraform/$${_TF_VERSION}/terraform_$${_TF_VERSION}_linux_amd64.zip
+      wget -q "https://releases.hashicorp.com/terraform/$${_TF_VERSION}/terraform_$${_TF_VERSION}_linux_amd64.zip"
+      echo "$${_TF_SHA256}  terraform_$${_TF_VERSION}_linux_amd64.zip" | sha256sum -c -
       unzip terraform_$${_TF_VERSION}_linux_amd64.zip -d /builder/home/.local/bin
       rm terraform_$${_TF_VERSION}_linux_amd64.zip
       chmod 755 /builder/home/.local/bin/terraform
-  - name: alpine:3
+  - name: mirror.gcr.io/library/alpine:3.21
     id: tf-check-format
     entrypoint: sh
     args:
@@ -60,7 +61,7 @@ steps:
     - |-
       git config --global credential.'https://*.*.sourcemanager.dev'.helper gcloud.sh
       terraform init -no-color
-  - name: alpine:3
+  - name: mirror.gcr.io/library/alpine:3.21
     id: tf-check-validate
     entrypoint: sh
     args:
@@ -69,7 +70,7 @@ steps:
     - -c
     - |-
       terraform validate -no-color
-  - name: alpine:3
+  - name: mirror.gcr.io/library/alpine:3.21
     id: tf-plan
     entrypoint: sh
     args:
@@ -83,7 +84,7 @@ steps:
         terraform plan -no-color -input=false -out plan.out
       fi
     # store artifact and ask for approval here if needed
-  - name: alpine:3
+  - name: mirror.gcr.io/library/alpine:3.21
     id: tf-apply
     entrypoint: sh
     args:
@@ -105,4 +106,5 @@ substitutions:
   _FAST_OUTPUTS_BUCKET: ${outputs_bucket}
   _TF_PROVIDERS_FILE: ${tf_providers_files.apply}
   _TF_VAR_FILES: ${tf_var_files == [] ? "''" : join("\n    ", tf_var_files)}
-  _TF_VERSION: 1.12.2
+  _TF_VERSION: 1.17.2
+  _TF_SHA256: e6f16b2f0b137ee5729caa8c4e79a3bae4ee261acd198a1fcfa8584a6296605b

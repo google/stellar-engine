@@ -44,6 +44,7 @@ variables {
   billing_account = {
     id = "000000-AAAAAA-000000"
   }
+  cicd_repositories      = null
   common_services_folder = "folders/123456789012"
   envs_folders = {
     Prod = { admin = "gcp-organization-admins@example.com" }
@@ -280,7 +281,73 @@ run "ssm_cicd_in_fedramp_high" {
       && contains(keys(google_storage_bucket_object.workflows), "security")
       && contains(keys(google_storage_bucket_object.triggers), "networking")
       && contains(keys(google_storage_bucket_object.triggers), "security")
+      && strcontains(local.cicd_workflows["networking"], "sha256sum -c -")
+      && strcontains(local.cicd_workflows["networking"], "_TF_VERSION: 1.17.2")
+      && strcontains(local.cicd_triggers["networking"], "eventType: pull_request")
+      && strcontains(local.cicd_triggers["networking"], "includedGitRefs: \"^main$\"")
     )
     error_message = "Expected Cloud Build workflow and SSM trigger objects for networking and security."
+  }
+}
+
+run "ssm_team_triggers_and_workflow" {
+  command = plan
+
+  providers = {
+    google              = google
+    google-beta         = google-beta
+    google.billing      = google.billing
+    google-beta.billing = google-beta.billing
+  }
+
+  variables {
+    assured_workloads = {
+      regime   = "FEDRAMP_HIGH"
+      location = "us"
+      folder   = "folders/123456789012"
+    }
+    regime_mapping = {
+      FEDRAMP_HIGH = "frh"
+    }
+    fast_features = {
+      envs  = true
+      teams = true
+    }
+    automation = {
+      outputs_bucket               = "test-outputs-bucket"
+      project_id                   = "test-automation"
+      project_number               = "123456789012"
+      federated_identity_pool      = null
+      federated_identity_providers = {}
+      ssm_instance = {
+        id       = "test-prod-ssm-instance"
+        location = "us-central1"
+      }
+      service_accounts = {
+        resman   = "resman@test-automation.iam.gserviceaccount.com"
+        resman-r = "resman-r@test-automation.iam.gserviceaccount.com"
+      }
+    }
+    team_folders = {
+      alpha = {
+        descriptive_name         = "Team Alpha"
+        iam_by_principals        = {}
+        impersonation_principals = []
+        cicd = {
+          name   = "fast-team-alpha"
+          type   = "ssm"
+          branch = "release.1"
+        }
+      }
+    }
+  }
+
+  assert {
+    condition = (
+      strcontains(local.team_cicd_triggers["alpha"], "eventType: push")
+      && strcontains(local.team_cicd_triggers["alpha"], "includedGitRefs: \"^release.1$\"")
+      && strcontains(local.team_cicd_workflows["alpha"], "sha256sum -c -")
+    )
+    error_message = "Expected team SSM triggers and SHA-256 verified workflow."
   }
 }

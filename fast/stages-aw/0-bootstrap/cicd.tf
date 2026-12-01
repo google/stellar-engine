@@ -82,12 +82,28 @@ module "automation-tf-cicd-repo" {
     is_private = var.ssm_config.is_private
     ca_pool_id = var.ssm_config.ca_pool_id
   }
+  iam_bindings_additive = {
+    resman_repo_creator = {
+      member = module.automation-tf-resman-sa.iam_email
+      role   = "roles/securesourcemanager.instanceRepositoryCreator"
+    }
+  }
   repositories = {
     for k, v in local.ssm_repositories : v.name => {
       description     = "FAST Secure Source Manager repository for ${k} stage."
       service_account = module.automation-tf-cicd-sa[k].email
       initial_config = {
         default_branch = coalesce(v.branch, "main")
+      }
+      branch_rules = !var.ssm_config.branch_protection.enabled ? {} : {
+        default = {
+          allow_stale_reviews       = false
+          include_pattern           = coalesce(v.branch, "main")
+          minimum_approvals_count   = var.ssm_config.branch_protection.minimum_approvals_count
+          require_comments_resolved = var.ssm_config.branch_protection.require_comments_resolved
+          require_linear_history    = var.ssm_config.branch_protection.require_linear_history
+          require_pull_request      = true
+        }
       }
       iam = {
         "roles/securesourcemanager.repoAdmin" = [

@@ -56,6 +56,12 @@ variable "automation" {
       resman-r = string
     })
     ssm_instance = optional(object({
+      branch_protection = optional(object({
+        enabled                   = optional(bool, false)
+        minimum_approvals_count   = optional(number, 1)
+        require_comments_resolved = optional(bool, true)
+        require_linear_history    = optional(bool, false)
+      }), {})
       id       = string
       location = string
     }))

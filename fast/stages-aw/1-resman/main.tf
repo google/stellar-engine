@@ -112,6 +112,15 @@ locals {
     )
   }
   ssm_instance = {
+    branch_protection = coalesce(
+      try(var.automation.ssm_instance.branch_protection, null),
+      {
+        enabled                   = false
+        minimum_approvals_count   = 1
+        require_comments_resolved = true
+        require_linear_history    = false
+      }
+    )
     id = coalesce(
       try(var.automation.ssm_instance.id, null),
       "${var.prefix}-prod-ssm-instance"

@@ -322,6 +322,51 @@ class TestBootstrapResmanFixes(unittest.TestCase):
             "on module.automation-project.",
         )
 
+    def test_ssm_security_hardening_invariants(self):
+        automation_tf = (_BOOTSTRAP_DIR / "automation.tf").read_text(
+            encoding="utf-8"
+        )
+        self.assertNotIn("roles/securesourcemanager.repoAdmin", automation_tf)
+        self.assertIn("roles/securesourcemanager.repoCreator", automation_tf)
+
+        bootstrap_cicd = (_BOOTSTRAP_DIR / "cicd.tf").read_text(
+            encoding="utf-8"
+        )
+        self.assertIn("branch_rules", bootstrap_cicd)
+        self.assertIn("iam_bindings_additive", bootstrap_cicd)
+
+        for cicd_path in sorted(_RESMAN_DIR.glob("cicd-*.tf")):
+            with self.subTest(cicd_file=cicd_path.name):
+                content = cicd_path.read_text(encoding="utf-8")
+                self.assertIn("branch_rules", content)
+                self.assertIn(
+                    "serviceAccount:${var.automation.service_accounts.resman}",
+                    content,
+                )
+
+        canonical_wf = (
+            _REPO_ROOT / "fast/assets/templates/workflow-ssm.yaml"
+        ).read_text(encoding="utf-8")
+        canonical_tr = (
+            _REPO_ROOT / "fast/assets/templates/workflow-ssm-triggers.yaml"
+        ).read_text(encoding="utf-8")
+        self.assertIn("mirror.gcr.io/library/alpine:3.21", canonical_wf)
+        self.assertNotIn("name: alpine:3\n", canonical_wf)
+        self.assertIn("sha256sum -c -", canonical_wf)
+        self.assertIn("_TF_SHA256:", canonical_wf)
+
+        for tpl_dir in _TEMPLATE_DIRS:
+            self.assertEqual(
+                (tpl_dir / "workflow-ssm.yaml").read_text(encoding="utf-8"),
+                canonical_wf,
+            )
+            self.assertEqual(
+                (tpl_dir / "workflow-ssm-triggers.yaml").read_text(
+                    encoding="utf-8"
+                ),
+                canonical_tr,
+            )
+
 
 if __name__ == "__main__":
     unittest.main()

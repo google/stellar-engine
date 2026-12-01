@@ -54,10 +54,7 @@ module "automation-project" {
       "roles/iam.workloadIdentityPoolAdmin" = [
         module.automation-tf-resman-sa.iam_email
       ]
-      "roles/securesourcemanager.instanceRepositoryCreator" = [
-        module.automation-tf-resman-sa.iam_email
-      ]
-      "roles/securesourcemanager.repoAdmin" = [
+      "roles/securesourcemanager.repoCreator" = [
         module.automation-tf-resman-sa.iam_email
       ]
       "roles/storage.admin" = [

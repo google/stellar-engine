@@ -443,8 +443,14 @@ variable "regions" {
 }
 
 variable "ssm_config" {
-  description = "Optional Secure Source Manager instance configuration. Defaults location to 'us-central1' (in the US, SSM supports 'us-central1' and 'us-east1')."
+  description = "Optional Secure Source Manager instance configuration. Defaults location to 'us-central1' (in the US, SSM supports 'us-central1' and 'us-east1') and default-branch protection opt-in via branch_protection.enabled."
   type = object({
+    branch_protection = optional(object({
+      enabled                   = optional(bool, false)
+      minimum_approvals_count   = optional(number, 1)
+      require_comments_resolved = optional(bool, true)
+      require_linear_history    = optional(bool, false)
+    }), {})
     ca_pool_id = optional(string)
     is_private = optional(bool, false)
     kms_key    = optional(string)

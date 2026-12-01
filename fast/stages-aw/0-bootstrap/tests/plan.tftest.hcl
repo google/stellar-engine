@@ -26,6 +26,7 @@ variables {
     id = "000000-AAAAAA-000000"
   }
   bootstrap_project    = "test-bootstrap-0"
+  cicd_repositories    = null
   kms_protection_level = null
   organization = {
     domain      = "example.com"
@@ -151,11 +152,17 @@ run "ssm_enabled_in_fedramp_high" {
   }
 
   assert {
-    condition = output.automation.ssm_instance == {
-      id       = "test-prod-ssm-instance"
-      location = "us-central1"
-    }
-    error_message = "Expected default SSM instance id 'test-prod-ssm-instance' in 'us-central1'."
+    condition = (
+      output.automation.ssm_instance.id == "test-prod-ssm-instance"
+      && output.automation.ssm_instance.location == "us-central1"
+      && output.automation.ssm_instance.branch_protection == {
+        enabled                   = false
+        minimum_approvals_count   = 1
+        require_comments_resolved = true
+        require_linear_history    = false
+      }
+    )
+    error_message = "Expected default SSM instance metadata with branch protection."
   }
 
   assert {
@@ -174,6 +181,8 @@ run "ssm_enabled_in_fedramp_high" {
       && contains(keys(google_storage_bucket_object.workflows), "resman")
       && contains(keys(google_storage_bucket_object.triggers), "bootstrap")
       && contains(keys(google_storage_bucket_object.triggers), "resman")
+      && strcontains(local.cicd_triggers["bootstrap"], "includedGitRefs: \"^main$\"")
+      && strcontains(local.cicd_triggers["bootstrap"], "_TF_PROVIDERS_FILE: 0-bootstrap-r-providers.tf")
     )
     error_message = "Expected Cloud Build workflow and SSM trigger objects for bootstrap and resman."
   }
