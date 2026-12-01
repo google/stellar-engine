@@ -17,6 +17,23 @@
 locals {
   _tpl_providers = "${path.module}/templates/providers.tf.tpl"
   # render CI/CD workflow templates
+  cicd_triggers = {
+    for k, v in local.ssm_repositories : k => templatefile(
+      "${path.module}/templates/workflow-ssm-triggers.yaml", {
+        branch     = v.branch
+        project_id = module.automation-project.project_id
+        service_accounts = {
+          apply = try(module.automation-tf-cicd-sa[k].email, "")
+          plan  = try(module.automation-tf-cicd-r-sa[k].email, "")
+        }
+        stage_name = k
+        tf_providers_files = {
+          apply = local.cicd_workflow_providers[k]
+          plan  = local.cicd_workflow_providers["${k}_r"]
+        }
+      }
+    )
+  }
   cicd_workflows = {
     for k, v in local.cicd_repositories : k => templatefile(
       "${path.module}/templates/workflow-${v.type}.yaml", {
@@ -101,6 +118,11 @@ locals {
         bootstrap-r = module.automation-tf-bootstrap-r-sa.email
         resman      = module.automation-tf-resman-sa.email
         resman-r    = module.automation-tf-resman-r-sa.email
+      }
+      ssm_instance = length(local.ssm_repositories) == 0 ? null : {
+        branch_protection = var.ssm_config.branch_protection
+        id                = local.ssm_instance_id
+        location          = var.ssm_config.location
       }
     }
     custom_roles = (

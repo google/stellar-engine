@@ -223,7 +223,7 @@ Run `./validation.sh` afterward. The script prints a `FAILED` line for the accou
 
 #### CI/CD service accounts
 
-The script does not disable the CI/CD service accounts that the `0-bootstrap` and `1-resman` stages create when you set `cicd_repositories`. The IDs of these accounts end in `-1` for apply pipelines and in `-1r` for plan pipelines, such as `bootstrap-1`, `resman-1r`, `prod-resman-net-1`, and `prod-teams-<name>-1`. The stages do not write these accounts to the tfvars files that the script reads, and `validation.sh` does not check them.
+The script does not disable the CI/CD service accounts that the `0-bootstrap` and `1-resman` stages create when you set `cicd_repositories`. The IDs of these accounts end in `-cicd-1` for apply pipelines and in `-cicd-1r` for plan pipelines, such as `prod-bootstrap-cicd-1`, `prod-resman-cicd-1r`, `prod-resman-net-cicd-1`, and `prod-teams-<name>-cicd-1`. The stages do not write these accounts to the tfvars files that the script reads, and `validation.sh` does not check them.
 
 The script leaves these accounts enabled for the following reasons:
 
@@ -234,18 +234,18 @@ A CI/CD account that stays enabled keeps the following direct grants:
 
 - `roles/logging.logWriter` on the IaC core project
 - `roles/storage.objectViewer` on the outputs bucket, which holds the provider, tfvars, and workflow files of the stages
-- `roles/source.reader` on its repository, when the repository type is `sourcerepo`
+- `roles/securesourcemanager.instanceAccessor` on the IaC core project, `roles/securesourcemanager.repoReader` on its repository, and (for `-cicd-1` apply accounts) `roles/cloudbuild.builds.editor` and `roles/serviceusage.serviceUsageConsumer` on the IaC core project, when the repository type is `ssm`
 - The Workload Identity Federation binding that lets its external repository obtain tokens for the account
 
 Disable these accounts as well when the deployment runs no CI/CD pipeline after the lockdown, or when the authorization boundary requires every automation identity to be disabled. List the accounts, review the list, and disable each account:
 
 ```bash
 gcloud iam service-accounts list --project <iac-core-project-id> \
-  --filter="email ~ '-1r?@'" --format="value(email)"
+  --filter="email ~ '-cicd-1r?@'" --format="value(email)"
 gcloud iam service-accounts disable <account-email> --project <iac-core-project-id>
 ```
 
-The filter also matches any other account in the project whose ID ends in `-1` or `-1r`, so review each email before you disable the account. Enable the account again with `gcloud iam service-accounts enable` before the pipeline runs.
+The filter also matches any other account in the project whose ID ends in `-cicd-1` or `-cicd-1r`, so review each email before you disable the account. Enable the account again with `gcloud iam service-accounts enable` before the pipeline runs.
 
 #### Tenant service accounts
 

@@ -13,7 +13,7 @@
 # limitations under the License.
 
 steps:
-  - name: alpine:3
+  - name: mirror.gcr.io/library/alpine:3.21
     id: tf-download
     entrypoint: sh
     args:
@@ -22,11 +22,12 @@ steps:
     - -c
     - |-
       mkdir -p /builder/home/.local/bin
-      wget https://releases.hashicorp.com/terraform/$${_TF_VERSION}/terraform_$${_TF_VERSION}_linux_amd64.zip
+      wget -q "https://releases.hashicorp.com/terraform/$${_TF_VERSION}/terraform_$${_TF_VERSION}_linux_amd64.zip"
+      echo "$${_TF_SHA256}  terraform_$${_TF_VERSION}_linux_amd64.zip" | sha256sum -c -
       unzip terraform_$${_TF_VERSION}_linux_amd64.zip -d /builder/home/.local/bin
       rm terraform_$${_TF_VERSION}_linux_amd64.zip
       chmod 755 /builder/home/.local/bin/terraform
-  - name: alpine:3
+  - name: mirror.gcr.io/library/alpine:3.21
     id: tf-check-format
     entrypoint: sh
     args:
@@ -43,23 +44,24 @@ steps:
     - pipefail
     - -c
     - |-
-      /google-cloud-sdk/bin/gcloud storage cp \
+      gcloud storage cp \
         gs://$${_FAST_OUTPUTS_BUCKET}/providers/$${_TF_PROVIDERS_FILE} ./
-      /google-cloud-sdk/bin/gcloud storage cp -r \
+      gcloud storage cp -r \
         gs://$${_FAST_OUTPUTS_BUCKET}/tfvars ./
       for f in $${_TF_VAR_FILES}; do
         ln -s tfvars/$f ./
       done
-  - name: alpine:3
+  - name: gcr.io/google.com/cloudsdktool/cloud-sdk:alpine
     id: tf-init
-    entrypoint: sh
+    entrypoint: bash
     args:
     - -eEuo
     - pipefail
     - -c
     - |-
+      git config --global credential.'https://*.*.sourcemanager.dev'.helper gcloud.sh
       terraform init -no-color
-  - name: alpine:3
+  - name: mirror.gcr.io/library/alpine:3.21
     id: tf-check-validate
     entrypoint: sh
     args:
@@ -68,7 +70,7 @@ steps:
     - -c
     - |-
       terraform validate -no-color
-  - name: alpine:3
+  - name: mirror.gcr.io/library/alpine:3.21
     id: tf-plan
     entrypoint: sh
     args:
@@ -76,9 +78,13 @@ steps:
     - pipefail
     - -c
     - |-
-      terraform plan -no-color -input=false -out plan.out
+      if [ "$${_COMMAND}" = "plan" ]; then
+        terraform plan -no-color -input=false -lock=false -out plan.out
+      else
+        terraform plan -no-color -input=false -out plan.out
+      fi
     # store artifact and ask for approval here if needed
-  - name: alpine:3
+  - name: mirror.gcr.io/library/alpine:3.21
     id: tf-apply
     entrypoint: sh
     args:
@@ -86,13 +92,19 @@ steps:
     - pipefail
     - -c
     - |-
-      terraform apply -no-color -input=false -auto-approve plan.out
+      if [ "$${_COMMAND}" = "apply" ]; then
+        terraform apply -no-color -input=false -auto-approve plan.out
+      else
+        echo "Skipping terraform apply (_COMMAND=$${_COMMAND})."
+      fi
 options:
   env:
-    - PATH=/usr/local/bin:/usr/bin:/bin:/builder/home/.local/bin
+    - PATH=/google-cloud-sdk/bin:/usr/local/bin:/usr/bin:/bin:/builder/home/.local/bin
   logging: CLOUD_LOGGING_ONLY
 substitutions:
+  _COMMAND: apply
   _FAST_OUTPUTS_BUCKET: ${outputs_bucket}
   _TF_PROVIDERS_FILE: ${tf_providers_files.apply}
   _TF_VAR_FILES: ${tf_var_files == [] ? "''" : join("\n    ", tf_var_files)}
-  _TF_VERSION: 1.13.3
+  _TF_VERSION: 1.17.2
+  _TF_SHA256: e6f16b2f0b137ee5729caa8c4e79a3bae4ee261acd198a1fcfa8584a6296605b

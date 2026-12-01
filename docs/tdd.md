@@ -456,7 +456,7 @@ Stellar Engine adopts the staged Terraform architecture from [Google Cloud Found
 
 #### Repository layout
 
-Foundational bootstrap and landing zone stages live under `fast/stages-aw`, optional organization policy guardrail bundles live under `fast/assets/org-policy-packs`, reusable service modules live under `modules` with 101 module subdirectories aligned to Cloud Foundation Fabric v60.0.0, and compliance-scoped workload compositions live under `blueprints`. Under `blueprints`, 19 shared workload blueprints reside canonically under `blueprints/il5/`, while matching Git `120000` directory symlinks expose those 19 blueprints under `blueprints/fedramp-high/` alongside standalone FedRAMP High, Gemini Enterprise, stand-alone, and third-party blueprints:
+Foundational bootstrap and landing zone stages live under `fast/stages-aw`, optional organization policy guardrail bundles live under `fast/assets/org-policy-packs`, reusable service modules live under `modules` with 100 module subdirectories aligned to Cloud Foundation Fabric v60.0.0, and compliance-scoped workload compositions live under `blueprints`. Under `blueprints`, 19 shared workload blueprints reside canonically under `blueprints/il5/`, while matching Git `120000` directory symlinks expose those 19 blueprints under `blueprints/fedramp-high/` alongside standalone FedRAMP High, Gemini Enterprise, stand-alone, and third-party blueprints:
 
 ```text
 blueprints/
@@ -578,10 +578,10 @@ modules/
   cloudsql-instance           kms                         secret-manager
   compute-mig                 logging-bucket              secure-source-manager-instance
   compute-vm                  looker-core                 service-directory
-  container-registry          managed-kafka               source-repository
-  ncc-spoke-ra                net-address                 spanner-instance
-  net-cloud-armor             spanner-instance-se         vpc-sc
-  workflows                   workstation-cluster
+  container-registry          managed-kafka               ncc-spoke-ra
+  net-address                 net-cloud-armor             spanner-instance
+  spanner-instance-se         vpc-sc                      workflows
+  workstation-cluster
 ```
 
 ### 3.5 Terraform design principles

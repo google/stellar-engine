@@ -55,6 +55,16 @@ variable "automation" {
       resman   = string
       resman-r = string
     })
+    ssm_instance = optional(object({
+      branch_protection = optional(object({
+        enabled                   = optional(bool, false)
+        minimum_approvals_count   = optional(number, 1)
+        require_comments_resolved = optional(bool, true)
+        require_linear_history    = optional(bool, false)
+      }), {})
+      id       = string
+      location = string
+    }))
   })
 }
 
@@ -156,19 +166,28 @@ variable "cicd_repositories" {
       v == null || (
         try(v.identity_provider, null) != null
         ||
-        try(v.type, null) == "sourcerepo"
+        try(v.type, null) == "ssm"
       )
     ])
-    error_message = "Non-null repositories need a non-null provider unless type is 'sourcerepo'."
+    error_message = "Non-null repositories need a non-null provider unless type is 'ssm'."
   }
   validation {
     condition = alltrue([
       for k, v in coalesce(var.cicd_repositories, {}) :
       v == null || (
-        contains(["github", "gitlab", "sourcerepo"], coalesce(try(v.type, null), "null"))
+        contains(["github", "gitlab", "ssm"], coalesce(try(v.type, null), "null"))
       )
     ])
-    error_message = "Invalid repository type, supported types: 'github' 'gitlab' or 'sourcerepo'."
+    error_message = "Invalid repository type, supported types: 'github' 'gitlab' or 'ssm'."
+  }
+  validation {
+    condition = (
+      !contains(["IL4", "IL5"], coalesce(var.assured_workloads.regime, ""))
+      || !anytrue([
+        for k, v in coalesce(var.cicd_repositories, {}) : try(v.type, null) == "ssm"
+      ])
+    )
+    error_message = "Secure Source Manager ('ssm') is not supported in IL4 or IL5 compliance regimes. Use 'github' or 'gitlab' instead."
   }
 }
 
@@ -388,13 +407,42 @@ variable "team_folders" {
     iam_by_principals        = map(list(string))
     impersonation_principals = list(string)
     cicd = optional(object({
-      branch            = string
-      identity_provider = string
+      branch            = optional(string)
+      identity_provider = optional(string)
       name              = string
       type              = string
     }))
   }))
   default = null
+  validation {
+    condition = alltrue([
+      for k, v in coalesce(var.team_folders, {}) :
+      try(v.cicd, null) == null || (
+        try(v.cicd.identity_provider, null) != null
+        ||
+        try(v.cicd.type, null) == "ssm"
+      )
+    ])
+    error_message = "Non-null team CI/CD repositories need a non-null provider unless type is 'ssm'."
+  }
+  validation {
+    condition = alltrue([
+      for k, v in coalesce(var.team_folders, {}) :
+      try(v.cicd, null) == null || (
+        contains(["github", "gitlab", "ssm"], coalesce(try(v.cicd.type, null), "null"))
+      )
+    ])
+    error_message = "Invalid team CI/CD repository type, supported types: 'github' 'gitlab' or 'ssm'."
+  }
+  validation {
+    condition = (
+      !contains(["IL4", "IL5"], coalesce(var.assured_workloads.regime, ""))
+      || !anytrue([
+        for k, v in coalesce(var.team_folders, {}) : try(v.cicd.type, null) == "ssm"
+      ])
+    )
+    error_message = "Secure Source Manager ('ssm') is not supported in IL4 or IL5 compliance regimes. Use 'github' or 'gitlab' instead."
+  }
 }
 
 variable "tenants" {

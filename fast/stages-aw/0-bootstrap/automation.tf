@@ -120,9 +120,6 @@ module "automation-project" {
       module.automation-tf-bootstrap-sa.iam_email,
       local._bootstrap_user_principal
     ])
-    "roles/cloudbuild.builds.editor" = [
-      module.automation-tf-resman-sa.iam_email
-    ]
     "roles/cloudbuild.builds.viewer" = [
       module.automation-tf-resman-r-sa.iam_email
     ]
@@ -143,11 +140,8 @@ module "automation-project" {
     "roles/iam.workloadIdentityPoolViewer" = [
       module.automation-tf-resman-r-sa.iam_email
     ]
-    "roles/source.admin" = [
+    "roles/securesourcemanager.repoCreator" = [
       module.automation-tf-resman-sa.iam_email
-    ]
-    "roles/source.reader" = [
-      module.automation-tf-resman-r-sa.iam_email
     ]
     # roles/storage.admin is granted conditionally in iam_bindings to exclude
     # Stage 0 bootstrap/checklist buckets and object reads across stages.
@@ -164,8 +158,13 @@ module "automation-project" {
         title       = "resman_delegated_grant"
         description = "Resource manager service account delegated grant."
         expression = format(
-          "api.getAttribute('iam.googleapis.com/modifiedGrantsByRole', []).hasOnly(['%s'])",
-          "roles/serviceusage.serviceUsageConsumer"
+          "api.getAttribute('iam.googleapis.com/modifiedGrantsByRole', []).hasOnly([%s])",
+          join(",", formatlist("'%s'", [
+            "roles/cloudbuild.builds.editor",
+            "roles/logging.logWriter",
+            "roles/securesourcemanager.instanceAccessor",
+            "roles/serviceusage.serviceUsageConsumer",
+          ]))
         )
       }
     }
@@ -238,6 +237,7 @@ module "automation-project" {
       "storage.googleapis.com",
       "sts.googleapis.com"
     ],
+    length(local.ssm_repositories) > 0 ? ["securesourcemanager.googleapis.com"] : [],
     # enable specific service only after org policies have been applied
     var.bootstrap_user != null ? [] : [
       "cloudbuild.googleapis.com",
