@@ -50,7 +50,7 @@ locals {
       location = coalesce(
         tv.logging.location,
         var.logging.location,
-        var.storage_location
+        local.default_storage_location
       )
       project_id = try(coalesce(
         tv.logging.project_id,
@@ -83,7 +83,7 @@ locals {
         try(tv.logging.siem_pubsub.location, null),
         tv.logging.location,
         var.logging.location,
-        var.storage_location
+        local.default_storage_location
       )
       siem_message_retention_duration = try(
         tv.logging.siem_pubsub.message_retention_duration,

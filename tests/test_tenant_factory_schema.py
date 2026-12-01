@@ -511,7 +511,10 @@ class TestTenantFactorySchema(unittest.TestCase):
     def test_stage_il5_guardrails_and_cmek_wiring(self):
         versions_tf = _read(_STAGE_DIR / "versions.tf")
         self.assertIn('source  = "hashicorp/time"', versions_tf)
-        self.assertIn('default     = "us-east4"', self.variables_tf)
+        self.assertIn('variable "regions"', self.variables_tf)
+        self.assertIn('variable "storage_location"', self.variables_tf)
+        self.assertIn("default_storage_location = coalesce(", self.main_tf)
+        self.assertIn("try(var.regions.primary, null)", self.main_tf)
         self.assertIn('variable "force_destroy"', self.variables_tf)
         self.assertIn('variable "folder_ids"', self.variables_tf)
         self.assertIn(

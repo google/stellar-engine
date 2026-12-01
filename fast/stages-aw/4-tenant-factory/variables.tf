@@ -457,6 +457,16 @@ variable "read_stage_outputs_from_gcs" {
   }
 }
 
+variable "regions" {
+  # tfdoc:variable:source 0-bootstrap
+  description = "Optional Stage 0 regions used for storage fallback."
+  type = object({
+    primary = string
+  })
+  default  = null
+  nullable = true
+}
+
 variable "service_agents_config" {
   description = "Default service agent settings applied to tenant projects."
   type = object({
@@ -512,10 +522,10 @@ variable "shared_vpc_subnet_allowlist" {
 }
 
 variable "storage_location" {
-  description = "Default GCS location for per-tenant automation buckets."
+  description = "Default storage location; falls back to regions.primary."
   type        = string
-  default     = "us-east4"
-  nullable    = false
+  default     = null
+  nullable    = true
 }
 
 variable "tenants" {
@@ -1009,14 +1019,14 @@ variable "tenants" {
         lower(coalesce(
           tv.logging.location,
           var.logging.location,
-          var.storage_location
+          local.default_storage_location
         )) != "global" &&
         can(regex(
           local._logging_location_regex,
           coalesce(
             tv.logging.location,
             var.logging.location,
-            var.storage_location
+            local.default_storage_location
           )
         )) &&
         (
@@ -1062,7 +1072,7 @@ variable "tenants" {
             try(tv.logging.siem_pubsub.location, null),
             tv.logging.location,
             var.logging.location,
-            var.storage_location
+            local.default_storage_location
           )
         )) &&
         tv.logging.siem_pubsub.ack_deadline_seconds >= 10 &&

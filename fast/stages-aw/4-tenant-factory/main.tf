@@ -441,6 +441,11 @@ locals {
       "${replace(tv.folder_key, "/", "-")}-${sk}"
     ]
   ])
+  default_storage_location = coalesce(
+    var.storage_location,
+    try(var.regions.primary, null),
+    "us-east4"
+  )
   environment_folders = merge(
     local._var_environment_folders,
     local._gcs_environment_folders,
@@ -727,7 +732,8 @@ locals {
                   } : {}
                 )
                 location = coalesce(
-                  tv.automation.bucket_location, var.storage_location
+                  tv.automation.bucket_location,
+                  local.default_storage_location
                 )
                 name                        = "tf-state"
                 public_access_prevention    = "enforced"
@@ -1569,7 +1575,7 @@ module "project-factory" {
       force_destroy = false
     }
     locations = {
-      storage = var.storage_location
+      storage = local.default_storage_location
     }
   }
   factories_config = {
