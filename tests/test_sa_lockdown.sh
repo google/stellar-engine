@@ -326,6 +326,73 @@ run_lockdown --help
 assert_contains "usage text lists tenant-core-<env>-<tenant> as a valid name" \
   "tenant-core-<env>-<tenant>" "$LOCKDOWN_OUTPUT"
 
+# 13. A 0-bootstrap tfvars file with guardrail_pipeline enabled carries the
+# policy and policy-r keys, so the default run disables both guardrail
+# pipeline accounts and leaves the policy-1 and policy-1r CI/CD accounts alone.
+GUARDRAIL_DIR="${TMP_TEST_DIR}/guardrail"
+mkdir -p "$GUARDRAIL_DIR"
+cat > "${GUARDRAIL_DIR}/0-bootstrap.auto.tfvars.json" << EOF
+{
+  "automation": {
+    "project_id": "pfx-prod-iac-core-0",
+    "service_accounts": {
+      "bootstrap": "pfx-bootstrap-0@${ENVS_DOMAIN}",
+      "bootstrap-r": "pfx-bootstrap-0r@${ENVS_DOMAIN}",
+      "policy": "pfx-policy-0@${ENVS_DOMAIN}",
+      "policy-r": "pfx-policy-0r@${ENVS_DOMAIN}",
+      "resman": "pfx-resman-0@${ENVS_DOMAIN}",
+      "resman-r": "pfx-resman-0r@${ENVS_DOMAIN}"
+    }
+  },
+  "cicd": {
+    "service_accounts": {
+      "policy-1": "pfx-policy-1@${ENVS_DOMAIN}",
+      "policy-1r": "pfx-policy-1r@${ENVS_DOMAIN}"
+    }
+  }
+}
+EOF
+WORK_DIR="$GUARDRAIL_DIR"
+
+# Print the sorted gcloud calls expected in the IaC core project.
+iac_calls() {
+  local action="$1"
+  shift
+  local account
+  for account in "$@"; do
+    echo "iam service-accounts ${action} ${account}@${ENVS_DOMAIN} --project=pfx-prod-iac-core-0 --quiet"
+  done | sort
+}
+
+run_lockdown
+assert_equals "default run with guardrail pipeline keys exits successfully" \
+  "0" "$LOCKDOWN_STATUS"
+assert_equals "default run disables policy-0 and policy-0r with the Stage 0 pairs" \
+  "$(iac_calls disable pfx-bootstrap-0 pfx-bootstrap-0r pfx-policy-0 \
+    pfx-policy-0r pfx-resman-0 pfx-resman-0r)" \
+  "$LOCKDOWN_CALLS"
+
+run_lockdown --enable --sa "policy,policy-r"
+assert_equals "--enable --sa policy,policy-r exits successfully" \
+  "0" "$LOCKDOWN_STATUS"
+assert_equals "--enable --sa policy,policy-r enables only the guardrail accounts" \
+  "$(iac_calls enable pfx-policy-0 pfx-policy-0r)" "$LOCKDOWN_CALLS"
+
+run_lockdown --sa "policy-1"
+assert_equals "--sa with the guardrail CI/CD account ID exits with status 1" \
+  "1" "$LOCKDOWN_STATUS"
+assert_equals "--sa with the guardrail CI/CD account ID makes no gcloud call" \
+  "" "$LOCKDOWN_CALLS"
+
+# 14. Without the policy keys, which 0-bootstrap omits while guardrail_pipeline
+# is disabled, --sa policy makes no gcloud call.
+WORK_DIR="${TMP_TEST_DIR}/3-security"
+run_lockdown --sa "policy,policy-r"
+assert_equals "--sa policy without guardrail keys exits successfully" \
+  "0" "$LOCKDOWN_STATUS"
+assert_equals "--sa policy without guardrail keys makes no gcloud call" \
+  "" "$LOCKDOWN_CALLS"
+
 echo ""
 echo "Summary: ${TEST_COUNT} tests run, ${FAIL_COUNT} failures."
 

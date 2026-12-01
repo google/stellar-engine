@@ -22,8 +22,10 @@
 set -euo pipefail
 
 # Keys that the 0-bootstrap and 1-resman stages write under "service_accounts"
-# in their tfvars files. Keep this list identical to VALID_NAMES in
-# sa_lockdown.sh. tests/test_validation_sh.sh fails when the two lists differ.
+# in their tfvars files. 0-bootstrap writes the "policy" and "policy-r" keys
+# only when guardrail_pipeline.enabled is true. Keep this list identical to
+# VALID_NAMES in sa_lockdown.sh. tests/test_validation_sh.sh fails when the two
+# lists differ.
 VALID_NAMES=(
   "bootstrap" "resman" "networking" "security"
   "bootstrap-r" "resman-r" "networking-r" "security-r"
@@ -34,6 +36,7 @@ VALID_NAMES=(
   "project-factory-dev" "project-factory-dev-r"
   "project-factory-prod" "project-factory-prod-r"
   "envs" "sandbox" "teams"
+  "policy" "policy-r"
 )
 
 # 1-resman also writes one "team-<name>" key for each entry in team_folders and
@@ -45,7 +48,8 @@ TENANT_CORE_PREFIX="tenant-core-"
 # behind those keys. The pattern has no anchor on the left because the stages
 # put the deployment prefix in front of each ID. It matches every account that
 # the previous four-name filter matched. It leaves out the "-1" and "-1r" CI/CD
-# accounts and tenant self-service "<env>-<tenant>-iac-0" accounts, which
+# accounts (including the "policy-1" and "policy-1r" guardrail pipeline CI/CD
+# accounts) and tenant self-service "<env>-<tenant>-iac-0" accounts, which
 # sa_lockdown.sh does not disable.
 # tests/test_validation_sh.sh fails when a stage names an account that this
 # pattern misses.
@@ -59,7 +63,8 @@ SA_ID_PATTERN+='|(dev|prod)-resman-(dp|gcve|gke|pf)-0r?'
 SA_ID_PATTERN+='|dev-resman-sbox-0'
 SA_ID_PATTERN+='|prod-resman-teams-0'
 SA_ID_PATTERN+='|prod-teams-[^@]+-0'
-SA_ID_PATTERN+='|tn-[^@]+-prod-0)@'
+SA_ID_PATTERN+='|tn-[^@]+-prod-0'
+SA_ID_PATTERN+='|policy-0r?)@'
 
 IAC_PROJECT=""
 PREFIX_FILTER=""

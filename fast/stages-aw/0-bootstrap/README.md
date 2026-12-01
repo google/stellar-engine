@@ -457,7 +457,7 @@ Organization grants follow least privilege and apply only while `deploy_org_reso
 - Stage 0 binds `roles/iam.denyAdmin` and `roles/iam.denyReviewer` only together with the existing organization deny roles, which requires `iam_deny_guardrails.enabled = true` and `iam_deny_guardrails.provision_org_iam_roles = true`.
 - In folder mode (`deploy_org_resources.iam = false`), Stage 0 still creates the service accounts and bucket but grants no organization roles, because `roles/orgpolicy.policyAdmin`, `roles/iam.denyAdmin`, and `roles/iam.denyReviewer` cannot be bound on folders. An organization administrator grants the roles listed in `output.guardrail_pipeline.org_role_prerequisites` out of band before the pipeline runs.
 - This feature does not remove or narrow any `bootstrap-0` permission. Migrate guardrail resources to the new pipeline first, then narrow `bootstrap-0` in a later change.
-- Stage 0 does not write the policy service accounts to `automation.service_accounts` in `0-bootstrap.auto.tfvars.json`, so the 3-security `sa_lockdown.sh` and `validation.sh` scripts do not cover them. After the lockdown, disable them with `gcloud iam service-accounts disable` when the guardrail pipeline does not run, and enable them again before the next run.
+- Stage 0 writes `policy-0` and `policy-0r` under the `policy` and `policy-r` keys of `automation.service_accounts` in `0-bootstrap.auto.tfvars.json`, so the 3-security `sa_lockdown.sh` script disables them and `validation.sh` checks them like the `bootstrap` and `resman` pairs. Run `./sa_lockdown.sh --enable --sa "policy,policy-r"` before the next guardrail pipeline run. The `policy-1` and `policy-1r` CI/CD service accounts stay enabled like the other Stage 0 CI/CD accounts.
 
 Stage 0 also hardens the new identities against the existing automation principals:
 
@@ -549,24 +549,24 @@ Use `deploy_org_resources` when sharing a Google Cloud organization across multi
 
 | name | description | sensitive |
 |---|---|:---:|
-| [alert_email](outputs.tf#L154) | Email to receive log alerts. |  |
-| [assured_workload](outputs.tf#L159) | Assured Workload folder for the deployment. |  |
-| [automation](outputs.tf#L164) | Automation resources. |  |
-| [billing_dataset](outputs.tf#L169) | BigQuery dataset prepared for billing export. |  |
-| [cicd_repositories](outputs.tf#L174) | CI/CD repository configurations. |  |
-| [common_services_folder](outputs.tf#L186) | Common services folder where non-tenant related resources should be kept. |  |
-| [custom_roles](outputs.tf#L191) | Organization-level custom roles. |  |
-| [guardrail_pipeline](outputs.tf#L196) | Guardrail pipeline service accounts, state bucket, provider file names, and organization role prerequisites, or null when disabled. |  |
-| [kms_protection_level](outputs.tf#L201) | KMS protection level. |  |
-| [monitoring](outputs.tf#L206) | Central Cloud Monitoring scoping project details, or null when disabled. |  |
-| [monitoring_project_id](outputs.tf#L211) | Central Cloud Monitoring scoping project ID, or null when disabled. |  |
-| [outputs_bucket](outputs.tf#L216) | GCS bucket where generated output files are stored. |  |
-| [platform_tags](outputs.tf#L221) | Platform Secure Tag key and value IDs when iam_deny_guardrails is enabled, or null when disabled. |  |
-| [project_ids](outputs.tf#L245) | Projects created by this stage. |  |
-| [providers](outputs.tf#L256) | Terraform provider files for this stage and dependent stages. | ✓ |
-| [service_accounts](outputs.tf#L263) | Automation service accounts created by this stage. |  |
-| [siem_export](outputs.tf#L271) | Tiered regional SIEM Pub/Sub topic and subscription IDs. |  |
-| [tfvars](outputs.tf#L291) | Terraform variable files for the following stages. | ✓ |
-| [workforce_identity_pool](outputs.tf#L297) | Workforce Identity Federation pool. |  |
-| [workload_identity_pool](outputs.tf#L306) | Workload Identity Federation pool and providers. |  |
+| [alert_email](outputs.tf#L161) | Email to receive log alerts. |  |
+| [assured_workload](outputs.tf#L166) | Assured Workload folder for the deployment. |  |
+| [automation](outputs.tf#L171) | Automation resources. |  |
+| [billing_dataset](outputs.tf#L176) | BigQuery dataset prepared for billing export. |  |
+| [cicd_repositories](outputs.tf#L181) | CI/CD repository configurations. |  |
+| [common_services_folder](outputs.tf#L193) | Common services folder where non-tenant related resources should be kept. |  |
+| [custom_roles](outputs.tf#L198) | Organization-level custom roles. |  |
+| [guardrail_pipeline](outputs.tf#L203) | Guardrail pipeline service accounts, state bucket, provider file names, and organization role prerequisites, or null when disabled. |  |
+| [kms_protection_level](outputs.tf#L208) | KMS protection level. |  |
+| [monitoring](outputs.tf#L213) | Central Cloud Monitoring scoping project details, or null when disabled. |  |
+| [monitoring_project_id](outputs.tf#L218) | Central Cloud Monitoring scoping project ID, or null when disabled. |  |
+| [outputs_bucket](outputs.tf#L223) | GCS bucket where generated output files are stored. |  |
+| [platform_tags](outputs.tf#L228) | Platform Secure Tag key and value IDs when iam_deny_guardrails is enabled, or null when disabled. |  |
+| [project_ids](outputs.tf#L252) | Projects created by this stage. |  |
+| [providers](outputs.tf#L263) | Terraform provider files for this stage and dependent stages. | ✓ |
+| [service_accounts](outputs.tf#L270) | Automation service accounts created by this stage. |  |
+| [siem_export](outputs.tf#L278) | Tiered regional SIEM Pub/Sub topic and subscription IDs. |  |
+| [tfvars](outputs.tf#L298) | Terraform variable files for the following stages. | ✓ |
+| [workforce_identity_pool](outputs.tf#L304) | Workforce Identity Federation pool. |  |
+| [workload_identity_pool](outputs.tf#L313) | Workload Identity Federation pool and providers. |  |
 <!-- END TFDOC -->

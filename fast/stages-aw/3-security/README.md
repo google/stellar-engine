@@ -187,6 +187,7 @@ You can also run this script with the following flags
   - bootstrap-r, resman-r, networking-r, security-r for the read-only plan accounts
   - data-platform-dev, data-platform-prod, gcve-dev, gcve-prod, gke-dev, gke-prod, project-factory-dev, project-factory-prod, each also with an `-r` suffix for its read-only plan account
   - envs for the `prod-resman-envs-0` account, which holds `roles/owner` on every environment folder
+  - policy and policy-r for the `policy-0` and `policy-0r` guardrail pipeline accounts, which `0-bootstrap` writes only when `guardrail_pipeline.enabled` is `true`
   - sandbox, teams, one `team-<name>` value for each entry in `team_folders`, and one `tenant-core-<env>-<tenant>` value for each lightweight tenant environment (`tn-<env>-<tenant>-prod-0`; Stage 1 writes these keys in lowercase, and `sa_lockdown.sh` normalizes uppercase characters after `tenant-core-` to lowercase automatically)
 
 Without the `sa` flag, the script covers every value in this list. It skips the accounts of branches that are not deployed. Re-enable the accounts of a branch before you run that branch again.
@@ -223,7 +224,7 @@ Run `./validation.sh` afterward. The script prints a `FAILED` line for the accou
 
 #### CI/CD service accounts
 
-The script does not disable the CI/CD service accounts that the `0-bootstrap` and `1-resman` stages create when you set `cicd_repositories`. The IDs of these accounts end in `-1` for apply pipelines and in `-1r` for plan pipelines, such as `bootstrap-1`, `resman-1r`, `prod-resman-net-1`, and `prod-teams-<name>-1`. The stages do not write these accounts to the tfvars files that the script reads, and `validation.sh` does not check them.
+The script does not disable the CI/CD service accounts that the `0-bootstrap` and `1-resman` stages create when you set `cicd_repositories` or `guardrail_pipeline.cicd_repository`. The IDs of these accounts end in `-1` for apply pipelines and in `-1r` for plan pipelines, such as `bootstrap-1`, `resman-1r`, `policy-1`, `prod-resman-net-1`, and `prod-teams-<name>-1`. The stages do not write these accounts to the tfvars files that the script reads, and `validation.sh` does not check them.
 
 The script leaves these accounts enabled for the following reasons:
 
@@ -288,7 +289,7 @@ After running `sa_lockdown.sh`, verify that the deployment service accounts in t
 ./validation.sh
 ```
 
-The script checks the same accounts that `sa_lockdown.sh` disables by default, which are the apply accounts, the read-only plan accounts, the Stage 1 branch accounts, the `team-<name>` accounts, and the `tenant-core-<env>-<tenant>` accounts (`tn-<env>-<tenant>-prod-0`). Run the script from this directory so that it also checks the accounts listed in the tfvars files that `sa_lockdown.sh` reads.
+The script checks the same accounts that `sa_lockdown.sh` disables by default, which are the apply accounts, the read-only plan accounts, the `policy-0` and `policy-0r` guardrail pipeline accounts when deployed, the Stage 1 branch accounts, the `team-<name>` accounts, and the `tenant-core-<env>-<tenant>` accounts (`tn-<env>-<tenant>-prod-0`). Run the script from this directory so that it also checks the accounts listed in the tfvars files that `sa_lockdown.sh` reads.
 
 When multiple `-prod-iac-core-0` projects exist in the same organization (multi-tenant or multi-enclave deployments), target a single enclave using one of the following mutually exclusive flags:
 

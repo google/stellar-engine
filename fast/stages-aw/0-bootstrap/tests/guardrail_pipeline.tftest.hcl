@@ -275,10 +275,12 @@ run "enabled_org_mode_creates_identity_bucket_and_grants" {
   }
 
   assert {
-    condition = sort(keys(local.tfvars.automation.service_accounts)) == sort([
-      "bootstrap", "bootstrap-r", "resman", "resman-r",
-    ])
-    error_message = "Guardrail service accounts must stay out of the tfvars service_accounts keys that sa_lockdown.sh reads."
+    condition = (
+      local.tfvars.automation.service_accounts["policy"] == "test-prod-policy-0@test-prod-iac-core-0.iam.gserviceaccount.com" &&
+      local.tfvars.automation.service_accounts["policy-r"] == "test-prod-policy-0r@test-prod-iac-core-0.iam.gserviceaccount.com" &&
+      !contains(keys(local.tfvars.automation.service_accounts), "policy-1")
+    )
+    error_message = "0-bootstrap.auto.tfvars.json must export policy-0 and policy-0r, but no CI/CD SA, for sa_lockdown.sh when enabled."
   }
 
   assert {

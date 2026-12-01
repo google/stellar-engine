@@ -62,17 +62,22 @@ def _resman_static_keys():
     return set(_STATIC_KEY.findall(static_map))
 
 
-def _bootstrap_static_keys():
-    """Returns the service_accounts keys in the 0-bootstrap tfvars file."""
+def _bootstrap_service_accounts_block():
+    """Returns the automation.service_accounts expression of 0-bootstrap."""
     match = re.search(
-        r"^    automation = \{\n.*?^      service_accounts = \{\n"
-        r"(?P<body>.*?)^      \}$",
+        r"^    automation = \{\n.*?^      service_accounts = merge\(\n"
+        r"(?P<body>.*?)^      \)$",
         _read(_BOOTSTRAP_DIR / "outputs.tf"),
         re.MULTILINE | re.DOTALL,
     )
     if match is None:
         raise AssertionError("service_accounts not found in 0-bootstrap.")
-    return set(_STATIC_KEY.findall(match.group("body")))
+    return match.group("body")
+
+
+def _bootstrap_static_keys():
+    """Returns the service_accounts keys in the 0-bootstrap tfvars file."""
+    return set(_STATIC_KEY.findall(_bootstrap_service_accounts_block()))
 
 
 def _lockdown_names():
@@ -149,11 +154,32 @@ class TestLockdownAccountCoverage(unittest.TestCase):
         # CI/CD accounts stay enabled. Update that section when this changes.
         self.assertNotIn("-cicd", _resman_service_accounts_block())
         self.assertEqual(
-            {"bootstrap", "bootstrap-r", "resman", "resman-r"},
+            {
+                "bootstrap",
+                "bootstrap-r",
+                "resman",
+                "resman-r",
+                "policy",
+                "policy-r",
+            },
             _bootstrap_static_keys(),
         )
+        self.assertNotIn("-cicd", _bootstrap_service_accounts_block())
         for name in _lockdown_names():
             self.assertNotRegex(name, r"-1r?$")
+
+    def test_guardrail_pipeline_accounts_are_written_only_when_enabled(self):
+        # The policy-0 and policy-0r guardrail pipeline accounts reach the
+        # tfvars file, and so sa_lockdown.sh, only when the pipeline is on.
+        block = _bootstrap_service_accounts_block()
+        self.assertRegex(
+            block,
+            r"(?ms)^\s+!var\.guardrail_pipeline\.enabled \? \{\} : \{\n"
+            r"\s+policy\s+= module\.automation-tf-policy-sa\[0\]\.email\n"
+            r"\s+policy-r\s+= module\.automation-tf-policy-r-sa\[0\]\.email\n",
+        )
+        self.assertIn("policy", _lockdown_names())
+        self.assertIn("policy-r", _lockdown_names())
 
     def test_validation_checks_envs_account(self):
         self.assertIn(

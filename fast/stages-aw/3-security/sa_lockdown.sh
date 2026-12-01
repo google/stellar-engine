@@ -16,7 +16,9 @@
 
 # Default list of service account names. These are the static keys that the
 # 0-bootstrap and 1-resman stages write under "service_accounts" in their
-# tfvars files. The "-r" keys are the read-only plan accounts.
+# tfvars files. The "-r" keys are the read-only plan accounts. 0-bootstrap
+# writes the "policy" and "policy-r" guardrail pipeline keys only when
+# guardrail_pipeline.enabled is true.
 #
 # The "-1" and "-1r" CI/CD accounts and tenant self-service "<env>-<tenant>-iac-0"
 # accounts are not in this list; see the 3-security README.md file before
@@ -31,6 +33,7 @@ VALID_NAMES=(
   "project-factory-dev" "project-factory-dev-r"
   "project-factory-prod" "project-factory-prod-r"
   "envs" "sandbox" "teams"
+  "policy" "policy-r"
 )
 
 # 1-resman also writes one "team-<name>" key per entry in team_folders and one

@@ -399,6 +399,7 @@ LOCKDOWN_IDS=(
   pfx-prod-resman-envs-0 pfx-dev-resman-sbox-0 pfx-prod-resman-teams-0
   pfx-prod-teams-alpha-0 pfx-prod-teams-beta-gamma-0
   pfx-tn-alpha-prod-0 pfx-tn-prod-alpha-prod-0
+  pfx-policy-0 pfx-policy-0r
 )
 
 # Accounts in the same project that sa_lockdown.sh does not cover, such as the
@@ -409,6 +410,7 @@ OTHER_IDS=(
   pfx-prod-resman-sec-1 pfx-prod-resman-sec-1r
   pfx-dev-resman-dp-1 pfx-prod-resman-dp-1r
   pfx-dev-pf-resman-pf-1 pfx-prod-resman-pf-1r
+  pfx-policy-1 pfx-policy-1r
   pfx-billing-export pfx-app-runtime pfx-prod-alpha-iac-0
 )
 
@@ -495,15 +497,15 @@ stage_account_ids() {
 # 1. The tfvars keys match the keys that sa_lockdown.sh covers.
 assert_equals "the key list matches VALID_NAMES in sa_lockdown.sh" \
   "$(lockdown_keys "$SA_LOCKDOWN")" "$(lockdown_keys "$VALIDATION")"
-assert_equals "the key list holds 27 keys and both dynamic prefixes" \
-  "29" "$(lockdown_keys "$VALIDATION" | wc -l | tr -d ' ')"
+assert_equals "the key list holds 29 keys and both dynamic prefixes" \
+  "31" "$(lockdown_keys "$VALIDATION" | wc -l | tr -d ' ')"
 
 # 2. The sample account IDs are the IDs in the stage sources, so a renamed or
 # new account in a stage fails this test until the pattern covers it.
 STAGE_IDS=$(
   {
     stage_account_ids "${STAGES_DIR}/0-bootstrap" \
-      '/^      service_accounts = \{/,/^      \}/'
+      '/^      service_accounts = merge\(/,/^      \)/'
     stage_account_ids "${STAGES_DIR}/1-resman" \
       '/^  service_accounts = merge\(/,/^  \)/'
   } | sort

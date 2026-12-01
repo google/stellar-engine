@@ -96,12 +96,19 @@ locals {
       outputs_bucket = module.automation-tf-output-gcs.name
       project_id     = module.automation-project.project_id
       project_number = module.automation-project.number
-      service_accounts = {
-        bootstrap   = module.automation-tf-bootstrap-sa.email
-        bootstrap-r = module.automation-tf-bootstrap-r-sa.email
-        resman      = module.automation-tf-resman-sa.email
-        resman-r    = module.automation-tf-resman-r-sa.email
-      }
+      # the 3-security sa_lockdown.sh and validation.sh scripts read these keys
+      service_accounts = merge(
+        {
+          bootstrap   = module.automation-tf-bootstrap-sa.email
+          bootstrap-r = module.automation-tf-bootstrap-r-sa.email
+          resman      = module.automation-tf-resman-sa.email
+          resman-r    = module.automation-tf-resman-r-sa.email
+        },
+        !var.guardrail_pipeline.enabled ? {} : {
+          policy   = module.automation-tf-policy-sa[0].email
+          policy-r = module.automation-tf-policy-r-sa[0].email
+        }
+      )
     }
     custom_roles = (
       var.deploy_org_resources.custom_roles || length(local.custom_roles) > 0
