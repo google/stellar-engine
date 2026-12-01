@@ -16,6 +16,7 @@
 
 import json
 import pathlib
+import re
 import unittest
 
 import jsonschema
@@ -132,6 +133,25 @@ class TestCicdPlanSaDoc(unittest.TestCase):
             doc,
         )
         self.assertIn("fail closed", doc)
+
+
+class TestBootstrapOrgPolicyPlaceholders(unittest.TestCase):
+    _DOMAIN_RE = re.compile(r"@(?!example\.com\b)[a-zA-Z0-9.-]+\.[a-zA-Z]{2,}")
+
+    def test_bootstrap_policy_data_uses_only_placeholder_domains(self):
+        for subdir in ("data/org-policies", "data/custom-org-policies"):
+            for path in sorted((_BOOTSTRAP_DIR / subdir).glob("*.yaml")):
+                with self.subTest(file=str(path.relative_to(_REPO_ROOT))):
+                    text = path.read_text(encoding="utf-8")
+                    self.assertIsNone(
+                        self._DOMAIN_RE.search(text),
+                        f"Non-placeholder domain found in {path.name}",
+                    )
+                    if (
+                        subdir == "data/custom-org-policies"
+                        and path.name == "platform_policy.yaml"
+                    ):
+                        self.assertIn("@example.com", text)
 
 
 if __name__ == "__main__":
