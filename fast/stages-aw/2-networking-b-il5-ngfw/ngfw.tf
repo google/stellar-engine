@@ -141,16 +141,22 @@ locals {
   _ngfw_init_cfg_tpl = "${path.module}/templates/init-cfg.txt.tpl"
   _ngfw_init_cfg_vars = merge(
     { op-command-modes = "mgmt-interface-swap" },
-    local._ngfw_panorama_init_cfg
+    local._ngfw_panorama_init_cfg,
+    local._ngfw_redis_init_cfg
   )
-  # Digest init-cfg.txt with a blank vm-auth-key so init-cfg-md5 metadata
-  # never derives from the VM auth key.
+  # Digest init-cfg.txt with blank vm-auth-key and redis-auth values so
+  # init-cfg-md5 metadata never derives from the VM auth key or Redis AUTH.
   _ngfw_init_cfg_public_md5 = md5(templatefile(
     local._ngfw_init_cfg_tpl,
-    merge(local._ngfw_init_cfg_vars, { vm_auth_key = "" })
+    merge(local._ngfw_init_cfg_vars, { vm_auth_key = "", redis_auth = "" })
   ))
   _ngfw_init_cfg_md5_enabled = (
-    local._ngfw_byol_enabled || local._ngfw_panorama_enabled
+    local._ngfw_byol_enabled ||
+    local._ngfw_panorama_enabled ||
+    local._ngfw_redis_enabled
+  )
+  _ngfw_init_cfg_has_secrets = (
+    local._ngfw_panorama_enabled || local._ngfw_redis_enabled
   )
   _ngfw_ssh_pubkey   = tls_private_key.ngfw_ssh.public_key_openssh
   _ngfw_ssh_metadata = "admin:${local._ngfw_ssh_pubkey}"
@@ -597,11 +603,13 @@ resource "google_storage_bucket_object" "init_cfg" {
   for_each = var.regions
 
   # PAN-OS reads BYOL auth codes from license/authcodes. The Panorama VM auth
-  # key is rendered here, so init-cfg-md5 hashes a copy without the key.
+  # key and Redis AUTH string are rendered here, so init-cfg-md5 hashes a
+  # copy without them.
   content = templatefile(
     local._ngfw_init_cfg_tpl,
     merge(local._ngfw_init_cfg_vars, {
       vm_auth_key = local._ngfw_panorama_vm_auth_key
+      redis_auth  = local._ngfw_redis_auth
     })
   )
   bucket = module.ngfw-bootstrap-bucket[each.key].name
@@ -685,11 +693,16 @@ resource "google_compute_region_instance_template" "ngfw_template" {
     local._ngfw_panorama_enabled ? {
       panorama-key-version = local._ngfw_panorama_key_marker
     } : {},
-    # With Panorama enabled, init-cfg-md5 hashes init-cfg.txt rendered with
-    # a blank vm-auth-key instead of the secret-bearing bucket object.
+    # Roll out on a replaced Redis instance or a new server CA without
+    # publishing any digest of the Redis AUTH string.
+    local._ngfw_redis_enabled ? {
+      redis-version = local._ngfw_redis_marker
+    } : {},
+    # With Panorama or Redis enabled, init-cfg-md5 hashes init-cfg.txt
+    # rendered with blank secrets instead of the secret-bearing object.
     local._ngfw_init_cfg_md5_enabled ? {
       init-cfg-md5 = (
-        local._ngfw_panorama_enabled
+        local._ngfw_init_cfg_has_secrets
         ? local._ngfw_init_cfg_public_md5
         : google_storage_bucket_object.init_cfg[each.key].md5hash
       )
@@ -855,11 +868,11 @@ module "kms" {
   }
 
   iam = {
-    "roles/cloudkms.cryptoKeyEncrypterDecrypter" = [
+    "roles/cloudkms.cryptoKeyEncrypterDecrypter" = concat([
       module.vdss-host-project.service_agents.compute.iam_email,
       module.vdss-host-project.service_agents.secretmanager.iam_email,
       "serviceAccount:${data.google_storage_project_service_account.gcs_account.email_address}"
-    ]
+    ], local._ngfw_redis_kms_members)
   }
   keyring = {
     location = var.regions.primary

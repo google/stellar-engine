@@ -167,7 +167,7 @@ variable "dns_policy_rules" {
 }
 
 variable "enable_psa_vpc_sc" {
-  description = "Enable VPC Service Controls on Private Services Access (servicenetworking.googleapis.com) peerings for environment spoke VPCs."
+  description = "Enable VPC Service Controls on Private Services Access (servicenetworking.googleapis.com) peerings for environment spoke VPCs and the opt-in NGFW Redis peering on vdss-mgmt-0."
   type        = bool
   default     = false
   nullable    = false
@@ -778,6 +778,115 @@ variable "ngfw_panorama_config" {
     )
     error_message = (
       "ngfw_panorama_config.vm_auth_key_secret.version must be latest or a positive integer string."
+    )
+  }
+}
+
+variable "ngfw_redis_config" {
+  description = "Opt-in Memorystore for Redis instance for VM-Series session resiliency."
+  # AUTH and in-transit encryption (SERVER_AUTHENTICATION) are always on and
+  # not configurable. kms_key_id defaults to the stage VDSS keyring key.
+  type = object({
+    memory_size_gb      = number
+    psa_range           = string
+    deletion_protection = optional(bool, true)
+    kms_key_id          = optional(string)
+    redis_version       = optional(string, "REDIS_7_2")
+    tier                = optional(string, "STANDARD_HA")
+    maintenance_window = optional(object({
+      day        = string
+      start_hour = number
+    }))
+  })
+  default = null
+  validation {
+    condition = (
+      var.ngfw_redis_config == null
+      ? true
+      : var.ngfw_redis_config.tier == "STANDARD_HA"
+    )
+    error_message = (
+      "ngfw_redis_config.tier must be STANDARD_HA for zonal failover."
+    )
+  }
+  validation {
+    condition = (
+      var.ngfw_redis_config == null
+      ? true
+      : contains(
+        ["REDIS_4_0", "REDIS_5_0", "REDIS_6_X", "REDIS_7_0", "REDIS_7_2"],
+        var.ngfw_redis_config.redis_version
+      )
+    )
+    error_message = (
+      "ngfw_redis_config.redis_version must be REDIS_4_0, REDIS_5_0, REDIS_6_X, REDIS_7_0, or REDIS_7_2."
+    )
+  }
+  validation {
+    condition = (
+      var.ngfw_redis_config == null
+      ? true
+      : try(
+        var.ngfw_redis_config.memory_size_gb >= 1 &&
+        floor(var.ngfw_redis_config.memory_size_gb) ==
+        var.ngfw_redis_config.memory_size_gb,
+        false
+      )
+    )
+    error_message = (
+      "ngfw_redis_config.memory_size_gb must be a whole number of at least 1."
+    )
+  }
+  validation {
+    condition = (
+      var.ngfw_redis_config == null
+      ? true
+      : try(
+        cidrsubnet(var.ngfw_redis_config.psa_range, 0, 0) ==
+        var.ngfw_redis_config.psa_range &&
+        tonumber(split("/", var.ngfw_redis_config.psa_range)[1]) <= 29 &&
+        !strcontains(var.ngfw_redis_config.psa_range, ":"),
+        false
+      )
+    )
+    error_message = (
+      "ngfw_redis_config.psa_range must be an IPv4 network CIDR of /29 or larger."
+    )
+  }
+  validation {
+    condition = (
+      try(var.ngfw_redis_config.kms_key_id, null) == null
+      ? true
+      : can(regex(
+        "^projects/[a-z][a-z0-9-]{4,28}[a-z0-9]/locations/${var.regions.primary}/keyRings/[A-Za-z0-9_-]+/cryptoKeys/[A-Za-z0-9_-]+$",
+        var.ngfw_redis_config.kms_key_id
+      ))
+    )
+    error_message = (
+      "ngfw_redis_config.kms_key_id must be null or a Cloud KMS key ID in regions.primary."
+    )
+  }
+  validation {
+    condition = (
+      try(var.ngfw_redis_config.maintenance_window, null) == null
+      ? true
+      : try(
+        contains(
+          [
+            "MONDAY", "TUESDAY", "WEDNESDAY", "THURSDAY", "FRIDAY",
+            "SATURDAY", "SUNDAY"
+          ],
+          var.ngfw_redis_config.maintenance_window.day
+        ) &&
+        var.ngfw_redis_config.maintenance_window.start_hour >= 0 &&
+        var.ngfw_redis_config.maintenance_window.start_hour <= 23 &&
+        floor(var.ngfw_redis_config.maintenance_window.start_hour) ==
+        var.ngfw_redis_config.maintenance_window.start_hour,
+        false
+      )
+    )
+    error_message = (
+      "ngfw_redis_config.maintenance_window needs a weekday name and a start_hour from 0 to 23."
     )
   }
 }

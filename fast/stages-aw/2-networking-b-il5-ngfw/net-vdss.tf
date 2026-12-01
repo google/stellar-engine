@@ -39,7 +39,8 @@ module "vdss-host-project" {
     "secretmanager.googleapis.com"
     ],
     local._ncc_enabled ? ["networkconnectivity.googleapis.com"] : [],
-    var.psc_google_apis.enabled ? ["servicedirectory.googleapis.com"] : []
+    var.psc_google_apis.enabled ? ["servicedirectory.googleapis.com"] : [],
+    local._ngfw_redis_services
   )
   shared_vpc_host_config = {
     enabled = true
@@ -142,6 +143,7 @@ module "mgmt-vpc" {
   delete_default_routes_on_create = true
   mtu                             = 1500
   subnets                         = try(var.subnets.mgmt, [])
+  psa_configs                     = local._ngfw_redis_psa_configs
   dns_policy = {
     inbound = true
     logging = var.dns.enable_logging
@@ -164,7 +166,10 @@ module "mgmt-firewall" {
   }
   named_ranges  = var.cidrs
   ingress_rules = try(var.firewall_rules.mgmt.ingress, {})
-  egress_rules  = try(var.firewall_rules.mgmt.egress, {})
+  egress_rules = merge(
+    try(var.firewall_rules.mgmt.egress, {}),
+    local._ngfw_redis_egress_rules
+  )
 }
 
 

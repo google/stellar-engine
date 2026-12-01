@@ -50,6 +50,7 @@ Stage 2 deploys centralized hub-and-spoke Shared VPC infrastructure inspected by
   - [NGFW TLS syslog forwarding](#ngfw-tls-syslog-forwarding)
   - [NGFW BYOL licensing](#ngfw-byol-licensing)
   - [NGFW Panorama registration](#ngfw-panorama-registration)
+  - [NGFW Redis session resiliency](#ngfw-redis-session-resiliency)
   - [IAM Deny guardrails](#iam-deny-guardrails)
 - [5 Palo Alto NGFW configuration](#5-palo-alto-ngfw-configuration)
   - [Management console access](#management-console-access)
@@ -389,6 +390,31 @@ ngfw_panorama_config = {
 - Choose a key lifetime that covers managed instance group autohealing and scale-out events, because new instances fail registration once the key expires. Adding a new secret version changes `panorama-key-version`, which rolls every NGFW instance on the next apply when `vm_auth_key_secret.version` is `latest`.
 - Terraform marks the VM auth key as sensitive so plan output redacts it, but the key still persists in Terraform state and in the `config/init-cfg.txt` bootstrap bucket object. Protect the Terraform state bucket with the cross-stage state lockdown, and protect the regional NGFW bootstrap buckets with the opt-in [IAM Deny guardrails](#iam-deny-guardrails).
 
+### NGFW Redis session resiliency
+
+Configure `ngfw_redis_config` to provision a Memorystore for Redis instance that VM-Series firewalls use for session resiliency, so a replacement or healthy peer firewall can resume sessions after an instance fails:
+
+```hcl
+ngfw_redis_config = {
+  memory_size_gb = 5
+  psa_range      = "10.64.130.0/24"
+}
+```
+
+- Leaving `ngfw_redis_config = null` (default) leaves `config/init-cfg.txt` byte-for-byte unchanged and creates no Redis instance, Private Services Access range, firewall rule, API enablement, Cloud KMS grant, or `ngfw_template` metadata.
+- `redis.tf` declares `google_redis_instance` directly because `modules/` has no Memorystore for Redis module. Memorystore for Redis (`redis.googleapis.com`) is listed for the IL5 data boundary on the [Assured Workloads supported products](https://cloud.google.com/assured-workloads/docs/supported-products) page.
+- The instance always uses the `STANDARD_HA` tier, [Redis AUTH](https://cloud.google.com/memorystore/docs/redis/about-redis-auth), and [in-transit encryption](https://cloud.google.com/memorystore/docs/redis/in-transit-encryption) (`SERVER_AUTHENTICATION`). Plan-time validation rejects any other tier, and AUTH and TLS have no input to turn them off.
+- The instance runs in `regions.primary` with its primary and replica nodes in the first two zones of `local.nva_zones`, the same zones as the NGFW managed instance group.
+- `authorized_network` is `vdss-mgmt-0`, because `mgmt-interface-swap` moves NGFW management traffic, including session resiliency, to the `nic1` interface in that VPC. Stage 2 allocates `psa_range` on `vdss-mgmt-0` as the `ngfw-redis` Private Services Access range and creates the instance with `connect_mode = "PRIVATE_SERVICE_ACCESS"` in that range. Choose a range that does not overlap any subnet, PSA range, or hybrid route.
+- Stage 2 enables `redis.googleapis.com` and `servicenetworking.googleapis.com` in `<prefix>-net-vdss-host`. With `enable_psa_vpc_sc = true`, Stage 2 also enables VPC Service Controls on the `vdss-mgmt-0` Private Services Access peering.
+- [CMEK](https://cloud.google.com/memorystore/docs/redis/cmek) defaults to the stage `vdss-keyring` `default` key, and Stage 2 grants `roles/cloudkms.cryptoKeyEncrypterDecrypter` on that keyring to the Memorystore service agent (`service-<project-number>@cloud-redis.iam.gserviceaccount.com`). To use a different key, set `kms_key_id` to a key in `regions.primary` and grant that role to the service agent yourself. Memorystore requires the key in the same region as the instance and can't add CMEK to an existing instance.
+- Stage 2 merges an `allow-ngfw-redis-tls-mgmt` egress rule into the `vdss-mgmt-0` firewall that allows only TCP `6378`, the Memorystore in-transit encryption port, from the NGFW service account to `psa_range`.
+- When enabled, Stage 2 appends the [`init-cfg.txt` session resiliency parameters](https://docs.paloaltonetworks.com/vm-series/11-1/vm-series-deployment/bootstrap-the-vm-series-firewall/create-the-init-cfgtxt-file/init-cfgtxt-file-components) `plugin-op-commands=set-sess-ress:True`, `redis-endpoint` (instance host and port), `redis-auth` (the instance AUTH string), and `redis-certificate` to `config/init-cfg.txt`. `redis-certificate` is the base64 encoding of every PEM server CA in `server_ca_certs`, because PAN-OS expects a base64 string and Memorystore asks clients to install every available CA ahead of [CA rotation](https://cloud.google.com/memorystore/docs/redis/manage-in-transit-encryption). A postcondition fails the apply if the instance reports no server CA, a port other than `6378`, or an AUTH string that is not a single token.
+- Stage 2 adds a `redis-version` rollout marker and `init-cfg-md5` to `ngfw_template` metadata. `redis-version` is a SHA-256 digest of the instance ID, creation time, and server CA serial numbers, and `init-cfg-md5` hashes `config/init-cfg.txt` rendered with blank `redis-auth` and `vm-auth-key` values, so no metadata value derives from the AUTH string. Replacing the instance or a new server CA rolls the managed instance group.
+- Terraform marks the AUTH string as sensitive so plan output redacts it, but it still persists in Terraform state and in the `config/init-cfg.txt` bootstrap bucket object. Protect the Terraform state bucket with the cross-stage state lockdown, and protect the regional NGFW bootstrap buckets with the opt-in [IAM Deny guardrails](#iam-deny-guardrails).
+- `deletion_protection` defaults to `true`. Set it to `false` and apply before disabling `ngfw_redis_config` or destroying the stage. Use `maintenance_window` (`day` and `start_hour` in UTC) to pin the weekly Memorystore maintenance window, and `redis_version` to pick `REDIS_4_0` through `REDIS_7_2` (default `REDIS_7_2`).
+- Size `memory_size_gb` for the session table of your VM-Series model, and confirm that your PAN-OS and VM-Series plugin versions support session resiliency on Google Cloud before enabling it.
+
 ### IAM Deny guardrails
 
 Set `iam_deny_guardrails.enabled = true` to enforce an IAM v2 Deny policy on the VDSS host project that protects every regional NGFW bootstrap bucket from unauthorized reads, writes, deletions, IAM edits, and tag removals. Google Cloud only supports `roles/iam.denyAdmin` and `roles/iam.denyReviewer` at the organization scope and rejects bindings on folders or projects. Bind `roles/iam.denyAdmin` for the Stage 2 automation service account (`networking`) and `roles/iam.denyReviewer` for the split read-only CI/CD `plan` service account (`networking-r` / `<prefix>-prod-resman-net-0r`) at the organization scope before enabling these guardrails, and grant `roles/resourcemanager.tagAdmin` and `roles/resourcemanager.tagUser` to `networking` plus `roles/resourcemanager.tagViewer` to `networking-r` on the `Networking` folder or VDSS host project.
@@ -453,10 +479,10 @@ When redeploying this stage with the same `prefix` after teardown or state loss,
 | [billing_account](variables.tf#L41) | Billing account id. If billing account is not part of the same org set `is_org_level` to false. | <code>object&#40;&#123;&#8230;&#125;&#41;</code> | ✓ |  |
 | [envs_folders](variables.tf#L176) | List of environments to be created for projects to go into. | <code>map&#40;object&#40;&#123;&#8230;&#125;&#41;&#41;</code> | ✓ |  |
 | [folder_ids](variables.tf#L263) | Folders to be used for the networking resources in folders/nnnnnnnnnnn format. If null, folder will be created. | <code>object&#40;&#123;&#8230;&#125;&#41;</code> | ✓ |  |
-| [organization](variables.tf#L1020) | Organization details. | <code>object&#40;&#123;&#8230;&#125;&#41;</code> | ✓ |  |
-| [prefix](variables.tf#L1036) | Prefix used for resources that need unique names. Use 7 characters or less. | <code>string</code> | ✓ |  |
-| [regions](variables.tf#L1120) | Region definitions. Inherited from 0-bootstrap outputs. Must be specified in bootstrap terraform.tfvars. | <code>object&#40;&#123;&#8230;&#125;&#41;</code> | ✓ |  |
-| [tenant_accounts](variables.tf#L1199) | Base Tenant accounts that are created for each folder, provided as a combination of environment and tenant. | <code>map&#40;object&#40;&#123;&#8230;&#125;&#41;&#41;</code> | ✓ |  |
+| [organization](variables.tf#L1129) | Organization details. | <code>object&#40;&#123;&#8230;&#125;&#41;</code> | ✓ |  |
+| [prefix](variables.tf#L1145) | Prefix used for resources that need unique names. Use 7 characters or less. | <code>string</code> | ✓ |  |
+| [regions](variables.tf#L1229) | Region definitions. Inherited from 0-bootstrap outputs. Must be specified in bootstrap terraform.tfvars. | <code>object&#40;&#123;&#8230;&#125;&#41;</code> | ✓ |  |
+| [tenant_accounts](variables.tf#L1308) | Base Tenant accounts that are created for each folder, provided as a combination of environment and tenant. | <code>map&#40;object&#40;&#123;&#8230;&#125;&#41;&#41;</code> | ✓ |  |
 | [assured_workloads](variables.tf#L22) | Configuration for Assured Workloads. | <code>object&#40;&#123;&#8230;&#125;&#41;</code> |  | <code>&#123;&#125;</code> |
 | [billing_override](variables.tf#L54) | Optional billing override configuration. If set, disables service account impersonation for project billing linkage and runs under the user account using the specified quota projects. | <code>object&#40;&#123;&#8230;&#125;&#41;</code> |  | <code>null</code> |
 | [cidrs](variables.tf#L63) | Named CIDR ranges to use in firewall rules. | <code>map&#40;list&#40;string&#41;&#41;</code> |  | <code>&#123;&#125;</code> |
@@ -465,7 +491,7 @@ When redeploying this stage with the same `prefix` after teardown or state loss,
 | [dns](variables.tf#L85) | DNS configuration. | <code>object&#40;&#123;&#8230;&#125;&#41;</code> |  | <code>&#123;&#125;</code> |
 | [dns_forwarding_zones](variables.tf#L95) | Optional hybrid Cloud DNS forwarding zones created in the VDSS host project, keyed by zone name suffix. Root domain '.' is forbidden because it breaks Compute Engine internal DNS. | <code>map&#40;object&#40;&#123;&#8230;&#125;&#41;&#41;</code> |  | <code>&#123;&#125;</code> |
 | [dns_policy_rules](variables.tf#L131) | DNS response policy rules in name => rule format. | <code>map&#40;object&#40;&#123;&#8230;&#125;&#41;&#41;</code> |  | <code>&#123;&#125;</code> |
-| [enable_psa_vpc_sc](variables.tf#L169) | Enable VPC Service Controls on Private Services Access (servicenetworking.googleapis.com) peerings for environment spoke VPCs. | <code>bool</code> |  | <code>false</code> |
+| [enable_psa_vpc_sc](variables.tf#L169) | Enable VPC Service Controls on Private Services Access (servicenetworking.googleapis.com) peerings for environment spoke VPCs and the opt-in NGFW Redis peering on vdss-mgmt-0. | <code>bool</code> |  | <code>false</code> |
 | [essential_contacts](variables.tf#L183) | Email or map of emails to notification category lists used for essential contacts, unset if null or empty. | <code>any</code> |  | <code>&#123;&#125;</code> |
 | [factories_config](variables.tf#L197) | Configuration for network resource factories. | <code>object&#40;&#123;&#8230;&#125;&#41;</code> |  | <code>&#123;&#8230;&#125;</code> |
 | [fast_features](variables.tf#L226) | FAST features enabled. | <code>any</code> |  | <code>null</code> |
@@ -482,18 +508,19 @@ When redeploying this stage with the same `prefix` after teardown or state loss,
 | [ngfw_ilb_config](variables.tf#L596) | Optional internal passthrough load balancer hardening and static VIP configuration for the NGFW trusted landing and untrusted DMZ frontends. | <code>object&#40;&#123;&#8230;&#125;&#41;</code> |  | <code>&#123;&#125;</code> |
 | [ngfw_machine_type](variables.tf#L633) | Compute Engine machine type for Palo Alto NGFW instances. | <code>string</code> |  | <code>&#34;n2d-standard-4&#34;</code> |
 | [ngfw_panorama_config](variables.tf#L646) | Opt-in Panorama registration settings for NGFW bootstrap. | <code>object&#40;&#123;&#8230;&#125;&#41;</code> |  | <code>null</code> |
-| [ngfw_stig_config](variables.tf#L785) | Optional DISA STIG hardening settings for the Palo Alto NGFW bootstrap XML template. Leave null to keep legacy defaults. FIPS-CC mode requires post-boot CLI or MRT activation rather than bootstrap files. | <code>object&#40;&#123;&#8230;&#125;&#41;</code> |  | <code>null</code> |
-| [ngfw_syslog_config](variables.tf#L842) | Optional off-box TLS syslog forwarding settings for NGFW. | <code>object&#40;&#123;&#8230;&#125;&#41;</code> |  | <code>null</code> |
-| [outputs_location](variables.tf#L1030) | Path where providers and tfvars files for the following stages are written. Leave empty to disable. | <code>string</code> |  | <code>null</code> |
-| [proxy_subnets](variables.tf#L1047) | VPC proxy-only subnet CIDRs keyed by environment. | <code>map&#40;string&#41;</code> |  | <code>&#123;&#125;</code> |
-| [psa_ranges](variables.tf#L1054) | IP ranges used for Private Service Access (e.g. CloudSQL) keyed by lowercase environment name (for example prod, int, test, or dev fallback). | <code>map&#40;list&#40;object&#40;&#123;&#8230;&#125;&#41;&#41;&#41;</code> |  | <code>&#123;&#125;</code> |
-| [psc_google_apis](variables.tf#L1074) | Optional per-VPC Private Service Connect endpoints for Google APIs created in the landing hub VPC and environment spoke VPCs. Defaults Service Directory registration to regions.primary when service_directory_registration or its region is unset. | <code>object&#40;&#123;&#8230;&#125;&#41;</code> |  | <code>&#123;&#125;</code> |
-| [regime_mapping](variables.tf#L1114) | Compliance regime shorthand mapping. | <code>any</code> |  | <code>null</code> |
-| [service_accounts](variables.tf#L1128) | Automation service accounts in name => email format. | <code>object&#40;&#123;&#8230;&#125;&#41;</code> |  | <code>null</code> |
-| [spoke_project_iam](variables.tf#L1144) | Additional authoritative IAM bindings for environment spoke host projects, keyed by environment name (for example dev or prod) and role. | <code>map&#40;map&#40;list&#40;string&#41;&#41;&#41;</code> |  | <code>&#123;&#125;</code> |
-| [subnets](variables.tf#L1151) | VPC subnet configurations keyed by network name. | <code>map&#40;list&#40;object&#40;&#123;&#8230;&#125;&#41;&#41;&#41;</code> |  | <code>&#123;&#125;</code> |
-| [transit_mode](variables.tf#L1210) | Spoke-to-landing transit mode: peering for classic VPC peering or ncc for Network Connectivity Center. | <code>string</code> |  | <code>&#34;peering&#34;</code> |
-| [vmseries_image](variables.tf#L1224) | The image name from which to boot an instance, including a license type (bundle/flex) and version. | <code>string</code> |  | <code>&#34;vmseries-112&#34;</code> |
+| [ngfw_redis_config](variables.tf#L785) | Opt-in Memorystore for Redis instance for VM-Series session resiliency. | <code>object&#40;&#123;&#8230;&#125;&#41;</code> |  | <code>null</code> |
+| [ngfw_stig_config](variables.tf#L894) | Optional DISA STIG hardening settings for the Palo Alto NGFW bootstrap XML template. Leave null to keep legacy defaults. FIPS-CC mode requires post-boot CLI or MRT activation rather than bootstrap files. | <code>object&#40;&#123;&#8230;&#125;&#41;</code> |  | <code>null</code> |
+| [ngfw_syslog_config](variables.tf#L951) | Optional off-box TLS syslog forwarding settings for NGFW. | <code>object&#40;&#123;&#8230;&#125;&#41;</code> |  | <code>null</code> |
+| [outputs_location](variables.tf#L1139) | Path where providers and tfvars files for the following stages are written. Leave empty to disable. | <code>string</code> |  | <code>null</code> |
+| [proxy_subnets](variables.tf#L1156) | VPC proxy-only subnet CIDRs keyed by environment. | <code>map&#40;string&#41;</code> |  | <code>&#123;&#125;</code> |
+| [psa_ranges](variables.tf#L1163) | IP ranges used for Private Service Access (e.g. CloudSQL) keyed by lowercase environment name (for example prod, int, test, or dev fallback). | <code>map&#40;list&#40;object&#40;&#123;&#8230;&#125;&#41;&#41;&#41;</code> |  | <code>&#123;&#125;</code> |
+| [psc_google_apis](variables.tf#L1183) | Optional per-VPC Private Service Connect endpoints for Google APIs created in the landing hub VPC and environment spoke VPCs. Defaults Service Directory registration to regions.primary when service_directory_registration or its region is unset. | <code>object&#40;&#123;&#8230;&#125;&#41;</code> |  | <code>&#123;&#125;</code> |
+| [regime_mapping](variables.tf#L1223) | Compliance regime shorthand mapping. | <code>any</code> |  | <code>null</code> |
+| [service_accounts](variables.tf#L1237) | Automation service accounts in name => email format. | <code>object&#40;&#123;&#8230;&#125;&#41;</code> |  | <code>null</code> |
+| [spoke_project_iam](variables.tf#L1253) | Additional authoritative IAM bindings for environment spoke host projects, keyed by environment name (for example dev or prod) and role. | <code>map&#40;map&#40;list&#40;string&#41;&#41;&#41;</code> |  | <code>&#123;&#125;</code> |
+| [subnets](variables.tf#L1260) | VPC subnet configurations keyed by network name. | <code>map&#40;list&#40;object&#40;&#123;&#8230;&#125;&#41;&#41;&#41;</code> |  | <code>&#123;&#125;</code> |
+| [transit_mode](variables.tf#L1319) | Spoke-to-landing transit mode: peering for classic VPC peering or ncc for Network Connectivity Center. | <code>string</code> |  | <code>&#34;peering&#34;</code> |
+| [vmseries_image](variables.tf#L1333) | The image name from which to boot an instance, including a license type (bundle/flex) and version. | <code>string</code> |  | <code>&#34;vmseries-112&#34;</code> |
 
 ## Outputs
 

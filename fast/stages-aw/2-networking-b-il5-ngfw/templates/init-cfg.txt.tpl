@@ -8,4 +8,8 @@ panorama-server=${panorama_server}%{ if panorama_server_2 != "" }
 panorama-server-2=${panorama_server_2}%{ endif }%{ if tplname != "" }
 tplname=${tplname}%{ endif }%{ if dgname != "" }
 dgname=${dgname}%{ endif }
-vm-auth-key=${vm_auth_key}%{ endif }
+vm-auth-key=${vm_auth_key}%{ endif }%{ if redis_endpoint != "" }
+plugin-op-commands=set-sess-ress:True
+redis-endpoint=${redis_endpoint}
+redis-auth=${redis_auth}
+redis-certificate=${redis_certificate}%{ endif }
