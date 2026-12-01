@@ -558,7 +558,7 @@ variable "ngfw_byol_license" {
 }
 
 variable "ngfw_health_check" {
-  description = "Health check configuration for NGFW managed instance groups and internal load balancers. Defaults to TCP port 22 for backward compatibility; set protocol to HTTPS with port 443 and request_path /unauth/php/health.php for dataplane health probing after adding TCP/443 health check firewall rules on landing and dmz."
+  description = "Health check configuration for NGFW managed instance groups and internal load balancers. Defaults to TCP port 22; set protocol to HTTPS with port 443 or null and request_path /unauth/php/health.php for dataplane health probing after adding TCP/443 health check firewall rules on landing and dmz."
   type = object({
     protocol            = optional(string, "TCP")
     port                = optional(number)
@@ -573,16 +573,31 @@ variable "ngfw_health_check" {
   default  = {}
   nullable = false
   validation {
-    # bootstrap.xml disables HTTP on both dataplane management profiles.
+    # bootstrap.xml disables HTTP on dataplane and loopback profiles.
     condition     = contains(["TCP", "HTTPS"], var.ngfw_health_check.protocol)
     error_message = "ngfw_health_check.protocol must be TCP or HTTPS."
   }
   validation {
     condition = (
-      var.ngfw_health_check.port == null ||
-      (var.ngfw_health_check.port >= 1 && var.ngfw_health_check.port <= 65535)
+      (
+        var.ngfw_health_check.protocol == "TCP" &&
+        coalesce(
+          var.ngfw_health_check.port,
+          var.ngfw_health_check.protocol == "HTTPS" ? 443 : 22
+        ) == 22
+      ) ||
+      (
+        var.ngfw_health_check.protocol == "HTTPS" &&
+        coalesce(
+          var.ngfw_health_check.port,
+          var.ngfw_health_check.protocol == "HTTPS" ? 443 : 22
+        ) == 443
+      )
     )
-    error_message = "ngfw_health_check.port must be between 1 and 65535."
+    error_message = <<-EOT
+      ngfw_health_check.port must be 22 for TCP or 443 for HTTPS; PAN-OS
+      management profiles only listen on SSH port 22 or HTTPS port 443.
+    EOT
   }
   validation {
     condition = (

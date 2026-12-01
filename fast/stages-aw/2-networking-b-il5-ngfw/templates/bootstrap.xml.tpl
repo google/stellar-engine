@@ -187,6 +187,28 @@
               </layer3>
             </entry>
           </ethernet>
+          <loopback>
+            <units>
+              <entry name="loopback.1">
+                <adjust-tcp-mss>
+                  <enable>no</enable>
+                </adjust-tcp-mss>
+                <ip>
+                  <entry name="${ ilb_health_check.trusted_vip }/32"/>
+                </ip>
+                <interface-management-profile>lb-health-check</interface-management-profile>
+              </entry>
+              <entry name="loopback.2">
+                <adjust-tcp-mss>
+                  <enable>no</enable>
+                </adjust-tcp-mss>
+                <ip>
+                  <entry name="${ ilb_health_check.untrusted_vip }/32"/>
+                </ip>
+                <interface-management-profile>lb-health-check</interface-management-profile>
+              </entry>
+            </units>
+          </loopback>
         </interface>
         <profiles>
           <monitor-profile>
@@ -213,6 +235,15 @@
                 %{ endfor ~}
               </permitted-ip>
               <ssh>yes</ssh>%{ if enable_https_healthcheck }
+              <https>yes</https>%{ endif }
+            </entry>
+            <entry name="lb-health-check">
+              <permitted-ip>
+                %{ for cidr in healthcheck_cidrs ~}
+                <entry name="${cidr}"/>
+                %{ endfor ~}
+              </permitted-ip>%{ if ilb_health_check.ssh }
+              <ssh>yes</ssh>%{ endif }%{ if ilb_health_check.https }
               <https>yes</https>%{ endif }
             </entry>
           </interface-management-profile>
@@ -381,14 +412,49 @@
               <algorithm>
                 <ip-modulo/>
               </algorithm>
+              <enable>yes</enable>
+              <symmetric-return>yes</symmetric-return>
+              <max-path>4</max-path>
             </ecmp>
             <interface>
               <member>ethernet1/1</member>
               <member>ethernet1/2</member>
+              <member>loopback.1</member>
+              <member>loopback.2</member>
             </interface>
             <routing-table>
               <ip>
                 <static-route>
+                  %{ for idx, cidr in healthcheck_cidrs ~}
+                  <entry name="lb-hc-dmz-${idx}">
+                    <nexthop>
+                      <ip-address>${ ilb_health_check.dmz_gateway_ip }</ip-address>
+                    </nexthop>
+                    <bfd>
+                      <profile>None</profile>
+                    </bfd>
+                    <interface>ethernet1/1</interface>
+                    <metric>10</metric>
+                    <destination>${cidr}</destination>
+                    <route-table>
+                      <unicast/>
+                    </route-table>
+                  </entry>
+                  <entry name="lb-hc-vdss-${idx}">
+                    <nexthop>
+                      <ip-address>${ lz_gateway_ip }</ip-address>
+                    </nexthop>
+                    <bfd>
+                      <profile>None</profile>
+                    </bfd>
+                    <interface>ethernet1/2</interface>
+                    <metric>10</metric>
+                    <destination>${cidr}</destination>
+                    <route-table>
+                      <unicast/>
+                    </route-table>
+                  </entry>
+                  %{ endfor ~}
                   %{ for name, cidr in return_routes ~}
                   <entry name="${name}">
                     <nexthop>
@@ -499,13 +565,103 @@
                 </layer3>
               </network>
             </entry>
+            <entry name="lb-checks">
+              <network>
+                <layer3>
+                  <member>loopback.1</member>
+                  <member>loopback.2</member>
+                </layer3>
+              </network>
+            </entry>
           </zone>
-          <service/>
+          <service>
+            <entry name="svc-ilb-health-check">
+              <protocol>
+                <tcp>
+                  <port>${ ilb_health_check.port }</port>
+                </tcp>
+              </protocol>
+            </entry>
+          </service>
           <service-group/>
           <schedule/>
           <rulebase>
             <security>
-              <rules>
+              <rules>%{ if length(healthcheck_cidrs) > 0 }
+                <entry name="Allow ILB HC Untrust" uuid="6d3c7b4a-5e2b-4d4a-9b88-5d1a9c4b0e12">
+                  <to>
+                    <member>lb-checks</member>
+                  </to>
+                  <from>
+                    <member>Untrust</member>
+                  </from>
+                  <source>
+                    %{ for cidr in healthcheck_cidrs ~}
+                    <member>${cidr}</member>
+                    %{ endfor ~}
+                  </source>
+                  <destination>
+                    <member>${ ilb_health_check.untrusted_vip }</member>
+                  </destination>
+                  <source-user>
+                    <member>any</member>
+                  </source-user>
+                  <category>
+                    <member>any</member>
+                  </category>
+                  <application>
+                    <member>any</member>
+                  </application>
+                  <service>
+                    <member>svc-ilb-health-check</member>
+                  </service>
+                  <source-hip>
+                    <member>any</member>
+                  </source-hip>
+                  <destination-hip>
+                    <member>any</member>
+                  </destination-hip>
+                  <action>allow</action>
+                  <log-end>yes</log-end>%{ if syslog_enabled }
+                  <log-setting>Forward-To-Syslog</log-setting>%{ endif }
+                </entry>
+                <entry name="Allow ILB HC Trust" uuid="9c4e8f21-3a7b-4c6d-8e15-2b7a1f4d9c03">
+                  <to>
+                    <member>lb-checks</member>
+                  </to>
+                  <from>
+                    <member>Trust</member>
+                  </from>
+                  <source>
+                    %{ for cidr in healthcheck_cidrs ~}
+                    <member>${cidr}</member>
+                    %{ endfor ~}
+                  </source>
+                  <destination>
+                    <member>${ ilb_health_check.trusted_vip }</member>
+                  </destination>
+                  <source-user>
+                    <member>any</member>
+                  </source-user>
+                  <category>
+                    <member>any</member>
+                  </category>
+                  <application>
+                    <member>any</member>
+                  </application>
+                  <service>
+                    <member>svc-ilb-health-check</member>
+                  </service>
+                  <source-hip>
+                    <member>any</member>
+                  </source-hip>
+                  <destination-hip>
+                    <member>any</member>
+                  </destination-hip>
+                  <action>allow</action>
+                  <log-end>yes</log-end>%{ if syslog_enabled }
+                  <log-setting>Forward-To-Syslog</log-setting>%{ endif }
+                </entry>%{ endif }
                 <entry name="Allow Trust to Untrust" uuid="a4559602-dce8-41f9-8628-b4b7ab534074">
                   <to>
                     <member>Untrust</member>
@@ -591,6 +747,8 @@
               <interface>
                 <member>ethernet1/1</member>
                 <member>ethernet1/2</member>
+                <member>loopback.1</member>
+                <member>loopback.2</member>
               </interface>
             </network>
           </import>

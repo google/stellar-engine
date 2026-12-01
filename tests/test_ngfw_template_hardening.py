@@ -269,6 +269,85 @@ class TestNgfwTemplateHardening(unittest.TestCase):
             allow_rule.findtext("log-setting"), "Forward-To-Syslog"
         )
 
+    def test_bootstrap_binds_ilb_vips_on_loopbacks_with_symmetric_return(self):
+        root = _bootstrap_xml()
+        loopbacks = {
+            e.get("name"): e
+            for e in root.findall(".//network/interface/loopback/units/entry")
+        }
+        self.assertEqual(set(loopbacks), {"loopback.1", "loopback.2"})
+        for entry in loopbacks.values():
+            self.assertEqual(
+                entry.findtext("interface-management-profile"),
+                "lb-health-check",
+            )
+            self.assertEqual(
+                [e.get("name") for e in entry.findall("ip/entry")],
+                ["placeholder/32"],
+            )
+        lb_profile = root.find(
+            ".//network/profiles/interface-management-profile/"
+            "entry[@name='lb-health-check']"
+        )
+        self.assertIsNotNone(lb_profile)
+        self.assertIsNone(lb_profile.find("http"))
+        self.assertIsNone(lb_profile.find("ping"))
+        self.assertEqual(len(lb_profile.findall("permitted-ip/entry")), 1)
+        ecmp = root.find(".//virtual-router/entry[@name='default']/ecmp")
+        self.assertEqual(ecmp.findtext("enable"), "yes")
+        self.assertEqual(ecmp.findtext("symmetric-return"), "yes")
+        vr_ifaces = _members(
+            root, ".//virtual-router/entry[@name='default']/interface"
+        )
+        self.assertTrue({"loopback.1", "loopback.2"}.issubset(vr_ifaces))
+        hc_zone = root.find(
+            "./devices/entry/vsys/entry[@name='vsys1']/zone/"
+            "entry[@name='lb-checks']"
+        )
+        self.assertIsNotNone(hc_zone)
+        self.assertEqual(
+            _members(hc_zone, "network/layer3"), ["loopback.1", "loopback.2"]
+        )
+        vsys_ifaces = _members(
+            root,
+            "./devices/entry/vsys/entry[@name='vsys1']/import/network/interface",
+        )
+        self.assertTrue({"loopback.1", "loopback.2"}.issubset(vsys_ifaces))
+        self.assertIsNone(
+            root.find(
+                ".//vsys/entry[@name='vsys1']/rulebase/security/rules/"
+                "entry[@name='Allow ILB Health Checks']"
+            )
+        )
+        rules = root.findall(
+            ".//vsys/entry[@name='vsys1']/rulebase/security/rules/entry"
+        )
+        uuids = [r.get("uuid") for r in rules]
+        self.assertEqual(len(uuids), len(set(uuids)))
+        for rule_name, src_zone in (
+            ("Allow ILB HC Untrust", "Untrust"),
+            ("Allow ILB HC Trust", "Trust"),
+        ):
+            with self.subTest(rule=rule_name):
+                hc_rule = root.find(
+                    ".//vsys/entry[@name='vsys1']/rulebase/security/rules/"
+                    f"entry[@name='{rule_name}']"
+                )
+                self.assertIsNotNone(hc_rule)
+                self.assertEqual(_members(hc_rule, "to"), ["lb-checks"])
+                self.assertEqual(_members(hc_rule, "from"), [src_zone])
+                self.assertEqual(
+                    _members(hc_rule, "destination"), ["placeholder"]
+                )
+                self.assertEqual(
+                    _members(hc_rule, "service"), ["svc-ilb-health-check"]
+                )
+                self.assertEqual(hc_rule.findtext("log-end"), "yes")
+                self.assertIsNone(hc_rule.find("log-start"))
+                self.assertEqual(
+                    hc_rule.findtext("log-setting"), "Forward-To-Syslog"
+                )
+
 
 if __name__ == "__main__":
     unittest.main()

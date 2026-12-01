@@ -124,6 +124,14 @@ output "bootstrap_xml" {
     syslog_format                 = "IETF"
     syslog_server                 = ""
     syslog_facility               = "LOG_USER"
+    ilb_health_check = {
+      trusted_vip    = "10.64.0.10"
+      untrusted_vip  = "10.64.1.10"
+      dmz_gateway_ip = "10.64.1.1"
+      port           = 22
+      ssh            = true
+      https          = false
+    }
   })
 }
 """
@@ -171,10 +179,22 @@ class TestIl5NgfwReturnRouteWiring(unittest.TestCase):
         self.assertEqual(
             trusted.findtext("dhcp-client/create-default-route"), "no"
         )
+        entries = root.findall(".//static-route/entry")
+        hc_ifaces = {
+            e.get("name"): e.findtext("interface")
+            for e in entries
+            if (e.get("name") or "").startswith("lb-hc-")
+        }
         self.assertEqual(
-            [e.text for e in root.findall(".//static-route/entry/interface")],
-            ["ethernet1/2"],
+            hc_ifaces,
+            {"lb-hc-dmz-x": "ethernet1/1", "lb-hc-vdss-x": "ethernet1/2"},
         )
+        return_ifaces = [
+            e.findtext("interface")
+            for e in entries
+            if not (e.get("name") or "").startswith("lb-hc-")
+        ]
+        self.assertEqual(return_ifaces, ["ethernet1/2"])
 
 
 class TestIl5NgfwReturnRouteRendering(unittest.TestCase):
@@ -224,10 +244,50 @@ class TestIl5NgfwReturnRouteRendering(unittest.TestCase):
         xml = plan["planned_values"]["outputs"]["bootstrap_xml"]["value"]
         root = ElementTree.fromstring(xml)
         entries = root.findall(".//routing-table/ip/static-route/entry")
-        for entry in entries:
+        hc_routes = [
+            (
+                e.get("name"),
+                e.findtext("interface"),
+                e.findtext("nexthop/ip-address"),
+                e.findtext("destination"),
+            )
+            for e in entries
+            if (e.get("name") or "").startswith("lb-hc-")
+        ]
+        self.assertEqual(
+            hc_routes,
+            [
+                ("lb-hc-dmz-0", "ethernet1/1", "10.64.1.1", "35.191.0.0/16"),
+                ("lb-hc-vdss-0", "ethernet1/2", _GATEWAY, "35.191.0.0/16"),
+            ],
+        )
+        for rule_name, src_zone, vip in (
+            ("Allow ILB HC Untrust", "Untrust", "10.64.1.10"),
+            ("Allow ILB HC Trust", "Trust", "10.64.0.10"),
+        ):
+            rule = root.find(
+                ".//vsys/entry[@name='vsys1']/rulebase/security/rules/"
+                f"entry[@name='{rule_name}']"
+            )
+            self.assertIsNotNone(rule)
+            self.assertEqual(
+                [m.text for m in rule.findall("from/member")], [src_zone]
+            )
+            self.assertEqual(
+                [m.text for m in rule.findall("to/member")], ["lb-checks"]
+            )
+            self.assertEqual(
+                [m.text for m in rule.findall("destination/member")], [vip]
+            )
+        spoke_entries = [
+            e for e in entries if not (e.get("name") or "").startswith("lb-hc-")
+        ]
+        for entry in spoke_entries:
             self.assertEqual(entry.findtext("interface"), "ethernet1/2")
             self.assertEqual(entry.findtext("nexthop/ip-address"), _GATEWAY)
-        return [(e.get("name"), e.findtext("destination")) for e in entries]
+        return [
+            (e.get("name"), e.findtext("destination")) for e in spoke_entries
+        ]
 
     def _assert_valid_names(self, routes):
         names = [name for name, _ in routes]
