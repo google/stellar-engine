@@ -382,22 +382,29 @@ data "external" "openssl" {
 }
 
 locals {
-  # Evict GCS convenience bindings so project viewer/editor roles on vdss-host
-  # cannot read or overwrite bootstrap.xml or license authcodes; objectViewer
-  # stays managed by google_storage_bucket_iam_binding.binding below.
-  _ngfw_bootstrap_bucket_iam = {
-    "roles/storage.legacyObjectOwner"  = []
-    "roles/storage.legacyObjectReader" = []
-    "roles/storage.legacyBucketOwner" = compact([
-      lookup(local.service_accounts, "networking", null)
-    ])
-    "roles/storage.legacyBucketReader" = compact([
-      lookup(local.service_accounts, "networking-r", null)
-    ])
-    "roles/storage.objectAdmin" = compact([
-      lookup(local.service_accounts, "networking", null)
-    ])
-  }
+  # Evict legacy object convenience bindings so project viewer/editor roles on
+  # vdss-host cannot read or overwrite bootstrap.xml or license authcodes;
+  # omit bucket-owner/reader/objectAdmin bindings when optional networking SAs
+  # are unset so authoritative IAM does not wipe existing bucket access.
+  _ngfw_bootstrap_bucket_iam = merge(
+    {
+      "roles/storage.legacyObjectOwner"  = []
+      "roles/storage.legacyObjectReader" = []
+    },
+    try(local.service_accounts["networking"], null) != null ? {
+      "roles/storage.legacyBucketOwner" = [
+        local.service_accounts["networking"]
+      ]
+      "roles/storage.objectAdmin" = [
+        local.service_accounts["networking"]
+      ]
+    } : {},
+    try(local.service_accounts["networking-r"], null) != null ? {
+      "roles/storage.legacyBucketReader" = [
+        local.service_accounts["networking-r"]
+      ]
+    } : {}
+  )
 }
 
 # Google Cloud Storage Module

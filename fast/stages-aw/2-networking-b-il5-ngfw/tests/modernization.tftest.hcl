@@ -1170,7 +1170,7 @@ run "ngfw_syslog_tls_ietf_with_ca_secret_and_machine_type" {
         "<entry name=\"syslog-collector-ca\">",
         "MIIBMockCertData==",
         "<algorithm>ECDSA</algorithm>",
-        "<entry name=\"syslog-collector-ca-profile\">",
+        "<interface-management-profile>ping-only</interface-management-profile>",
         "<entry name=\"il5-syslog\">",
         "<transport>SSL</transport>",
         "<port>6514</port>",
