@@ -74,17 +74,17 @@ CALL_LOG="${TMP_TEST_DIR}/calls.log"
 mkdir -p "$STUB_DIR"
 
 cat > "${STUB_DIR}/gcloud" << 'EOF'
-#!/bin/bash
+#!/bin/sh
 echo "gcloud $*" >> "$CALL_LOG"
 EOF
 
 cat > "${STUB_DIR}/terraform" << 'EOF'
-#!/bin/bash
+#!/bin/sh
 echo "terraform (${PWD}) $*" >> "$CALL_LOG"
 EOF
 
 cat > "${STUB_DIR}/sleep" << 'EOF'
-#!/bin/bash
+#!/bin/sh
 echo "sleep $*" >> "$CALL_LOG"
 EOF
 
@@ -195,6 +195,319 @@ EOF
 run_restore "${ISO_ROOT}/scripts/restore.sh" $'y\n3\n'
 assert_equals "choice 3 fails when REGION is unset" "1" "$RESTORE_STATUS"
 assert_equals "choice 3 makes no tool calls when REGION is unset" "" "$RESTORE_CALLS"
+
+# Restore valid config.env for dynamic spoke discovery tests.
+cat > "${ISO_ROOT}/scripts/config.env" << 'EOF'
+PREFIX="pfx"
+BILLING_ACCOUNT="000000-AAAAAA-000000"
+REGION="us-east4"
+EOF
+mkdir -p \
+  "${ISO_ROOT}/fast/stages-aw/0-bootstrap" \
+  "${ISO_ROOT}/fast/stages-aw/1-resman"
+
+# 9. RESTORE_ENVS comma-separated override discovers custom environments.
+run_restore "${ISO_ROOT}/scripts/restore.sh" $'y\n2\n' RESTORE_ENVS="Dev,Stage,Prod"
+assert_equals "RESTORE_ENVS comma list exits 0" "0" "$RESTORE_STATUS"
+assert_contains "RESTORE_ENVS undeletes Dev spoke" "gcloud projects undelete pfx-dev-net-host" "$RESTORE_CALLS"
+assert_contains "RESTORE_ENVS undeletes Stage spoke" "gcloud projects undelete pfx-stage-net-host" "$RESTORE_CALLS"
+assert_contains "RESTORE_ENVS undeletes Prod spoke" "gcloud projects undelete pfx-prod-net-host" "$RESTORE_CALLS"
+assert_contains "RESTORE_ENVS imports Dev spoke" \
+  'import module.env-spoke-projects["Dev"].google_project.project[0] pfx-dev-net-host' \
+  "$RESTORE_CALLS"
+assert_contains "RESTORE_ENVS imports Stage spoke" \
+  'import module.env-spoke-projects["Stage"].google_project.project[0] pfx-stage-net-host' \
+  "$RESTORE_CALLS"
+assert_not_contains "RESTORE_ENVS skips fallback Test spoke" "pfx-test-net-host" "$RESTORE_CALLS"
+assert_not_contains "RESTORE_ENVS skips fallback Int spoke" "pfx-int-net-host" "$RESTORE_CALLS"
+
+# 10. RESTORE_ENVS space/comma mix deduplicates environment keys.
+run_restore "${ISO_ROOT}/scripts/restore.sh" $'y\n2\n' RESTORE_ENVS="Sandbox  QA , Sandbox "
+assert_equals "RESTORE_ENVS mixed separator exits 0" "0" "$RESTORE_STATUS"
+assert_contains "RESTORE_ENVS imports Sandbox spoke" \
+  'import module.env-spoke-projects["Sandbox"].google_project.project[0] pfx-sandbox-net-host' \
+  "$RESTORE_CALLS"
+assert_contains "RESTORE_ENVS imports QA spoke" \
+  'import module.env-spoke-projects["QA"].google_project.project[0] pfx-qa-net-host' \
+  "$RESTORE_CALLS"
+sandbox_imports=$(printf '%s\n' "$RESTORE_CALLS" | grep -c 'module.env-spoke-projects\["Sandbox"\]' || true)
+assert_equals "RESTORE_ENVS deduplicates Sandbox import" "1" "$sandbox_imports"
+
+# 11. Stage 2 1-resman.auto.tfvars.json discovers envs_folders dynamically (including minified JSON).
+cat > "${ISO_ROOT}/fast/stages-aw/2-networking-a-fedramp/1-resman.auto.tfvars.json" << 'EOF'
+{"folder_ids":{"envs":{"Dev":"folders/1"}},"envs_folders":{"Dev":{"admin":"group:admins@example.com"},"PreProd":{"admin":"group:admins@example.com"},"Prod":{"admin":"group:admins@example.com"}}}
+EOF
+run_restore "${ISO_ROOT}/scripts/restore.sh" $'y\n2\n'
+assert_equals "Stage 2 1-resman.auto.tfvars.json exits 0" "0" "$RESTORE_STATUS"
+assert_contains "Stage 2 JSON preserves PreProd module key and lowercases project" \
+  'import module.env-spoke-projects["PreProd"].google_project.project[0] pfx-preprod-net-host' \
+  "$RESTORE_CALLS"
+assert_not_contains "Stage 2 JSON skips fallback Test spoke" "pfx-test-net-host" "$RESTORE_CALLS"
+
+# 12. RESTORE_ENVS overrides Stage 2 1-resman.auto.tfvars.json.
+run_restore "${ISO_ROOT}/scripts/restore.sh" $'y\n2\n' RESTORE_ENVS="OnlyEnv"
+assert_equals "RESTORE_ENVS precedence over JSON exits 0" "0" "$RESTORE_STATUS"
+assert_contains "RESTORE_ENVS precedence imports OnlyEnv" \
+  'import module.env-spoke-projects["OnlyEnv"].google_project.project[0] pfx-onlyenv-net-host' \
+  "$RESTORE_CALLS"
+assert_not_contains "RESTORE_ENVS precedence skips PreProd from JSON" "pfx-preprod-net-host" "$RESTORE_CALLS"
+rm -f "${ISO_ROOT}/fast/stages-aw/2-networking-a-fedramp/1-resman.auto.tfvars.json"
+
+# 13. Repo outputs/tfvars/1-resman.auto.tfvars.json fallback discovery.
+mkdir -p "${ISO_ROOT}/outputs/tfvars"
+cat > "${ISO_ROOT}/outputs/tfvars/1-resman.auto.tfvars.json" << 'EOF'
+{
+  "envs_folders": {
+    "Lab": {},
+    "Live": {}
+  }
+}
+EOF
+run_restore "${ISO_ROOT}/scripts/restore.sh" $'y\n2\n'
+assert_equals "outputs/tfvars/1-resman.auto.tfvars.json exits 0" "0" "$RESTORE_STATUS"
+assert_contains "outputs/tfvars imports Lab" \
+  'import module.env-spoke-projects["Lab"].google_project.project[0] pfx-lab-net-host' \
+  "$RESTORE_CALLS"
+assert_contains "outputs/tfvars imports Live" \
+  'import module.env-spoke-projects["Live"].google_project.project[0] pfx-live-net-host' \
+  "$RESTORE_CALLS"
+rm -rf "${ISO_ROOT}/outputs"
+
+# 14. 0-bootstrap outputs_location discovery finds external fast-config tfvars.
+mkdir -p "${TMP_TEST_DIR}/fast-config/tfvars"
+cat > "${TMP_TEST_DIR}/fast-config/tfvars/1-resman.auto.tfvars.json" << 'EOF'
+{
+  "envs_folders": {
+    "StageA": {},
+    "StageB": {}
+  }
+}
+EOF
+cat > "${ISO_ROOT}/fast/stages-aw/0-bootstrap/terraform.tfvars" << EOF
+outputs_location = "${TMP_TEST_DIR}/fast-config"
+EOF
+run_restore "${ISO_ROOT}/scripts/restore.sh" $'y\n3\n'
+assert_equals "0-bootstrap outputs_location exits 0" "0" "$RESTORE_STATUS"
+assert_contains "0-bootstrap outputs_location imports StageA" \
+  'import module.env-spoke-projects["StageA"].google_project.project[0] pfx-stagea-net-host' \
+  "$RESTORE_CALLS"
+assert_contains "0-bootstrap outputs_location imports StageB" \
+  'import module.env-spoke-projects["StageB"].google_project.project[0] pfx-stageb-net-host' \
+  "$RESTORE_CALLS"
+rm -f "${ISO_ROOT}/fast/stages-aw/0-bootstrap/terraform.tfvars"
+
+# 14b. Tilde outputs_location expands HOME safely.
+mkdir -p "${TMP_TEST_DIR}/home/fast-config/tfvars"
+cat > "${TMP_TEST_DIR}/home/fast-config/tfvars/1-resman.auto.tfvars.json" << 'EOF'
+{
+  "envs_folders": {
+    "TildeEnv": {}
+  }
+}
+EOF
+cat > "${ISO_ROOT}/fast/stages-aw/0-bootstrap/terraform.tfvars" << 'EOF'
+outputs_location = "~/fast-config"
+EOF
+run_restore "${ISO_ROOT}/scripts/restore.sh" $'y\n2\n' HOME="${TMP_TEST_DIR}/home"
+assert_equals "tilde outputs_location exits 0" "0" "$RESTORE_STATUS"
+assert_contains "tilde outputs_location imports TildeEnv" \
+  'import module.env-spoke-projects["TildeEnv"].google_project.project[0] pfx-tildeenv-net-host' \
+  "$RESTORE_CALLS"
+rm -f "${ISO_ROOT}/fast/stages-aw/0-bootstrap/terraform.tfvars"
+
+# 15. 1-resman/terraform.tfvars HCL envs_folders discovery (ignoring comments).
+cat > "${ISO_ROOT}/fast/stages-aw/1-resman/terraform.tfvars" << 'EOF'
+# envs_folders = { Commented = {} }
+tenants = {
+  ten-1 = { admin_principal = "group:devops@example.com" }
+}
+envs_folders = {
+  # Legacy = {}
+  Alpha = {
+    admin = "group:admins@example.com" # inline comment
+  },
+  "Beta-Env" = { admin = "group:admins@example.com" },
+  Gamma = {}
+}
+EOF
+run_restore "${ISO_ROOT}/scripts/restore.sh" $'y\n2\n'
+assert_equals "1-resman HCL tfvars exits 0" "0" "$RESTORE_STATUS"
+assert_contains "1-resman HCL imports Alpha" \
+  'import module.env-spoke-projects["Alpha"].google_project.project[0] pfx-alpha-net-host' \
+  "$RESTORE_CALLS"
+assert_contains "1-resman HCL imports Beta-Env" \
+  'import module.env-spoke-projects["Beta-Env"].google_project.project[0] pfx-beta-env-net-host' \
+  "$RESTORE_CALLS"
+assert_contains "1-resman HCL imports Gamma" \
+  'import module.env-spoke-projects["Gamma"].google_project.project[0] pfx-gamma-net-host' \
+  "$RESTORE_CALLS"
+assert_not_contains "1-resman HCL ignores commented Legacy env" "pfx-legacy-net-host" "$RESTORE_CALLS"
+assert_not_contains "1-resman HCL ignores tenants block" "pfx-ten-1-net-host" "$RESTORE_CALLS"
+
+# 16. HCL envs_folders with null value followed by next key without trailing comma.
+cat > "${ISO_ROOT}/fast/stages-aw/1-resman/terraform.tfvars" << 'EOF'
+envs_folders = {
+  Dev = null
+  Prod = {}
+}
+EOF
+run_restore "${ISO_ROOT}/scripts/restore.sh" $'y\n2\n'
+assert_equals "HCL null value without comma exits 0" "0" "$RESTORE_STATUS"
+assert_contains "HCL null value imports Dev" \
+  'import module.env-spoke-projects["Dev"].google_project.project[0] pfx-dev-net-host' \
+  "$RESTORE_CALLS"
+assert_contains "HCL null value imports Prod" \
+  'import module.env-spoke-projects["Prod"].google_project.project[0] pfx-prod-net-host' \
+  "$RESTORE_CALLS"
+assert_not_contains "HCL null value does not concatenate nullProd" "nullProd" "$RESTORE_CALLS"
+
+# 17. HCL envs_folders with quoted string value followed by next key without trailing comma.
+cat > "${ISO_ROOT}/fast/stages-aw/1-resman/terraform.tfvars" << 'EOF'
+envs_folders = {
+  Dev = "folders/123"
+  Prod = {}
+}
+EOF
+run_restore "${ISO_ROOT}/scripts/restore.sh" $'y\n2\n'
+assert_equals "HCL string value without comma exits 0" "0" "$RESTORE_STATUS"
+assert_contains "HCL string value imports Dev" \
+  'import module.env-spoke-projects["Dev"].google_project.project[0] pfx-dev-net-host' \
+  "$RESTORE_CALLS"
+assert_contains "HCL string value imports Prod" \
+  'import module.env-spoke-projects["Prod"].google_project.project[0] pfx-prod-net-host' \
+  "$RESTORE_CALLS"
+assert_not_contains "HCL string value does not leak folders/123 into key" "folders/123" "$RESTORE_CALLS"
+
+# 18. HCL envs_folders with inline comma-separated null and object values on one line.
+cat > "${ISO_ROOT}/fast/stages-aw/1-resman/terraform.tfvars" << 'EOF'
+envs_folders = { Dev = null, Prod = {} }
+EOF
+run_restore "${ISO_ROOT}/scripts/restore.sh" $'y\n2\n'
+assert_equals "HCL inline comma-separated values exits 0" "0" "$RESTORE_STATUS"
+assert_contains "HCL inline comma imports Dev" \
+  'import module.env-spoke-projects["Dev"].google_project.project[0] pfx-dev-net-host' \
+  "$RESTORE_CALLS"
+assert_contains "HCL inline comma imports Prod" \
+  'import module.env-spoke-projects["Prod"].google_project.project[0] pfx-prod-net-host' \
+  "$RESTORE_CALLS"
+assert_not_contains "HCL inline comma does not concatenate nullProd" "nullProd" "$RESTORE_CALLS"
+
+# 19. HCL envs_folders with multi-line nested blocks and block/line comments.
+cat > "${ISO_ROOT}/fast/stages-aw/1-resman/terraform.tfvars" << 'EOF'
+envs_folders = {
+  /*
+   * CommentedBlock = {
+   *   nested = "ignored"
+   * }
+   */
+  Dev = {
+    // nested single-line comment
+    nested = {
+      /* inline nested block comment
+         FakeNested = {} */
+      tags = ["a", "b"]
+    }
+  }
+  /* inline block comment */ "Stage-1" = null # trailing line comment
+  Prod = {
+    admin = "group:prod@example.com"
+  }
+}
+EOF
+run_restore "${ISO_ROOT}/scripts/restore.sh" $'y\n2\n'
+assert_equals "HCL nested blocks with comments exits 0" "0" "$RESTORE_STATUS"
+assert_contains "HCL nested blocks imports Dev" \
+  'import module.env-spoke-projects["Dev"].google_project.project[0] pfx-dev-net-host' \
+  "$RESTORE_CALLS"
+assert_contains "HCL nested blocks imports Stage-1" \
+  'import module.env-spoke-projects["Stage-1"].google_project.project[0] pfx-stage-1-net-host' \
+  "$RESTORE_CALLS"
+assert_contains "HCL nested blocks imports Prod" \
+  'import module.env-spoke-projects["Prod"].google_project.project[0] pfx-prod-net-host' \
+  "$RESTORE_CALLS"
+assert_not_contains "HCL nested blocks ignores CommentedBlock" "CommentedBlock" "$RESTORE_CALLS"
+assert_not_contains "HCL nested blocks ignores FakeNested" "FakeNested" "$RESTORE_CALLS"
+assert_not_contains "HCL nested blocks ignores nested key" '["nested"]' "$RESTORE_CALLS"
+assert_not_contains "HCL nested blocks ignores tags key" '["tags"]' "$RESTORE_CALLS"
+rm -f "${ISO_ROOT}/fast/stages-aw/1-resman/terraform.tfvars"
+
+# 20. HCL block comment containing envs_folders above the active envs_folders block is ignored.
+cat > "${ISO_ROOT}/fast/stages-aw/1-resman/terraform.tfvars" << 'EOF'
+/* envs_folders = { StaleOld = {} } */
+/*
+envs_folders = {
+  StaleMultiline = {}
+}
+*/
+envs_folders = {
+  ActiveEnv = {}
+}
+EOF
+run_restore "${ISO_ROOT}/scripts/restore.sh" $'y\n2\n'
+assert_equals "HCL pre-block comment exits 0" "0" "$RESTORE_STATUS"
+assert_contains "HCL pre-block comment imports ActiveEnv" \
+  'import module.env-spoke-projects["ActiveEnv"].google_project.project[0] pfx-activeenv-net-host' \
+  "$RESTORE_CALLS"
+assert_not_contains "HCL pre-block comment ignores StaleOld" "StaleOld" "$RESTORE_CALLS"
+assert_not_contains "HCL pre-block comment ignores StaleMultiline" "StaleMultiline" "$RESTORE_CALLS"
+rm -f "${ISO_ROOT}/fast/stages-aw/1-resman/terraform.tfvars"
+
+# 21. HCL key with newline before '=' is preserved while Dev = null\nProd = {} still resets.
+cat > "${ISO_ROOT}/fast/stages-aw/1-resman/terraform.tfvars" << 'EOF'
+envs_folders = {
+  Staging
+    = {}
+  Dev = null
+  Prod = {}
+}
+EOF
+run_restore "${ISO_ROOT}/scripts/restore.sh" $'y\n2\n'
+assert_equals "HCL newline before equals exits 0" "0" "$RESTORE_STATUS"
+assert_contains "HCL newline before equals imports Staging" \
+  'import module.env-spoke-projects["Staging"].google_project.project[0] pfx-staging-net-host' \
+  "$RESTORE_CALLS"
+assert_contains "HCL newline before equals imports Dev" \
+  'import module.env-spoke-projects["Dev"].google_project.project[0] pfx-dev-net-host' \
+  "$RESTORE_CALLS"
+assert_contains "HCL newline before equals imports Prod" \
+  'import module.env-spoke-projects["Prod"].google_project.project[0] pfx-prod-net-host' \
+  "$RESTORE_CALLS"
+rm -f "${ISO_ROOT}/fast/stages-aw/1-resman/terraform.tfvars"
+
+# 22. Unquoted outputs_location = null returns empty and does not construct a bogus path.
+cat > "${ISO_ROOT}/fast/stages-aw/0-bootstrap/terraform.tfvars" << 'EOF'
+outputs_location = null
+EOF
+OUTPUTS_LOC_FUNC="${TMP_TEST_DIR}/parse_outputs_loc.sh"
+sed -n '/^parse_hcl_outputs_location() {$/,/^}$/p' "${ISO_ROOT}/scripts/restore.sh" > "$OUTPUTS_LOC_FUNC"
+NULL_LOC_OUT=$(bash -c 'source "$1"; parse_hcl_outputs_location "$2"' \
+  _ "$OUTPUTS_LOC_FUNC" "${ISO_ROOT}/fast/stages-aw/0-bootstrap/terraform.tfvars")
+assert_equals "parse_hcl_outputs_location returns empty for outputs_location = null" "" "$NULL_LOC_OUT"
+rm -f "${ISO_ROOT}/fast/stages-aw/0-bootstrap/terraform.tfvars"
+
+# 23. Explicit empty envs_folders = {} (HCL and JSON) returns empty and does NOT fall back to Test/Int/Prod.
+cat > "${ISO_ROOT}/fast/stages-aw/1-resman/terraform.tfvars" << 'EOF'
+envs_folders = {}
+EOF
+run_restore "${ISO_ROOT}/scripts/restore.sh" $'y\n2\n'
+assert_equals "explicit empty HCL envs_folders exits 0" "0" "$RESTORE_STATUS"
+assert_contains "explicit empty HCL still imports hub-project" \
+  'import module.hub-project.google_project.project[0] pfx-net-hub-host' \
+  "$RESTORE_CALLS"
+assert_not_contains "explicit empty HCL does not fall back to Test" "pfx-test-net-host" "$RESTORE_CALLS"
+assert_not_contains "explicit empty HCL does not fall back to Int" "pfx-int-net-host" "$RESTORE_CALLS"
+assert_not_contains "explicit empty HCL does not fall back to Prod" "pfx-prod-net-host" "$RESTORE_CALLS"
+rm -f "${ISO_ROOT}/fast/stages-aw/1-resman/terraform.tfvars"
+
+cat > "${ISO_ROOT}/fast/stages-aw/2-networking-a-fedramp/1-resman.auto.tfvars.json" << 'EOF'
+{"envs_folders": {}}
+EOF
+run_restore "${ISO_ROOT}/scripts/restore.sh" $'y\n2\n'
+assert_equals "explicit empty JSON envs_folders exits 0" "0" "$RESTORE_STATUS"
+assert_not_contains "explicit empty JSON does not fall back to Test" "pfx-test-net-host" "$RESTORE_CALLS"
+assert_not_contains "explicit empty JSON does not fall back to Int" "pfx-int-net-host" "$RESTORE_CALLS"
+assert_not_contains "explicit empty JSON does not fall back to Prod" "pfx-prod-net-host" "$RESTORE_CALLS"
+rm -f "${ISO_ROOT}/fast/stages-aw/2-networking-a-fedramp/1-resman.auto.tfvars.json"
 
 echo ""
 echo "Summary: ${TEST_COUNT} restore.sh unit tests run, ${FAIL_COUNT} failures."

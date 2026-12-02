@@ -23,6 +23,7 @@ A safe and reliable script for tearing down the environment.
 - Pulls remote state to local automatically if the GCS backend is detected and the bucket might be at risk, ensuring destruction can proceed even if the bucket is deleted.
 - Performs an optional deep clean of all local Terraform state (`terraform.tfstate`, `.terraform/`) and configuration (`*-providers.tf`, `*.auto.tfvars.json`) across all stages to leave a clean environment for redeployment.
 - Deletes projects and folders in parallel to reduce destruction time.
+- Scopes Assured Workloads discovery to configured locations (`AW_REGION`, `REGION`, and `0-bootstrap` tfvars, defaulting to `us-east4`) and filters deletions to workloads matching `PREFIX` or the enclave folder IDs. Set `SCAN_ALL_AW_REGIONS=true` to check all 44 documented Assured Workloads locations.
 - Supports both GNU/Linux and macOS (BSD) environments.
 - Verifies prefixes and prompts for confirmation before destructive actions.
 
@@ -34,7 +35,9 @@ WARNING: DESTRUCTIVE. A utility for cleaning up organization-level resources suc
 - Includes the same final cleanup logic as `destroy.sh` to remove local state and config files.
 
 ### restore.sh (Experimental)
-A helper script to assist in restoring an environment where the prefix has not changed. It can undelete projects, re-enable billing, and import Terraform state. Use with caution.
+A helper script to assist in restoring an environment where the prefix has not been changed. It undeletes projects, re-enables billing, and imports Terraform state. Use with caution.
+- Discovers spoke environments dynamically from `1-resman.auto.tfvars.json`, `outputs_location`, or `terraform.tfvars` `envs_folders` definitions, falling back to `Test`, `Int`, and `Prod` only when no `envs_folders` block is present.
+- Set `RESTORE_ENVS` to a comma-separated or space-separated list of environment keys, such as `RESTORE_ENVS="Dev,Stage,Prod"`, to override automatic discovery.
 
 ## Configuration
 
