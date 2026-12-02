@@ -235,10 +235,37 @@ variable "factories_config" {
   description = "Configuration for the resource factories or external data."
   type = object({
     checklist_data = optional(string)
-    org_policies   = optional(string, "data/org-policies")
+    # Opt-in org policy factories for environment and tenant folders. Each
+    # path holds one subdirectory per folder (lowercased envs_folders key or
+    # <env>-<tenant> key) with modules/folder org policy YAML files.
+    folder_org_policies = optional(object({
+      envs    = optional(string)
+      tenants = optional(string)
+    }), {})
+    org_policies = optional(string, "data/org-policies")
   })
   nullable = false
   default  = {}
+  validation {
+    condition = alltrue([
+      for p in [
+        try(var.factories_config.folder_org_policies.envs, null),
+        try(var.factories_config.folder_org_policies.tenants, null),
+      ] :
+      p == null || (
+        trimspace(p == null ? "-" : p) != "" &&
+        length(fileset(
+          pathexpand(
+            p == null || trimspace(p == null ? "" : p) == "" ? "-" : p
+          ),
+          "*/*.yaml"
+        )) > 0
+      )
+    ])
+    error_message = (
+      "Folder org policy path needs a directory with <folder-key>/*.yaml."
+    )
+  }
 }
 
 variable "fast_features" {
@@ -459,6 +486,30 @@ variable "tenants" {
       gcs = string
       kms = string
     }))
+    # Inline org policies applied to every environment folder of this tenant,
+    # keyed by constraint name using the modules/folder org_policies schema.
+    org_policies = optional(map(object({
+      inherit_from_parent = optional(bool) # for list policies only.
+      reset               = optional(bool)
+      rules = optional(list(object({
+        allow = optional(object({
+          all    = optional(bool)
+          values = optional(list(string))
+        }))
+        deny = optional(object({
+          all    = optional(bool)
+          values = optional(list(string))
+        }))
+        enforce = optional(bool) # for boolean policies only.
+        condition = optional(object({
+          description = optional(string)
+          expression  = optional(string)
+          location    = optional(string)
+          title       = optional(string)
+        }), {})
+        parameters = optional(string)
+      })), [])
+    })), {})
     organization = optional(object({
       customer_id = string
       domain      = string
