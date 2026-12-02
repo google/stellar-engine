@@ -91,68 +91,15 @@ run "il5_folder_mode_excludes_aw_managed_baseline_policies" {
   }
 
   assert {
-    condition     = !contains(keys(local._root_folder_org_policies), "compute.disableGlobalCloudArmorPolicy")
-    error_message = "IL5 folder mode must exclude compute.disableGlobalCloudArmorPolicy."
-  }
-
-  assert {
-    condition     = !contains(keys(local._root_folder_org_policies), "compute.disableGlobalLoadBalancing")
-    error_message = "IL5 folder mode must exclude compute.disableGlobalLoadBalancing."
+    condition = alltrue([
+      for c in local.aw_managed_policies : !contains(keys(local._root_folder_org_policies), c)
+    ])
+    error_message = "IL5 folder mode must exclude every constraint in local.aw_managed_policies."
   }
 
   assert {
     condition     = !contains(local.aw_managed_policies, "compute.requireOsLogin")
     error_message = "IL5 must not add compute.requireOsLogin to local.aw_managed_policies (compute_policy.yaml omits it for IL4/IL5)."
-  }
-
-  assert {
-    condition     = !contains(keys(local._root_folder_org_policies), "compute.setNewProjectDefaultToZonalDNSOnly")
-    error_message = "IL5 folder mode must exclude compute.setNewProjectDefaultToZonalDNSOnly."
-  }
-
-  assert {
-    condition     = !contains(keys(local._root_folder_org_policies), "compute.skipDefaultNetworkCreation")
-    error_message = "IL5 folder mode must exclude compute.skipDefaultNetworkCreation."
-  }
-
-  assert {
-    condition     = !contains(keys(local._root_folder_org_policies), "gcp.resourceLocations")
-    error_message = "IL5 folder mode must exclude gcp.resourceLocations."
-  }
-
-  assert {
-    condition     = !contains(keys(local._root_folder_org_policies), "gcp.restrictCmekCryptoKeyProjects")
-    error_message = "IL5 folder mode must exclude gcp.restrictCmekCryptoKeyProjects."
-  }
-
-  assert {
-    condition     = !contains(keys(local._root_folder_org_policies), "gcp.restrictNonCmekServices")
-    error_message = "IL5 folder mode must exclude gcp.restrictNonCmekServices."
-  }
-
-  assert {
-    condition     = !contains(keys(local._root_folder_org_policies), "gcp.restrictServiceUsage")
-    error_message = "IL5 folder mode must exclude gcp.restrictServiceUsage."
-  }
-
-  assert {
-    condition     = !contains(keys(local._root_folder_org_policies), "gcp.restrictTLSVersion")
-    error_message = "IL5 folder mode must exclude gcp.restrictTLSVersion."
-  }
-
-  assert {
-    condition     = !contains(keys(local._root_folder_org_policies), "iam.automaticIamGrantsForDefaultServiceAccounts")
-    error_message = "IL5 folder mode must exclude iam.automaticIamGrantsForDefaultServiceAccounts."
-  }
-
-  assert {
-    condition     = !contains(keys(local._root_folder_org_policies), "iam.disableServiceAccountKeyCreation")
-    error_message = "IL5 folder mode must exclude iam.disableServiceAccountKeyCreation."
-  }
-
-  assert {
-    condition     = !contains(keys(local._root_folder_org_policies), "storage.publicAccessPrevention")
-    error_message = "IL5 folder mode must exclude storage.publicAccessPrevention."
   }
 
   assert {
@@ -192,13 +139,15 @@ run "fedramp_high_folder_mode_excludes_require_os_login" {
   }
 
   assert {
-    condition     = contains(local.aw_managed_policies, "compute.requireOsLogin")
-    error_message = "FedRAMP High must include compute.requireOsLogin in local.aw_managed_policies."
+    condition = alltrue([
+      for c in local.aw_managed_policies : !contains(keys(local._root_folder_org_policies), c)
+    ])
+    error_message = "FedRAMP High folder mode must exclude every constraint in local.aw_managed_policies."
   }
 
   assert {
-    condition     = !contains(keys(local._root_folder_org_policies), "compute.requireOsLogin")
-    error_message = "FedRAMP High folder mode must exclude compute.requireOsLogin."
+    condition     = contains(local.aw_managed_policies, "compute.requireOsLogin")
+    error_message = "FedRAMP High must include compute.requireOsLogin in local.aw_managed_policies."
   }
 
   assert {
@@ -231,13 +180,15 @@ run "fedramp_moderate_folder_mode_excludes_require_os_login" {
   }
 
   assert {
-    condition     = contains(local.aw_managed_policies, "compute.requireOsLogin")
-    error_message = "FedRAMP Moderate must include compute.requireOsLogin in local.aw_managed_policies."
+    condition = alltrue([
+      for c in local.aw_managed_policies : !contains(keys(local._root_folder_org_policies), c)
+    ])
+    error_message = "FedRAMP Moderate folder mode must exclude every constraint in local.aw_managed_policies."
   }
 
   assert {
-    condition     = !contains(keys(local._root_folder_org_policies), "compute.requireOsLogin")
-    error_message = "FedRAMP Moderate folder mode must exclude compute.requireOsLogin."
+    condition     = contains(local.aw_managed_policies, "compute.requireOsLogin")
+    error_message = "FedRAMP Moderate must include compute.requireOsLogin in local.aw_managed_policies."
   }
 
   assert {
@@ -270,67 +221,12 @@ run "unspecified_regime_folder_mode_keeps_baseline_policies" {
   }
 
   assert {
-    condition     = contains(keys(local._root_folder_org_policies), "compute.disableGlobalCloudArmorPolicy")
-    error_message = "Non-AW folder mode must retain compute.disableGlobalCloudArmorPolicy."
-  }
-
-  assert {
-    condition     = contains(keys(local._root_folder_org_policies), "compute.disableGlobalLoadBalancing")
-    error_message = "Non-AW folder mode must retain compute.disableGlobalLoadBalancing."
-  }
-
-  assert {
-    condition     = contains(keys(local._root_folder_org_policies), "compute.requireOsLogin")
-    error_message = "Non-AW folder mode must retain compute.requireOsLogin."
-  }
-
-  assert {
-    condition     = contains(keys(local._root_folder_org_policies), "compute.setNewProjectDefaultToZonalDNSOnly")
-    error_message = "Non-AW folder mode must retain compute.setNewProjectDefaultToZonalDNSOnly."
-  }
-
-  assert {
-    condition     = contains(keys(local._root_folder_org_policies), "compute.skipDefaultNetworkCreation")
-    error_message = "Non-AW folder mode must retain compute.skipDefaultNetworkCreation."
-  }
-
-  assert {
-    condition     = contains(keys(local._root_folder_org_policies), "gcp.resourceLocations")
-    error_message = "Non-AW folder mode must retain gcp.resourceLocations."
-  }
-
-  assert {
-    condition     = contains(keys(local._root_folder_org_policies), "gcp.restrictCmekCryptoKeyProjects")
-    error_message = "Non-AW folder mode must retain gcp.restrictCmekCryptoKeyProjects."
-  }
-
-  assert {
-    condition     = contains(keys(local._root_folder_org_policies), "gcp.restrictNonCmekServices")
-    error_message = "Non-AW folder mode must retain gcp.restrictNonCmekServices."
-  }
-
-  assert {
-    condition     = contains(keys(local._root_folder_org_policies), "gcp.restrictServiceUsage")
-    error_message = "Non-AW folder mode must retain gcp.restrictServiceUsage."
-  }
-
-  assert {
-    condition     = contains(keys(local._root_folder_org_policies), "gcp.restrictTLSVersion")
-    error_message = "Non-AW folder mode must retain gcp.restrictTLSVersion."
-  }
-
-  assert {
-    condition     = contains(keys(local._root_folder_org_policies), "iam.automaticIamGrantsForDefaultServiceAccounts")
-    error_message = "Non-AW folder mode must retain iam.automaticIamGrantsForDefaultServiceAccounts."
-  }
-
-  assert {
-    condition     = contains(keys(local._root_folder_org_policies), "iam.disableServiceAccountKeyCreation")
-    error_message = "Non-AW folder mode must retain iam.disableServiceAccountKeyCreation."
-  }
-
-  assert {
-    condition     = contains(keys(local._root_folder_org_policies), "storage.publicAccessPrevention")
-    error_message = "Non-AW folder mode must retain storage.publicAccessPrevention."
+    condition = alltrue([
+      for c in concat(
+        yamldecode(file("./data/assured-workloads/_default.yaml")).managed_policies,
+        ["compute.requireOsLogin"]
+      ) : contains(keys(local._root_folder_org_policies), c)
+    ])
+    error_message = "Non-AW folder mode must retain all baseline policies and compute.requireOsLogin."
   }
 }
