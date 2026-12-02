@@ -14,18 +14,11 @@
 
 ---
 # Organization policy constraints pre-created and monitored by Assured
-# Workloads on FEDRAMP_HIGH enclave folders.
+# Workloads on FEDRAMP_HIGH enclave folders that overlap Stage 0 policies.
 managed_policies:
   - compute.disableGlobalCloudArmorPolicy
   - compute.disableGlobalLoadBalancing
   - compute.requireOsLogin
-  - compute.setNewProjectDefaultToZonalDNSOnly
-  - compute.skipDefaultNetworkCreation
   - gcp.resourceLocations
-  - gcp.restrictCmekCryptoKeyProjects
-  - gcp.restrictNonCmekServices
   - gcp.restrictServiceUsage
   - gcp.restrictTLSVersion
-  - iam.automaticIamGrantsForDefaultServiceAccounts
-  - iam.disableServiceAccountKeyCreation
-  - storage.publicAccessPrevention

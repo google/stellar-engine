@@ -40,15 +40,38 @@ _AW_MANAGED_POLICIES = (
     "iam.disableServiceAccountKeyCreation",
     "storage.publicAccessPrevention",
 )
-_AW_OS_LOGIN_POLICIES = tuple(
-    sorted(_AW_MANAGED_POLICIES + ("compute.requireOsLogin",))
+_AW_DEFAULT_POLICIES = (
+    "gcp.resourceLocations",
+    "gcp.restrictServiceUsage",
+    "gcp.restrictTLSVersion",
+)
+_AW_FEDRAMP_MODERATE_POLICIES = (
+    "compute.requireOsLogin",
+    "gcp.resourceLocations",
+    "gcp.restrictServiceUsage",
+    "gcp.restrictTLSVersion",
+)
+_AW_FEDRAMP_HIGH_POLICIES = (
+    "compute.disableGlobalCloudArmorPolicy",
+    "compute.disableGlobalLoadBalancing",
+    "compute.requireOsLogin",
+    "gcp.resourceLocations",
+    "gcp.restrictServiceUsage",
+    "gcp.restrictTLSVersion",
+)
+_AW_IL4_POLICIES = (
+    "compute.disableGlobalCloudArmorPolicy",
+    "compute.disableGlobalLoadBalancing",
+    "gcp.resourceLocations",
+    "gcp.restrictServiceUsage",
+    "gcp.restrictTLSVersion",
 )
 _AW_REGIME_EXPECTED = {
-    "_default": _AW_MANAGED_POLICIES,
-    "fedramp_high": _AW_OS_LOGIN_POLICIES,
-    "fedramp_moderate": _AW_OS_LOGIN_POLICIES,
-    "il2": _AW_OS_LOGIN_POLICIES,
-    "il4": _AW_MANAGED_POLICIES,
+    "_default": _AW_DEFAULT_POLICIES,
+    "fedramp_high": _AW_FEDRAMP_HIGH_POLICIES,
+    "fedramp_moderate": _AW_FEDRAMP_MODERATE_POLICIES,
+    "il2": _AW_FEDRAMP_HIGH_POLICIES,
+    "il4": _AW_IL4_POLICIES,
     "il5": _AW_MANAGED_POLICIES,
 }
 
@@ -181,10 +204,10 @@ class TestBootstrapFolderOrgPolicies(unittest.TestCase):
         )
         self.assertIsNotNone(match)
         section = match.group(0)
-        for constraint in _AW_OS_LOGIN_POLICIES:
+        for constraint in _AW_MANAGED_POLICIES:
             with self.subTest(constraint=constraint):
                 self.assertIn(f"`{constraint}`", section)
-        self.assertIn("Do not import those", section)
+        self.assertIn("Do not import those 12 constraints", section)
         self.assertIn("moved", section)
         self.assertIn("removed", section)
         imported = re.findall(
@@ -192,9 +215,9 @@ class TestBootstrapFolderOrgPolicies(unittest.TestCase):
             r'google_org_policy_policy\.default\["([^"]+)"\][\s\S]*?\}',
             section,
         )
-        self.assertEqual(imported, ["storage.uniformBucketLevelAccess"])
+        self.assertEqual(imported, ["compute.requireOsLogin"])
         for constraint in imported:
-            self.assertNotIn(constraint, _AW_OS_LOGIN_POLICIES)
+            self.assertNotIn(constraint, _AW_MANAGED_POLICIES)
 
     def test_root_folder_config_omits_scalar_context_condition_vars(self):
         self.assertNotIn("condition_vars", self.root_folder)

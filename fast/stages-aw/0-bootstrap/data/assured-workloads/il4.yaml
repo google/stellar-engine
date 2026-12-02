@@ -14,19 +14,12 @@
 
 ---
 # Organization policy constraints pre-created and monitored by Assured
-# Workloads on IL4 enclave folders.
+# Workloads on IL4 enclave folders that overlap Stage 0 policies.
 # Cloud OS Login is not supported in IL4 (compute_policy.yaml omits
 # compute.requireOsLogin for IL4/IL5).
 managed_policies:
   - compute.disableGlobalCloudArmorPolicy
   - compute.disableGlobalLoadBalancing
-  - compute.setNewProjectDefaultToZonalDNSOnly
-  - compute.skipDefaultNetworkCreation
   - gcp.resourceLocations
-  - gcp.restrictCmekCryptoKeyProjects
-  - gcp.restrictNonCmekServices
   - gcp.restrictServiceUsage
   - gcp.restrictTLSVersion
-  - iam.automaticIamGrantsForDefaultServiceAccounts
-  - iam.disableServiceAccountKeyCreation
-  - storage.publicAccessPrevention

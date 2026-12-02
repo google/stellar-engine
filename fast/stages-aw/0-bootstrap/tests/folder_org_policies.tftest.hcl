@@ -127,15 +127,15 @@ run "fedramp_high_folder_mode_excludes_require_os_login" {
   }
 
   assert {
-    condition     = length(local.aw_managed_policies) == 13
-    error_message = "FedRAMP High must populate all 13 AW-managed baseline policies (including compute.requireOsLogin)."
+    condition     = length(local.aw_managed_policies) == 6
+    error_message = "FedRAMP High must populate all 6 AW-managed policies."
   }
 
   assert {
     condition = alltrue([
       for c in local.aw_managed_policies : contains(keys(local.org_policies), c)
     ])
-    error_message = "FedRAMP High test inputs must include all 13 AW-managed policies in local.org_policies."
+    error_message = "FedRAMP High test inputs must include all 6 AW-managed policies in local.org_policies."
   }
 
   assert {
@@ -148,6 +148,11 @@ run "fedramp_high_folder_mode_excludes_require_os_login" {
   assert {
     condition     = contains(local.aw_managed_policies, "compute.requireOsLogin")
     error_message = "FedRAMP High must include compute.requireOsLogin in local.aw_managed_policies."
+  }
+
+  assert {
+    condition     = contains(keys(local._root_folder_org_policies), "storage.publicAccessPrevention")
+    error_message = "FedRAMP High folder mode must keep IL5-only AW policies like storage.publicAccessPrevention."
   }
 
   assert {
@@ -175,8 +180,8 @@ run "fedramp_moderate_folder_mode_excludes_require_os_login" {
   }
 
   assert {
-    condition     = length(local.aw_managed_policies) == 13
-    error_message = "FedRAMP Moderate must populate all 13 AW-managed baseline policies (including compute.requireOsLogin)."
+    condition     = length(local.aw_managed_policies) == 4
+    error_message = "FedRAMP Moderate must populate all 4 AW-managed policies."
   }
 
   assert {
@@ -192,8 +197,18 @@ run "fedramp_moderate_folder_mode_excludes_require_os_login" {
   }
 
   assert {
-    condition     = contains(keys(local._root_folder_org_policies), "storage.uniformBucketLevelAccess")
-    error_message = "FedRAMP Moderate folder mode must keep non-AW-managed folder policies."
+    condition     = !contains(local.aw_managed_policies, "compute.disableGlobalLoadBalancing")
+    error_message = "FedRAMP Moderate must not list compute.disableGlobalLoadBalancing in local.aw_managed_policies."
+  }
+
+  assert {
+    condition     = contains(keys(local._root_folder_org_policies), "iam.disableServiceAccountKeyCreation")
+    error_message = "FedRAMP Moderate folder mode must keep iam.disableServiceAccountKeyCreation."
+  }
+
+  assert {
+    condition     = contains(keys(local._root_folder_org_policies), "storage.publicAccessPrevention")
+    error_message = "FedRAMP Moderate folder mode must keep storage.publicAccessPrevention."
   }
 }
 
@@ -223,7 +238,7 @@ run "unspecified_regime_folder_mode_keeps_baseline_policies" {
   assert {
     condition = alltrue([
       for c in concat(
-        yamldecode(file("./data/assured-workloads/_default.yaml")).managed_policies,
+        yamldecode(file("./data/assured-workloads/il5.yaml")).managed_policies,
         ["compute.requireOsLogin"]
       ) : contains(keys(local._root_folder_org_policies), c)
     ])

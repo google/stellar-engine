@@ -13,19 +13,10 @@
 # limitations under the License.
 
 ---
-# Default fallback list of organization policy constraints pre-created and
-# monitored by Assured Workloads on enclave folders when no regime-specific
-# file exists under data/assured-workloads/<regime>.yaml.
+# Default fallback list of universal organization policy constraints
+# pre-created and monitored by Assured Workloads on enclave folders when no
+# regime-specific file exists under data/assured-workloads/<regime>.yaml.
 managed_policies:
-  - compute.disableGlobalCloudArmorPolicy
-  - compute.disableGlobalLoadBalancing
-  - compute.setNewProjectDefaultToZonalDNSOnly
-  - compute.skipDefaultNetworkCreation
   - gcp.resourceLocations
-  - gcp.restrictCmekCryptoKeyProjects
-  - gcp.restrictNonCmekServices
   - gcp.restrictServiceUsage
   - gcp.restrictTLSVersion
-  - iam.automaticIamGrantsForDefaultServiceAccounts
-  - iam.disableServiceAccountKeyCreation
-  - storage.publicAccessPrevention
