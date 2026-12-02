@@ -28,6 +28,7 @@ _PLACEHOLDER_RE = re.compile(r"\$\{[^}]+\}")
 _AW_MANAGED_POLICIES = (
     "compute.disableGlobalCloudArmorPolicy",
     "compute.disableGlobalLoadBalancing",
+    "compute.requireOsLogin",
     "compute.setNewProjectDefaultToZonalDNSOnly",
     "compute.skipDefaultNetworkCreation",
     "gcp.resourceLocations",
@@ -138,7 +139,7 @@ class TestBootstrapFolderOrgPolicies(unittest.TestCase):
         self.assertIsNotNone(aw_block)
         constraints = re.findall(r'"([^"]+)"', aw_block.group(1))
         self.assertEqual(constraints, sorted(_AW_MANAGED_POLICIES))
-        self.assertEqual(len(constraints), 12)
+        self.assertEqual(len(constraints), 13)
 
     def test_upgrading_guide_excludes_aw_managed_policies_from_imports(self):
         upgrading = _UPGRADING_MD.read_text(encoding="utf-8")
@@ -154,7 +155,7 @@ class TestBootstrapFolderOrgPolicies(unittest.TestCase):
         for constraint in _AW_MANAGED_POLICIES:
             with self.subTest(constraint=constraint):
                 self.assertIn(f"`{constraint}`", section)
-        self.assertIn("Do not import those 12 constraints", section)
+        self.assertIn("Do not import those 13 constraints", section)
         self.assertIn("moved", section)
         self.assertIn("removed", section)
         imported = re.findall(
@@ -162,7 +163,7 @@ class TestBootstrapFolderOrgPolicies(unittest.TestCase):
             r'google_org_policy_policy\.default\["([^"]+)"\][\s\S]*?\}',
             section,
         )
-        self.assertEqual(imported, ["compute.requireOsLogin"])
+        self.assertEqual(imported, ["storage.uniformBucketLevelAccess"])
         for constraint in imported:
             self.assertNotIn(constraint, _AW_MANAGED_POLICIES)
 

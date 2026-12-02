@@ -79,15 +79,15 @@ run "il5_folder_mode_excludes_aw_managed_baseline_policies" {
   }
 
   assert {
-    condition     = length(local.aw_managed_policies) == 12
-    error_message = "IL5 must populate all 12 AW-managed baseline policies."
+    condition     = length(local.aw_managed_policies) == 13
+    error_message = "IL5 must populate all 13 AW-managed baseline policies."
   }
 
   assert {
     condition = alltrue([
       for c in local.aw_managed_policies : contains(keys(local.org_policies), c)
     ])
-    error_message = "Test inputs must include all 12 AW-managed policies in local.org_policies."
+    error_message = "Test inputs must include all 13 AW-managed policies in local.org_policies."
   }
 
   assert {
@@ -98,6 +98,11 @@ run "il5_folder_mode_excludes_aw_managed_baseline_policies" {
   assert {
     condition     = !contains(keys(local._root_folder_org_policies), "compute.disableGlobalLoadBalancing")
     error_message = "IL5 folder mode must exclude compute.disableGlobalLoadBalancing."
+  }
+
+  assert {
+    condition     = !contains(keys(local._root_folder_org_policies), "compute.requireOsLogin")
+    error_message = "IL5 folder mode must exclude compute.requireOsLogin."
   }
 
   assert {
@@ -187,6 +192,11 @@ run "unspecified_regime_folder_mode_keeps_baseline_policies" {
   assert {
     condition     = contains(keys(local._root_folder_org_policies), "compute.disableGlobalLoadBalancing")
     error_message = "Non-AW folder mode must retain compute.disableGlobalLoadBalancing."
+  }
+
+  assert {
+    condition     = contains(keys(local._root_folder_org_policies), "compute.requireOsLogin")
+    error_message = "Non-AW folder mode must retain compute.requireOsLogin."
   }
 
   assert {

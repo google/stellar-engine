@@ -305,6 +305,7 @@ locals {
     : [
       "compute.disableGlobalCloudArmorPolicy",
       "compute.disableGlobalLoadBalancing",
+      "compute.requireOsLogin",
       "compute.setNewProjectDefaultToZonalDNSOnly",
       "compute.skipDefaultNetworkCreation",
       "gcp.resourceLocations",
