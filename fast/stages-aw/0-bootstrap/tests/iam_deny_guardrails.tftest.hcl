@@ -428,6 +428,20 @@ run "enabled_creates_org_tags_bindings_and_default_four_rule_policy" {
   }
 
   assert {
+    condition = (
+      contains(
+        local.iam["roles/resourcemanager.tagUser"],
+        "serviceAccount:test-prod-bootstrap-0@test-prod-iac-core-0.iam.gserviceaccount.com"
+      ) &&
+      contains(
+        local.iam["roles/resourcemanager.tagUser"],
+        "serviceAccount:test-prod-resman-0@test-prod-iac-core-0.iam.gserviceaccount.com"
+      )
+    )
+    error_message = "Authoritative roles/resourcemanager.tagUser binding must include both bootstrap-0 and resman-0 so Stage 0 can bind org-parented Secure Tags."
+  }
+
+  assert {
     condition     = length(google_organization_iam_member.deny_admin) == 0 && length(google_organization_iam_member.deny_reviewer) == 0
     error_message = "provision_org_iam_roles defaults to false and must create zero org deny IAM bindings."
   }
@@ -802,6 +816,14 @@ run "organization_attachment_and_org_deny_roles_provisioning" {
   }
 
   assert {
+    condition = contains(
+      local.iam["roles/resourcemanager.tagUser"],
+      "user:bootstrap-admin@example.com"
+    )
+    error_message = "Authoritative roles/resourcemanager.tagUser binding must include bootstrap_user during Pass 1 so module.organization does not strip tagUser before tag bindings apply."
+  }
+
+  assert {
     condition = alltrue([
       for m in values(google_organization_iam_member.deny_reviewer) :
       m.org_id == "123456789012" && m.role == "roles/iam.denyReviewer"
@@ -869,6 +891,14 @@ run "enclave_mode_skips_org_resources_and_reuses_existing_tags" {
       b.tag_value == "tagValues/900000000002"
     ])
     error_message = "Enclave GCS bucket tag bindings must use existing_bucket_lockdown_value_id."
+  }
+
+  assert {
+    condition = contains(
+      local.iam["roles/resourcemanager.tagUser"],
+      "serviceAccount:test-prod-bootstrap-0@test-prod-iac-core-0.iam.gserviceaccount.com"
+    ) && !contains(local.org_only_roles, "roles/resourcemanager.tagUser")
+    error_message = "Enclave mode must retain roles/resourcemanager.tagUser for bootstrap-0 on module.root-folder-config."
   }
 
   assert {

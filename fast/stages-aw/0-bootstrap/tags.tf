@@ -147,6 +147,10 @@ resource "google_tags_tag_binding" "platform_scope" {
     each.value
   )
   tag_value = local._scope_platform_tag_value_id
+  depends_on = [
+    module.organization,
+    module.root-folder-config,
+  ]
 }
 
 resource "terraform_data" "lockdown_gcs_bucket_ids" {
@@ -167,6 +171,8 @@ resource "google_tags_location_tag_binding" "iac_bucket_lockdown" {
     module.automation-tf-checklist-gcs,
     module.automation-tf-output-gcs,
     module.automation-tf-resman-gcs,
+    module.organization,
+    module.root-folder-config,
   ]
   lifecycle {
     replace_triggered_by = [
