@@ -28,7 +28,6 @@ _PLACEHOLDER_RE = re.compile(r"\$\{[^}]+\}")
 _AW_MANAGED_POLICIES = (
     "compute.disableGlobalCloudArmorPolicy",
     "compute.disableGlobalLoadBalancing",
-    "compute.requireOsLogin",
     "compute.setNewProjectDefaultToZonalDNSOnly",
     "compute.skipDefaultNetworkCreation",
     "gcp.resourceLocations",
@@ -40,6 +39,7 @@ _AW_MANAGED_POLICIES = (
     "iam.disableServiceAccountKeyCreation",
     "storage.publicAccessPrevention",
 )
+_AW_OS_LOGIN_REGIMES = ("FEDRAMP_MODERATE", "FEDRAMP_HIGH", "IL2")
 
 
 def _block(text, header):
@@ -133,13 +133,18 @@ class TestBootstrapFolderOrgPolicies(unittest.TestCase):
         aw_block = re.search(
             r"aw_managed_policies\s*=\s*\(\s*"
             r'var\.assured_workloads\.regime\s*==\s*"COMPLIANCE_REGIME_UNSPECIFIED"\s*'
-            r"\?\s*\[\s*\]\s*:\s*\[([\s\S]*?)\]\s*\)",
+            r"\?\s*\[\s*\]\s*:\s*concat\(\s*\[([\s\S]*?)\],\s*"
+            r"contains\(\[([\s\S]*?)\],\s*var\.assured_workloads\.regime\)\s*"
+            r'\?\s*\["compute\.requireOsLogin"\]\s*:\s*\[\s*\]\s*'
+            r"\)\s*\)",
             self.text,
         )
         self.assertIsNotNone(aw_block)
         constraints = re.findall(r'"([^"]+)"', aw_block.group(1))
         self.assertEqual(constraints, sorted(_AW_MANAGED_POLICIES))
-        self.assertEqual(len(constraints), 13)
+        self.assertEqual(len(constraints), 12)
+        os_login_regimes = tuple(re.findall(r'"([^"]+)"', aw_block.group(2)))
+        self.assertEqual(os_login_regimes, _AW_OS_LOGIN_REGIMES)
 
     def test_upgrading_guide_excludes_aw_managed_policies_from_imports(self):
         upgrading = _UPGRADING_MD.read_text(encoding="utf-8")
@@ -152,10 +157,10 @@ class TestBootstrapFolderOrgPolicies(unittest.TestCase):
         )
         self.assertIsNotNone(match)
         section = match.group(0)
-        for constraint in _AW_MANAGED_POLICIES:
+        for constraint in _AW_MANAGED_POLICIES + ("compute.requireOsLogin",):
             with self.subTest(constraint=constraint):
                 self.assertIn(f"`{constraint}`", section)
-        self.assertIn("Do not import those 13 constraints", section)
+        self.assertIn("Do not import those", section)
         self.assertIn("moved", section)
         self.assertIn("removed", section)
         imported = re.findall(
@@ -165,7 +170,9 @@ class TestBootstrapFolderOrgPolicies(unittest.TestCase):
         )
         self.assertEqual(imported, ["storage.uniformBucketLevelAccess"])
         for constraint in imported:
-            self.assertNotIn(constraint, _AW_MANAGED_POLICIES)
+            self.assertNotIn(
+                constraint, _AW_MANAGED_POLICIES + ("compute.requireOsLogin",)
+            )
 
     def test_root_folder_config_omits_scalar_context_condition_vars(self):
         self.assertNotIn("condition_vars", self.root_folder)

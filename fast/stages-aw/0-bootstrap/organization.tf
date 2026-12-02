@@ -299,24 +299,31 @@ locals {
   # Assured Workloads creates and monitors these baseline list and boolean
   # policies on enclave folders. Exclude them on root-folder-config so
   # folder-mode applies do not collide with or overwrite them.
+  # compute.requireOsLogin is pre-created by Assured Workloads on FedRAMP
+  # Moderate, FedRAMP High, and IL2 enclaves (Cloud OS Login is not supported
+  # in IL4/IL5 and is already omitted by compute_policy.yaml for those regimes).
   aw_managed_policies = (
     var.assured_workloads.regime == "COMPLIANCE_REGIME_UNSPECIFIED"
     ? []
-    : [
-      "compute.disableGlobalCloudArmorPolicy",
-      "compute.disableGlobalLoadBalancing",
-      "compute.requireOsLogin",
-      "compute.setNewProjectDefaultToZonalDNSOnly",
-      "compute.skipDefaultNetworkCreation",
-      "gcp.resourceLocations",
-      "gcp.restrictCmekCryptoKeyProjects",
-      "gcp.restrictNonCmekServices",
-      "gcp.restrictServiceUsage",
-      "gcp.restrictTLSVersion",
-      "iam.automaticIamGrantsForDefaultServiceAccounts",
-      "iam.disableServiceAccountKeyCreation",
-      "storage.publicAccessPrevention",
-    ]
+    : concat(
+      [
+        "compute.disableGlobalCloudArmorPolicy",
+        "compute.disableGlobalLoadBalancing",
+        "compute.setNewProjectDefaultToZonalDNSOnly",
+        "compute.skipDefaultNetworkCreation",
+        "gcp.resourceLocations",
+        "gcp.restrictCmekCryptoKeyProjects",
+        "gcp.restrictNonCmekServices",
+        "gcp.restrictServiceUsage",
+        "gcp.restrictTLSVersion",
+        "iam.automaticIamGrantsForDefaultServiceAccounts",
+        "iam.disableServiceAccountKeyCreation",
+        "storage.publicAccessPrevention",
+      ],
+      contains(["FEDRAMP_MODERATE", "FEDRAMP_HIGH", "IL2"], var.assured_workloads.regime)
+      ? ["compute.requireOsLogin"]
+      : []
+    )
   )
   _root_folder_org_policies = {
     for k, v in local.org_policies : k => v

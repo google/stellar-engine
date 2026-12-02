@@ -79,15 +79,15 @@ run "il5_folder_mode_excludes_aw_managed_baseline_policies" {
   }
 
   assert {
-    condition     = length(local.aw_managed_policies) == 13
-    error_message = "IL5 must populate all 13 AW-managed baseline policies."
+    condition     = length(local.aw_managed_policies) == 12
+    error_message = "IL5 must populate all 12 AW-managed baseline policies."
   }
 
   assert {
     condition = alltrue([
       for c in local.aw_managed_policies : contains(keys(local.org_policies), c)
     ])
-    error_message = "Test inputs must include all 13 AW-managed policies in local.org_policies."
+    error_message = "Test inputs must include all 12 AW-managed policies in local.org_policies."
   }
 
   assert {
@@ -101,8 +101,8 @@ run "il5_folder_mode_excludes_aw_managed_baseline_policies" {
   }
 
   assert {
-    condition     = !contains(keys(local._root_folder_org_policies), "compute.requireOsLogin")
-    error_message = "IL5 folder mode must exclude compute.requireOsLogin."
+    condition     = !contains(local.aw_managed_policies, "compute.requireOsLogin")
+    error_message = "IL5 must not add compute.requireOsLogin to local.aw_managed_policies (compute_policy.yaml omits it for IL4/IL5)."
   }
 
   assert {
@@ -158,6 +158,52 @@ run "il5_folder_mode_excludes_aw_managed_baseline_policies" {
   assert {
     condition     = contains(keys(local._root_folder_org_policies), "storage.uniformBucketLevelAccess")
     error_message = "IL5 folder mode must keep non-AW-managed folder policies."
+  }
+}
+
+run "fedramp_high_folder_mode_excludes_require_os_login" {
+  command = plan
+
+  providers = {
+    google      = google
+    google-beta = google-beta
+    local       = local
+    null        = null
+    time        = time
+  }
+
+  variables {
+    assured_workloads = {
+      regime   = "FEDRAMP_HIGH"
+      location = "us-east4"
+    }
+  }
+
+  assert {
+    condition     = length(local.aw_managed_policies) == 13
+    error_message = "FedRAMP High must populate all 13 AW-managed baseline policies (including compute.requireOsLogin)."
+  }
+
+  assert {
+    condition = alltrue([
+      for c in local.aw_managed_policies : contains(keys(local.org_policies), c)
+    ])
+    error_message = "FedRAMP High test inputs must include all 13 AW-managed policies in local.org_policies."
+  }
+
+  assert {
+    condition     = contains(local.aw_managed_policies, "compute.requireOsLogin")
+    error_message = "FedRAMP High must include compute.requireOsLogin in local.aw_managed_policies."
+  }
+
+  assert {
+    condition     = !contains(keys(local._root_folder_org_policies), "compute.requireOsLogin")
+    error_message = "FedRAMP High folder mode must exclude compute.requireOsLogin."
+  }
+
+  assert {
+    condition     = contains(keys(local._root_folder_org_policies), "storage.uniformBucketLevelAccess")
+    error_message = "FedRAMP High folder mode must keep non-AW-managed folder policies."
   }
 }
 
