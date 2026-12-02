@@ -1,7 +1,7 @@
 ## Description
-Please include a summary of the change and which issue is fixed. Please also include relevant motivation and context.
+Summarize intent, motivation, and context without repeating a line-by-line summary of the diff. Consolidate related issues from the same stage, module family, blueprint group, or workstream into one reviewable pull request instead of opening separate single-issue pull requests, and split work that grows too large to inspect cleanly.
 
-Fixes # (GitHub issue id)
+Fixes # (add one line per resolved GitHub issue)
 
 ## Type of Change
 - [ ] Bug fix (non-breaking change which fixes an issue)
@@ -35,6 +35,7 @@ Fixes # (GitHub issue id)
 - [ ] I have ensured compliance with the targeted regime (FedRAMP Moderate, FedRAMP High, IL4, IL5, etc.).
 
 ### Testing
+- [ ] I have self-reviewed the full diff and verified that new or updated tests cover meaningful behavior.
 - [ ] I have tested my changes locally.
 - [ ] I have included details of my testing in this PR.
 
