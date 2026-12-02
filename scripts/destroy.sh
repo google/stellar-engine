@@ -140,7 +140,8 @@ clean_folder_recursive() {
       local pids=()
       local log_files=()
       for project in $projects; do
-        local log_file=$(mktemp)
+        local log_file
+        log_file=$(mktemp)
         log_files+=("$log_file")
         (
           {
@@ -190,7 +191,8 @@ clean_folder_recursive() {
       local folder_log_files=()
       for subfolder in $subfolders; do
         local subfolder_id=${subfolder##*/}
-        local log_file=$(mktemp)
+        local log_file
+        log_file=$(mktemp)
         folder_log_files+=("$log_file")
         ( clean_folder_recursive "$subfolder_id" > "$log_file" 2>&1 ) &
         folder_pids+=($!)
@@ -478,6 +480,7 @@ state_file="${SCRIPT_DIR}/state/last_operation_${PREFIX}.env"
 if [[ -f "$state_file" ]]; then
     if promptUser "Found previous destroy state for prefix '${PREFIX}'. Resume from last successful stage?"; then
         log_info "Resuming from previous state..."
+        # shellcheck source=/dev/null # Runtime state file written by this script.
         source "$state_file"
     else
         log_info "Archiving previous state and starting fresh..."

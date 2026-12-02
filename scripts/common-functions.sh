@@ -52,8 +52,10 @@ log_debug() {
 # Setup persistent logging to file
 # Creates a log file in experimental/logs/{script_name}/ and redirects stdout/stderr to it via tee
 setup_logging() {
-    local script_name=$(basename "$0" .sh)
-    local timestamp=$(date +"%Y%m%d_%H%M%S")
+    local script_name
+    script_name=$(basename "$0" .sh)
+    local timestamp
+    timestamp=$(date +"%Y%m%d_%H%M%S")
     # Use SCRIPT_DIR if available, otherwise fallback to current directory
     local log_dir="${SCRIPT_DIR:-.}/logs/${script_name}"
     
@@ -136,7 +138,8 @@ backup_config() {
     mkdir -p "$backup_dir"
     local timestamp
     timestamp=$(date +"%Y%m%d_%H%M%S")
-    local backup_file="${backup_dir}/$(basename "$config_file").backup.${timestamp}"
+    local backup_file
+    backup_file="${backup_dir}/$(basename "$config_file").backup.${timestamp}"
 
     if cp "$config_file" "$backup_file"; then
         log_info "Config backed up to: $backup_file"
@@ -379,10 +382,10 @@ promptUser() {
     
     local timeout="${PROMPT_TIMEOUT:-0}"
     local default_response="${PROMPT_DEFAULT_RESPONSE:-n}"
-    local timeout_arg=""
+    local read_opts=(-r)
 
     if [[ "$timeout" -gt 0 ]]; then
-        timeout_arg="-t $timeout"
+        read_opts+=(-t "$timeout")
     fi
 
     # Check for non-interactive mode
@@ -402,7 +405,7 @@ promptUser() {
             echo "Please choose: [y]es / [n]o / [s]kip"
             
             local choice
-            if ! read -r $timeout_arg choice; then
+            if ! read "${read_opts[@]}" choice; then
                 echo # Newline after timeout
                 log_warn "Timeout reached ($timeout s). Defaulting to '$default_response'."
                 choice="$default_response"

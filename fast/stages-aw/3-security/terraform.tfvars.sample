@@ -10,11 +10,13 @@ kms_keys = {
     labels = {
       environment = "security"
     }
-    locations = [
-      "us",         # Multi-region
-      "us-east4",   # Primary region
-      "us-central1" # Secondary region
-    ]
+    # Omit locations to create keys only in var.regions.primary, or
+    # uncomment and set explicit locations matching your workload boundaries.
+    # locations = [
+    #   "us",
+    #   "us-east4",
+    #   "us-central1"
+    # ]
     # version_template = {
     #   algorithm        = "GOOGLE_SYMMETRIC_ENCRYPTION"
     #   protection_level = "HSM" # Or "SOFTWARE"

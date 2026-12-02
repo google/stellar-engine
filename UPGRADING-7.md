@@ -23,7 +23,7 @@ Follow the [Detailed Deployment Guide](docs/ddg.md) and [Prerequisites](docs/pre
 
 Verify that your workstation provides the tools and local provider binaries listed in [docs/prerequisites.md](docs/prerequisites.md) and [default-versions.tf](default-versions.tf) before starting Stage 0.
 
-- A POSIX shell on Linux, macOS, Google Cloud Shell, or a native WSL2 Linux filesystem
+- A POSIX shell on Linux, macOS, a native WSL2 Linux filesystem, or Google Cloud Shell for FedRAMP Moderate and FedRAMP High deployments only; Google Cloud Shell must be disabled in IL2, IL4, and IL5 organizations per [Cloud Shell restrictions](docs/security-best-practices.md#4-cloud-shell-restrictions), so use a local workstation or approved bastion host instead.
 - `git`
 - Google Cloud SDK and `gcloud` CLI
 - `terraform` matching the constraints in [default-versions.tf](default-versions.tf) and per-directory `versions.tf` or `provider.tf` files

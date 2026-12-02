@@ -93,6 +93,7 @@ Run the repository checks before you open a pull request. The `pyproject.toml` a
 - Run `uv run pytest` to execute the Python unit tests.
 - Run `bash tools/run_tests.sh` to execute the Python unit tests, shell script tests, and Python syntax checks.
 - Run `bash tools/lint.sh` to validate license headers, documentation tables, links, naming conventions, formatting, and blueprint metadata.
+- Run `bash tools/run_shellcheck.sh` to check every repository shell script with [ShellCheck](https://www.shellcheck.net) at warning severity, as the `Repository Lint` CI job does.
 
 Ensure the `terraform` and `tflint` binaries are available on your `PATH` before running `tools/lint.sh`.
 

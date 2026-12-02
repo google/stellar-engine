@@ -158,7 +158,7 @@ run "plan_yaml_and_hcl_multi_project_tenants" {
 
   assert {
     condition = (
-      var.storage_location == "us-east4" &&
+      local.default_storage_location == "us-east4" &&
       local.pf_folders["prod/beta"].automation.bucket.location == "us-east4" &&
       local.pf_folders["prod/beta"].automation.bucket.encryption_key == (
         var.automation.kms_keys.gcs
@@ -1975,5 +1975,180 @@ run "reject_malformed_kms_keys_value" {
 
   expect_failures = [
     var.kms_keys,
+  ]
+}
+
+# 11a. Omitted storage_location derives bucket, project-factory, and tenant
+#      logging / SIEM Pub/Sub locations from var.regions.primary.
+run "plan_regions_primary_routes_default_storage_and_logging_locations" {
+  command = plan
+
+  override_data {
+    target = data.google_logging_project_settings.tenant_logging["se-prod-audit-logs-0"]
+    values = {
+      kms_service_account_id = "service-200000000001@gcp-sa-logging.iam.gserviceaccount.com"
+    }
+  }
+
+  variables {
+    kms_keys = {
+      us-east4-tenant = (
+        "projects/sec-0/locations/us-east4/keyRings/t/cryptoKeys/k"
+      )
+      us-west1-tenant = (
+        "projects/sec-0/locations/us-west1/keyRings/t/cryptoKeys/k"
+      )
+    }
+    regions = {
+      primary = "us-west1"
+    }
+    logging = {
+      project_id     = "se-prod-audit-logs-0"
+      project_number = "200000000001"
+    }
+    tenants = {
+      beta = {
+        descriptive_name = "Beta Prod"
+        environment      = "prod"
+        lifecycle_state  = "active"
+        automation = {
+          service_accounts = {
+            rw = { description = "Beta read/write automation." }
+          }
+        }
+        logging = {
+          enabled        = true
+          bucket_kms_key = "us-west1-tenant"
+          siem_pubsub = {
+            enabled = true
+          }
+        }
+        projects = {
+          web-0 = {
+            services = ["logging.googleapis.com"]
+          }
+        }
+      }
+    }
+  }
+
+  assert {
+    condition = (
+      local.default_storage_location == "us-west1" &&
+      local.pf_folders["prod/beta"].automation.bucket.location == "us-west1" &&
+      local.tenant_logging["prod/beta"].location == "us-west1" &&
+      local.tenant_logging["prod/beta"].bucket_destination == (
+        "projects/se-prod-audit-logs-0/locations/us-west1/buckets/se-prod-beta-logs"
+      ) &&
+      local.tenant_logging["prod/beta"].siem_location == "us-west1" &&
+      tolist(
+        module.tenant-siem-pubsub[
+          "prod/beta"
+        ].topic.message_storage_policy[0].allowed_persistence_regions
+      ) == tolist(["us-west1"])
+    )
+    error_message = "Expected regions.primary to route storage and logging defaults to us-west1."
+  }
+}
+
+# 11b. Explicit storage_location overrides regions.primary for all defaults.
+run "plan_explicit_storage_location_overrides_regions_primary" {
+  command = plan
+
+  override_data {
+    target = data.google_logging_project_settings.tenant_logging["se-prod-audit-logs-0"]
+    values = {
+      kms_service_account_id = "service-200000000001@gcp-sa-logging.iam.gserviceaccount.com"
+    }
+  }
+
+  variables {
+    kms_keys = {
+      us-east4-tenant = (
+        "projects/sec-0/locations/us-east4/keyRings/t/cryptoKeys/k"
+      )
+      us-central1-tenant = (
+        "projects/sec-0/locations/us-central1/keyRings/t/cryptoKeys/k"
+      )
+    }
+    regions = {
+      primary = "us-west1"
+    }
+    storage_location = "us-central1"
+    logging = {
+      project_id     = "se-prod-audit-logs-0"
+      project_number = "200000000001"
+    }
+    tenants = {
+      beta = {
+        descriptive_name = "Beta Prod"
+        environment      = "prod"
+        lifecycle_state  = "active"
+        automation = {
+          service_accounts = {
+            rw = { description = "Beta read/write automation." }
+          }
+        }
+        logging = {
+          enabled        = true
+          bucket_kms_key = "us-central1-tenant"
+          siem_pubsub = {
+            enabled = true
+          }
+        }
+        projects = {
+          web-0 = {
+            services = ["logging.googleapis.com"]
+          }
+        }
+      }
+    }
+  }
+
+  assert {
+    condition = (
+      local.default_storage_location == "us-central1" &&
+      local.pf_folders["prod/beta"].automation.bucket.location == "us-central1" &&
+      local.tenant_logging["prod/beta"].location == "us-central1" &&
+      local.tenant_logging["prod/beta"].siem_location == "us-central1" &&
+      tolist(
+        module.tenant-siem-pubsub[
+          "prod/beta"
+        ].topic.message_storage_policy[0].allowed_persistence_regions
+      ) == tolist(["us-central1"])
+    )
+    error_message = "Expected explicit storage_location to override regions.primary."
+  }
+}
+
+# 11c. Tenant validation checks local.default_storage_location when regions.primary is invalid.
+run "reject_global_regions_primary_for_tenant_logging_fallback" {
+  command = plan
+
+  variables {
+    regions = {
+      primary = "global"
+    }
+    logging = {
+      project_id     = "se-prod-audit-logs-0"
+      project_number = "200000000001"
+    }
+    tenants = {
+      bad = {
+        environment     = "dev"
+        lifecycle_state = "active"
+        logging = {
+          enabled        = true
+          bucket_kms_key = "us-east4-tenant"
+        }
+        projects = {
+          app-0 = {}
+        }
+      }
+    }
+  }
+
+  expect_failures = [
+    var.tenants,
   ]
 }

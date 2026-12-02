@@ -138,3 +138,99 @@ run "unset_version_template_inherits_hsm_and_explicit_overrides" {
     error_message = "Expected explicit version_template to override stage kms_protection_level."
   }
 }
+
+run "omitted_locations_defaults_to_primary_region" {
+  command = plan
+
+  providers = {
+    google              = google
+    google.billing      = google.billing
+    google-beta         = google-beta
+    google-beta.billing = google-beta.billing
+    local               = local
+    time                = time
+  }
+
+  variables {
+    regions = {
+      primary = "us-west1"
+    }
+    kms_keys = {
+      default = {
+        rotation_period = "7776000s"
+      }
+    }
+  }
+
+  assert {
+    condition     = toset(local.kms_locations) == toset(["us-west1"])
+    error_message = "Expected omitted locations to default to [var.regions.primary]."
+  }
+
+  assert {
+    condition     = toset(keys(module.dev-sec-kms)) == toset(["us-west1"])
+    error_message = "Expected dev KMS keyrings only in var.regions.primary."
+  }
+
+  assert {
+    condition     = toset(keys(module.prod-sec-kms)) == toset(["us-west1"])
+    error_message = "Expected prod KMS keyrings only in var.regions.primary."
+  }
+
+  assert {
+    condition     = contains(keys(local.kms_locations_keys["us-west1"]), "default")
+    error_message = "Expected default key under us-west1 in kms_locations_keys."
+  }
+}
+
+run "explicit_locations_and_empty_list_override_primary_region" {
+  command = plan
+
+  providers = {
+    google              = google
+    google.billing      = google.billing
+    google-beta         = google-beta
+    google-beta.billing = google-beta.billing
+    local               = local
+    time                = time
+  }
+
+  variables {
+    regions = {
+      primary = "us-west1"
+    }
+    kms_keys = {
+      primary_default = {
+        rotation_period = "7776000s"
+      }
+      explicit_multi = {
+        rotation_period = "7776000s"
+        locations       = ["us", "us-central1"]
+      }
+      disabled = {
+        rotation_period = "7776000s"
+        locations       = []
+      }
+    }
+  }
+
+  assert {
+    condition     = toset(local.kms_locations) == toset(["us", "us-central1", "us-west1"])
+    error_message = "Expected omitted locations to use primary region and explicit locations to override."
+  }
+
+  assert {
+    condition     = toset(keys(local.kms_locations_keys["us-west1"])) == toset(["primary_default"])
+    error_message = "Expected only primary_default in us-west1."
+  }
+
+  assert {
+    condition     = toset(keys(local.kms_locations_keys["us"])) == toset(["explicit_multi"])
+    error_message = "Expected only explicit_multi in us."
+  }
+
+  assert {
+    condition     = toset(keys(local.kms_locations_keys["us-central1"])) == toset(["explicit_multi"])
+    error_message = "Expected only explicit_multi in us-central1."
+  }
+}

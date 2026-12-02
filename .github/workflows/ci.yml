@@ -96,6 +96,26 @@ jobs:
         run: |
           bash tools/lint.sh
 
+      # Runs after a linter failure too so both results show on one push. The
+      # pinned release is verified by SHA-256 before use instead of relying on
+      # whatever shellcheck version the runner image provides.
+      - name: Run ShellCheck
+        if: ${{ !cancelled() }}
+        timeout-minutes: 5
+        env:
+          SHELLCHECK_VERSION: v0.11.0
+          SHELLCHECK_SHA256: b7af85e41cc99489dcc21d66c6d5f3685138f06d34651e6d34b42ec6d54fe6f6
+        run: |
+          archive="shellcheck-${SHELLCHECK_VERSION}.linux.x86_64.tar.gz"
+          curl --fail --silent --show-error --location --retry 3 \
+            --max-time 120 --output "${RUNNER_TEMP}/${archive}" \
+            "https://github.com/koalaman/shellcheck/releases/download/${SHELLCHECK_VERSION}/${archive}"
+          echo "${SHELLCHECK_SHA256}  ${RUNNER_TEMP}/${archive}" \
+            | sha256sum --check
+          tar -xzf "${RUNNER_TEMP}/${archive}" -C "${RUNNER_TEMP}"
+          SHELLCHECK="${RUNNER_TEMP}/shellcheck-${SHELLCHECK_VERSION}/shellcheck" \
+            bash tools/run_shellcheck.sh
+
   repo-tests:
     name: Repository Tests
     runs-on: ubuntu-latest

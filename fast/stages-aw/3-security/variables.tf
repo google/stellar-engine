@@ -214,13 +214,8 @@ variable "kms_keys" {
   type = map(object({
     rotation_period = optional(string, "7776000s") # CIS Compliance Benchmark 1.10
     labels          = optional(map(string))
-    # Default locations for IL5/FedRAMP compliance - can be overridden per environment
-    # Uses primary US regions and zones commonly approved for government workloads
-    locations = optional(list(string), [
-      "us",          # Multi-region
-      "us-east4",    # Primary region
-      "us-central1", # Secondary region
-    ])
+    # Omitted locations default to [var.regions.primary] in main.tf.
+    locations                     = optional(list(string))
     purpose                       = optional(string, "ENCRYPT_DECRYPT")
     skip_initial_version_creation = optional(bool, false)
     version_template = optional(object({

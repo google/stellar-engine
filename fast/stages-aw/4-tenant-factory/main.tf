@@ -441,6 +441,11 @@ locals {
       "${replace(tv.folder_key, "/", "-")}-${sk}"
     ]
   ])
+  default_storage_location = coalesce(
+    var.storage_location,
+    try(var.regions.primary, null),
+    "us-east4"
+  )
   environment_folders = merge(
     local._var_environment_folders,
     local._gcs_environment_folders,
@@ -727,7 +732,8 @@ locals {
                   } : {}
                 )
                 location = coalesce(
-                  tv.automation.bucket_location, var.storage_location
+                  tv.automation.bucket_location,
+                  local.default_storage_location
                 )
                 name                        = "tf-state"
                 public_access_prevention    = "enforced"
@@ -1569,7 +1575,7 @@ module "project-factory" {
       force_destroy = false
     }
     locations = {
-      storage = var.storage_location
+      storage = local.default_storage_location
     }
   }
   factories_config = {
@@ -1654,26 +1660,31 @@ module "tenant-projects" {
 }
 
 data "google_bigquery_default_service_account" "tenant_bq" {
-  for_each = local.tenant_bigquery_projects
-  project  = module.tenant-projects[each.key].project_id
+  for_each   = local.tenant_bigquery_projects
+  project    = module.tenant-projects[each.key].project_id
+  depends_on = [module.tenant-projects]
 }
 
 resource "time_sleep" "tenant_bq_sa_propagation" {
   for_each        = local.tenant_bigquery_projects
   create_duration = "60s"
-  depends_on      = [data.google_bigquery_default_service_account.tenant_bq]
+  triggers = {
+    sa_email = (
+      data.google_bigquery_default_service_account.tenant_bq[each.key].email
+    )
+  }
 }
 
 resource "google_kms_crypto_key_iam_member" "tenant_bigquery_cmek" {
   for_each      = local.tenant_bigquery_cmek
   crypto_key_id = each.value.crypto_key_id
   role          = "roles/cloudkms.cryptoKeyEncrypterDecrypter"
-  member = (
-    data.google_bigquery_default_service_account.tenant_bq[
+  member = format(
+    "serviceAccount:%s",
+    time_sleep.tenant_bq_sa_propagation[
       each.value.project_key
-    ].member
+    ].triggers["sa_email"]
   )
-  depends_on = [time_sleep.tenant_bq_sa_propagation]
 }
 
 module "tenant-service-accounts" {

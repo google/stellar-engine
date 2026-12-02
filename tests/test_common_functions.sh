@@ -29,7 +29,7 @@ assert_true() {
   local desc="$1"
   shift
   TEST_COUNT=$((TEST_COUNT + 1))
-  if eval "$@"; then
+  if eval "$*"; then
     echo "  [PASS] ${desc}"
   else
     echo "  [FAIL] ${desc}"
@@ -41,7 +41,7 @@ assert_false() {
   local desc="$1"
   shift
   TEST_COUNT=$((TEST_COUNT + 1))
-  if ! eval "$@"; then
+  if ! eval "$*"; then
     echo "  [PASS] ${desc}"
   else
     echo "  [FAIL] ${desc}"
@@ -78,23 +78,28 @@ export TEST_VAR_EMPTY=""
 assert_false "validate_env_vars fails when a variable is empty string" 'validate_env_vars "TEST_VAR_EMPTY" 2>/dev/null'
 
 # 4. Test log_info output contains [INFO] tag
+# shellcheck disable=SC2034 # Read inside the eval assertion string.
 INFO_OUTPUT=$(log_info "Test info message" 2>&1)
 assert_true "log_info outputs [INFO] tag" '[[ "$INFO_OUTPUT" == *"[INFO]"* ]]'
 
 # 5. Test log_warn output contains [WARN] tag
+# shellcheck disable=SC2034 # Read inside the eval assertion string.
 WARN_OUTPUT=$(log_warn "Test warning message" 2>&1)
 assert_true "log_warn outputs [WARN] tag" '[[ "$WARN_OUTPUT" == *"[WARN]"* ]]'
 
 # 6. Test log_error output contains [ERROR] tag
+# shellcheck disable=SC2034 # Read inside the eval assertion string.
 ERROR_OUTPUT=$(log_error "Test error message" 2>&1)
 assert_true "log_error outputs [ERROR] tag" '[[ "$ERROR_OUTPUT" == *"[ERROR]"* ]]'
 
 # 7. Test log_debug when DEBUG=true
 DEBUG="true"
+# shellcheck disable=SC2034 # Read inside the eval assertion string.
 DEBUG_OUTPUT=$(log_debug "Test debug message" 2>&1)
 assert_true "log_debug outputs [DEBUG] when DEBUG=true" '[[ "$DEBUG_OUTPUT" == *"[DEBUG]"* ]]'
 
 # 8. Test log_debug when DEBUG=false
+# shellcheck disable=SC2034 # Consumed by sourced log_debug in common-functions.sh.
 DEBUG="false"
 DEBUG_OUTPUT_EMPTY=$(log_debug "Test debug message" 2>&1 || true)
 assert_equals "log_debug outputs nothing when DEBUG=false" "" "$DEBUG_OUTPUT_EMPTY"
@@ -123,6 +128,7 @@ assert_false "check_os_environment fails on MINGW64" 'check_os_environment "MING
 assert_false "check_os_environment fails on CYGWIN" 'check_os_environment "CYGWIN_NT-10.0" "cygwin" 2>/dev/null'
 assert_true "check_os_environment succeeds when OS=Windows_NT inside WSL2" 'OS="Windows_NT" WSL_DISTRO_NAME="Ubuntu" check_os_environment "Linux" "linux-gnu"'
 assert_false "check_os_environment fails when OS=Windows_NT outside WSL2" 'OS="Windows_NT" WSL_DISTRO_NAME="" check_os_environment "Windows_NT" "win32" 2>/dev/null'
+# shellcheck disable=SC2034 # Read inside the eval assertion string.
 OS_ERR_OUTPUT=$(check_os_environment "MINGW64_NT-10.0" "msys" 2>&1 || true)
 assert_true "check_os_environment error recommends WSL2" '[[ "$OS_ERR_OUTPUT" == *"WSL2"* ]]'
 

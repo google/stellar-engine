@@ -42,10 +42,13 @@ locals {
     }
   }
 
+  _kms_key_locations = {
+    for k, v in var.kms_keys : k => (
+      v.locations == null ? [var.regions.primary] : v.locations
+    )
+  }
   # list of locations with keys
-  kms_locations = distinct(flatten([
-    for k, v in var.kms_keys : v.locations
-  ]))
+  kms_locations = distinct(flatten(values(local._kms_key_locations)))
   # map { location -> { key_name -> key_details } }
   # Keys that do not set their own version_template inherit the stage-wide
   # protection level here. modules/kms only honours version_template per key
@@ -67,7 +70,7 @@ locals {
           }
         )
       })
-      if contains(v.locations, loc)
+      if contains(local._kms_key_locations[k], loc)
     }
   }
   project_services = [

@@ -654,9 +654,7 @@ run "plan_tenant_logging_bucket_and_siem_pubsub" {
       local.tenant_logging["dev/obs"].siem_topic_name == "se-dev-obs-siem-tier1" &&
       google_kms_crypto_key_iam_member.tenant_log_bucket_cmek[
         "se-prod-audit-logs-0|projects/sec-0/locations/us-east4/keyRings/t/cryptoKeys/k"
-        ].member == (
-        "serviceAccount:service-200000000001@gcp-sa-logging.iam.gserviceaccount.com"
-      ) &&
+      ].role == "roles/cloudkms.cryptoKeyEncrypterDecrypter" &&
       google_kms_crypto_key_iam_member.tenant_siem_pubsub_cmek[
         "se-prod-audit-logs-0|projects/sec-0/locations/us-east4/keyRings/t/cryptoKeys/k"
         ].member == (

@@ -97,10 +97,14 @@ These roles apply to the whole environment host project, so an opted-in tenant s
 Consume upstream landing zone outputs either by copying curated `.auto.tfvars.json` files into this directory or by setting `read_stage_outputs_from_gcs = true` with `automation.outputs_bucket` populated.
 
 * Stage 0 (`0-bootstrap.auto.tfvars.json`) exports `automation` (outputs bucket, project ID, and `kms_keys.gcs`), `logging` (`project_id` and `project_number` for optional per-tenant logging), and `custom_roles`. Stage 0 sets `custom_roles` to `null` when it skips custom roles, which this stage treats as an empty map. This stage forwards `custom_roles` into the folder, project, and service account IAM contexts so allowlisted `$custom_roles:<key>` references resolve.
+* Stage 0 also exports `regions` in `0-bootstrap.auto.tfvars.json`. When `storage_location` is `null`, per-tenant automation state buckets, project-factory storage defaults, and per-tenant logging and SIEM Pub/Sub location fallbacks resolve to `regions.primary`, or `us-east4` when both `storage_location` and `regions.primary` are unset. Because `read_stage_outputs_from_gcs = true` reads only `tfvars/1-resman.auto.tfvars.json` and `1-resman` does not export `regions`, operators using GCS stage outputs without copying `0-bootstrap.auto.tfvars.json` still fall back to `us-east4` unless `regions` or `storage_location` is supplied explicitly.
 * Stage 1 (`1-resman.auto.tfvars.json`) exports environment folder IDs under `folder_ids.envs`, which this stage normalizes to lowercase keys and merges when `environment_folders` lacks an entry, with explicit `environment_folders` entries taking precedence.
 * Stage 2 (`2-networking.auto.tfvars.json`) exports `host_project_ids` keyed by lowercase environment from both [2-networking-a-fedramp](../2-networking-a-fedramp/README.md) and [2-networking-b-il5-ngfw](../2-networking-b-il5-ngfw/README.md). This stage uses it as the per-environment fallback for `shared_vpc_host_projects`.
 
-When `read_stage_outputs_from_gcs` is enabled, this stage reads only `tfvars/1-resman.auto.tfvars.json` from `automation.outputs_bucket` through `data.google_storage_bucket_object_content.resman_outputs` and never touches core Stage 0 through Stage 3 Terraform state buckets.
+When `read_stage_outputs_from_gcs` is enabled, this stage reads only `tfvars/1-resman.auto.tfvars.json` from `automation.outputs_bucket` through `data.google_storage_bucket_object_content.resman_outputs` and never touches core Stage 0 through Stage 3 Terraform state buckets. Because `1-resman` does not export `regions`, operators using GCS stage outputs without copying `0-bootstrap.auto.tfvars.json` still fall back to `us-east4` unless `regions` or `storage_location` is supplied explicitly.
+
+> [!WARNING]
+> Existing Stage 4 deployments with `regions.primary != "us-east4"` that omit `storage_location` must pin `storage_location = "us-east4"` before upgrading to avoid `ForceNew` replacement of tenant `tf-state` buckets, Log Analytics buckets, and SIEM Pub/Sub regions. Ensure regional KMS key regions such as `logging.bucket_kms_key` match `default_storage_location`.
 
 Per-tenant `tf-state` buckets fall back to the Stage 0 `automation.kms_keys.gcs` key only when the tenant `automation.project_id` equals the Stage 0 automation project, because Stage 0 grants `roles/cloudkms.cryptoKeyEncrypterDecrypter` on that key only to the Cloud Storage service agent of its own automation project. Any other automation project requires `automation.bucket_kms_key`, and the operator must grant that project's Cloud Storage service agent access to the key. Every tenant on the fallback shares the central Stage 0 GCS key, so rotating, disabling, or destroying that key affects all of them and any landing zone buckets that use it. Prefer a per-tenant key to rotate, revoke, or crypto-shred one tenant's state at offboarding.
 
@@ -233,11 +237,12 @@ Validate tenant YAML files against [tenant.schema.json](./schemas/tenant.schema.
 | [logging](variables.tf#L371) | Optional Stage 0 central logging project and CMEK keys. | <code>object&#40;&#123;&#8230;&#125;&#41;</code> |  | <code>&#123;&#125;</code> |
 | [privileged_shared_vpc_service_grants](variables.tf#L432) | APIs allowed to use privileged Shared VPC service presets. | <code>list&#40;string&#41;</code> |  | <code>&#91;&#93;</code> |
 | [read_stage_outputs_from_gcs](variables.tf#L446) | Read curated Stage 1 JSON outputs from automation bucket. | <code>bool</code> |  | <code>false</code> |
-| [service_agents_config](variables.tf#L460) | Default service agent settings applied to tenant projects. | <code>object&#40;&#123;&#8230;&#125;&#41;</code> |  | <code>&#123;&#125;</code> |
-| [shared_vpc_host_projects](variables.tf#L482) | Map of environment keys to Shared VPC host project IDs. | <code>map&#40;string&#41;</code> |  | <code>&#123;&#125;</code> |
-| [shared_vpc_subnet_allowlist](variables.tf#L497) | Optional <env>/<tenant> map of allocated Shared VPC subnets. | <code>map&#40;list&#40;string&#41;&#41;</code> |  | <code>null</code> |
-| [storage_location](variables.tf#L514) | Default GCS location for per-tenant automation buckets. | <code>string</code> |  | <code>&#34;us-east4&#34;</code> |
-| [tenants](variables.tf#L521) | Optional HCL tenant definitions merged with YAML manifests. | <code>map&#40;object&#40;&#123;&#8230;&#125;&#41;&#41;</code> |  | <code>&#123;&#125;</code> |
+| [regions](variables.tf#L460) | Optional Stage 0 regions used for storage fallback. | <code>object&#40;&#123;&#8230;&#125;&#41;</code> |  | <code>null</code> |
+| [service_agents_config](variables.tf#L470) | Default service agent settings applied to tenant projects. | <code>object&#40;&#123;&#8230;&#125;&#41;</code> |  | <code>&#123;&#125;</code> |
+| [shared_vpc_host_projects](variables.tf#L492) | Map of environment keys to Shared VPC host project IDs. | <code>map&#40;string&#41;</code> |  | <code>&#123;&#125;</code> |
+| [shared_vpc_subnet_allowlist](variables.tf#L507) | Optional <env>/<tenant> map of allocated Shared VPC subnets. | <code>map&#40;list&#40;string&#41;&#41;</code> |  | <code>null</code> |
+| [storage_location](variables.tf#L524) | Default storage location; falls back to regions.primary. | <code>string</code> |  | <code>null</code> |
+| [tenants](variables.tf#L531) | Optional HCL tenant definitions merged with YAML manifests. | <code>map&#40;object&#40;&#123;&#8230;&#125;&#41;&#41;</code> |  | <code>&#123;&#125;</code> |
 
 ## Outputs
 
