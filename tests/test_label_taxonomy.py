@@ -16,7 +16,9 @@ import json
 import os
 import pathlib
 import re
+import stat
 import subprocess
+import tempfile
 import unittest
 
 import release_please
@@ -154,20 +156,120 @@ class TestLabelTaxonomy(unittest.TestCase):
         ):
             self.assertIn(expected, config)
 
+    def test_workflows_do_not_use_pull_request_target(self):
+        wf_dir = _REPO_ROOT / ".github/workflows"
+        workflow_paths = sorted([*wf_dir.glob("*.yml"), *wf_dir.glob("*.yaml")])
+        self.assertTrue(workflow_paths)
+        for workflow_path in workflow_paths:
+            with self.subTest(workflow=workflow_path.name):
+                workflow = yaml.safe_load(
+                    workflow_path.read_text(encoding="utf-8")
+                )
+                triggers = workflow.get("on") or workflow.get(True)
+                self.assertNotIn("pull_request_target", triggers)
+
+    def test_workflow_run_workflows_enforce_isolation_and_sha_pinning(self):
+        wf_dir = _REPO_ROOT / ".github/workflows"
+        workflow_paths = sorted([*wf_dir.glob("*.yml"), *wf_dir.glob("*.yaml")])
+        forbidden_actions = {
+            "actions/checkout",
+            "actions/download-artifact",
+            "actions/cache",
+        }
+        sha_pinned_re = re.compile(r"[^@]+@[0-9a-f]{40}")
+        found_workflow_run = False
+        for workflow_path in workflow_paths:
+            workflow = yaml.safe_load(workflow_path.read_text(encoding="utf-8"))
+            triggers = workflow.get("on") or workflow.get(True)
+            if "workflow_run" not in triggers:
+                continue
+            found_workflow_run = True
+            with self.subTest(workflow=workflow_path.name):
+                self.assertEqual(workflow.get("permissions"), {})
+                for job in (workflow.get("jobs") or {}).values():
+                    concurrency = job.get("concurrency")
+                    self.assertIsInstance(concurrency, dict)
+                    self.assertIs(concurrency.get("cancel-in-progress"), False)
+                    for step in job.get("steps", []):
+                        uses = step.get("uses")
+                        if uses:
+                            action_name = uses.split("@", 1)[0].lower()
+                            self.assertNotIn(action_name, forbidden_actions)
+                            if not uses.startswith("./"):
+                                self.assertRegex(uses, sha_pinned_re)
+                        if "run" in step:
+                            self.assertNotIn("${{", step["run"])
+        self.assertTrue(found_workflow_run)
+
     def test_labeler_workflow_triage_logic_and_env_safety(self):
+        semantic_path = _REPO_ROOT / ".github/workflows/semantic-pr.yml"
+        semantic_wf = yaml.safe_load(semantic_path.read_text(encoding="utf-8"))
+        semantic_triggers = semantic_wf.get("on") or semantic_wf.get(True)
+        self.assertEqual(semantic_wf.get("name"), "Pull Request")
+        self.assertIn("pull_request", semantic_triggers)
+        for event_type in (
+            "opened",
+            "edited",
+            "synchronize",
+            "reopened",
+            "ready_for_review",
+        ):
+            self.assertIn(
+                event_type, semantic_triggers["pull_request"]["types"]
+            )
+
         workflow_path = _REPO_ROOT / ".github/workflows/labeler.yml"
         raw = workflow_path.read_text(encoding="utf-8")
         workflow = yaml.safe_load(raw)
         triggers = workflow.get("on") or workflow.get(True)
-        self.assertIn("pull_request_target", triggers)
-        self.assertIn("edited", triggers["pull_request_target"]["types"])
+        self.assertNotIn("pull_request_target", triggers)
+        self.assertIn("workflow_run", triggers)
+        self.assertEqual(
+            triggers["workflow_run"]["workflows"], ["Pull Request"]
+        )
+        self.assertEqual(triggers["workflow_run"]["types"], ["completed"])
         self.assertIn("issues", triggers)
         self.assertIn("opened", triggers["issues"]["types"])
         self.assertIn("edited", triggers["issues"]["types"])
+        self.assertEqual(workflow.get("permissions"), {})
 
-        run_script = workflow["jobs"]["label"]["steps"][1]["run"]
-        self.assertNotIn("${{", run_script)
-        self.assertNotIn("python", run_script)
+        label_job = workflow["jobs"]["label"]
+        self.assertEqual(
+            label_job.get("permissions"),
+            {
+                "contents": "read",
+                "issues": "write",
+                "pull-requests": "write",
+            },
+        )
+        self.assertIn(
+            "github.event.workflow_run.path == "
+            "'.github/workflows/semantic-pr.yml'",
+            label_job.get("if", ""),
+        )
+        self.assertIn(
+            "github.event.workflow_run.event == 'pull_request'",
+            label_job.get("if", ""),
+        )
+        self.assertIs(
+            (label_job.get("concurrency") or {}).get("cancel-in-progress"),
+            False,
+        )
+
+        steps = label_job["steps"]
+        steps_by_name = {step["name"]: step for step in steps}
+        resolve_script = steps_by_name["Resolve Pull Request"]["run"]
+        labeler_step = steps_by_name["Apply PR Labels"]
+        run_script = steps_by_name["Infer Curated Triage Labels"]["run"]
+
+        self.assertEqual(
+            labeler_step["with"]["pr-number"],
+            "${{ steps.resolve-pr.outputs.pr_number }}",
+        )
+        for step in steps:
+            if "run" in step:
+                self.assertNotIn("${{", step["run"])
+                self.assertNotIn("python", step["run"])
 
         inferred_literals = set(
             re.findall(
@@ -177,6 +279,117 @@ class TestLabelTaxonomy(unittest.TestCase):
         )
         self.assertTrue(inferred_literals)
         self.assertTrue(inferred_literals.issubset(_CURATED_LABELS))
+
+        def run_resolve(env_overrides, gh_stdout="[]"):
+            with tempfile.TemporaryDirectory() as tmp:
+                tmp_path = pathlib.Path(tmp)
+                gh_output = tmp_path / "github_output.txt"
+                gh_output.write_text("", encoding="utf-8")
+                fake_gh = tmp_path / "gh"
+                fake_gh.write_text(
+                    f"#!/bin/sh\nprintf '%s\\n' '{gh_stdout}'\n",
+                    encoding="utf-8",
+                )
+                fake_gh.chmod(fake_gh.stat().st_mode | stat.S_IXUSR)
+                path_env = os.environ.get("PATH", "")
+                env = {
+                    **os.environ,
+                    "PATH": f"{tmp}:{path_env}",
+                    "GITHUB_OUTPUT": str(gh_output),
+                    "GITHUB_REPOSITORY": "google/stellar-engine",
+                    **env_overrides,
+                }
+                subprocess.run(
+                    ["bash", "-e", "-o", "pipefail", "-c", resolve_script],
+                    env=env,
+                    capture_output=True,
+                    check=True,
+                    text=True,
+                )
+                return gh_output.read_text(encoding="utf-8").strip()
+
+        self.assertEqual(
+            run_resolve({"DIRECT_PR_NUMBER": "794"}),
+            "pr_number=794",
+        )
+        self.assertEqual(
+            run_resolve(
+                {
+                    "DIRECT_PR_NUMBER": "",
+                    "HEAD_OWNER": "external-contributor",
+                    "HEAD_BRANCH": "fix/sample",
+                    "HEAD_SHA": "abc123",
+                },
+                gh_stdout=(
+                    '[{"number":790,"head":{"user":{"login":'
+                    '"external-contributor"},"ref":"fix/sample",'
+                    '"sha":"old"}},'
+                    '{"number":793,"head":{"user":{"login":'
+                    '"external-contributor"},"ref":"fix/sample",'
+                    '"sha":"abc123"}}]'
+                ),
+            ),
+            "pr_number=793",
+        )
+        self.assertEqual(
+            run_resolve(
+                {
+                    "DIRECT_PR_NUMBER": "",
+                    "HEAD_OWNER": "External-Contributor",
+                    "HEAD_BRANCH": "fix/sample",
+                    "HEAD_SHA": "abc123",
+                },
+                gh_stdout=(
+                    '[{"number":793,"head":{"user":{"login":'
+                    '"external-contributor"},"ref":"fix/sample",'
+                    '"sha":"abc123"}}]'
+                ),
+            ),
+            "pr_number=793",
+        )
+        self.assertEqual(
+            run_resolve(
+                {
+                    "DIRECT_PR_NUMBER": "",
+                    "HEAD_OWNER": "external-contributor",
+                    "HEAD_BRANCH": "fix/sample",
+                    "HEAD_SHA": "older",
+                },
+                gh_stdout=(
+                    '[{"number":790,"head":{"user":{"login":'
+                    '"external-contributor"},"ref":"fix/sample",'
+                    '"sha":"newer"}}]'
+                ),
+            ),
+            "pr_number=790",
+        )
+        self.assertEqual(
+            run_resolve(
+                {
+                    "DIRECT_PR_NUMBER": "",
+                    "HEAD_OWNER": "external-contributor",
+                    "HEAD_BRANCH": "fix/sample",
+                    "HEAD_SHA": "abc123",
+                },
+                gh_stdout=(
+                    '[{"number":999,"head":{"user":{"login":"other-user"},'
+                    '"ref":"other-branch","sha":"abc123"}}]'
+                ),
+            ),
+            "",
+        )
+        self.assertEqual(
+            run_resolve(
+                {
+                    "DIRECT_PR_NUMBER": "",
+                    "HEAD_OWNER": "external-contributor",
+                    "HEAD_BRANCH": "fix/sample",
+                    "HEAD_SHA": "abc123",
+                },
+                gh_stdout='{"message":"API error"}',
+            ),
+            "",
+        )
 
         def run_triage(env_overrides):
             env = {
@@ -205,7 +418,7 @@ class TestLabelTaxonomy(unittest.TestCase):
         self.assertEqual(
             run_triage(
                 {
-                    "EVENT_NAME": "pull_request_target",
+                    "EVENT_NAME": "workflow_run",
                     "PR_NUMBER": "392",
                     "PR_TITLE": (
                         "build(deps): bump pyasn1 to 0.6.5 for four HIGH "
@@ -229,7 +442,7 @@ class TestLabelTaxonomy(unittest.TestCase):
         self.assertEqual(
             run_triage(
                 {
-                    "EVENT_NAME": "pull_request_target",
+                    "EVENT_NAME": "workflow_run",
                     "PR_NUMBER": "386",
                     "PR_TITLE": "feat(cli): guided deploy",
                     "PR_BODY": feat_body,
@@ -244,6 +457,52 @@ class TestLabelTaxonomy(unittest.TestCase):
                 "Framework - IL5",
                 "Level of Effort - High",
                 "Priority - Medium",
+            },
+        )
+
+        self.assertEqual(
+            run_triage(
+                {
+                    "EVENT_NAME": "workflow_run",
+                    "PR_NUMBER": "410",
+                    "PR_TITLE": "ci(deps): bump actions/checkout to 7.0.1",
+                    "PR_BODY": pr_template,
+                    "PR_HEAD_REF": "dependabot/github_actions/actions-checkout",
+                    "PR_CHANGED_FILE_PATHS_OVERRIDE": (
+                        ".github/workflows/ci.yml"
+                    ),
+                    "PR_ADDITIONS": "4",
+                    "PR_DELETIONS": "4",
+                    "PR_CHANGED_FILES": "1",
+                    "EXISTING_LABELS_OVERRIDE": "",
+                }
+            ),
+            {
+                "Dependencies - GitHub Actions",
+                "Level of Effort - Low",
+                "Priority - Low",
+            },
+        )
+
+        self.assertEqual(
+            run_triage(
+                {
+                    "EVENT_NAME": "workflow_run",
+                    "PR_NUMBER": "411",
+                    "PR_TITLE": "chore(repo): update configs",
+                    "PR_BODY": pr_template,
+                    "PR_HEAD_REF": "feat/il5-cmek-hardening",
+                    "PR_ADDITIONS": "10",
+                    "PR_DELETIONS": "2",
+                    "PR_CHANGED_FILES": "1",
+                    "EXISTING_LABELS_OVERRIDE": "",
+                }
+            ),
+            {
+                "Framework - IL5",
+                "Level of Effort - Low",
+                "Priority - Low",
+                "Security",
             },
         )
 
@@ -310,6 +569,98 @@ class TestLabelTaxonomy(unittest.TestCase):
                 "Scope - Fast",
             },
         )
+
+        self.assertEqual(
+            run_triage(
+                {
+                    "EVENT_NAME": "workflow_run",
+                    "PR_NUMBER": "412",
+                    "PR_TITLE": "chore(repo): octal and injection test",
+                    "PR_BODY": pr_template,
+                    "PR_ADDITIONS": "a[$(echo pwn)]",
+                    "PR_DELETIONS": "bad",
+                    "PR_CHANGED_FILES": "08",
+                    "EXISTING_LABELS_OVERRIDE": "",
+                }
+            ),
+            {"Level of Effort - Medium", "Priority - Low"},
+        )
+
+        self.assertEqual(
+            run_triage(
+                {
+                    "EVENT_NAME": "issues",
+                    "ISSUE_NUMBER": "100/../pulls/1",
+                    "ISSUE_TITLE": "[Bug] ignored",
+                    "ISSUE_BODY": "",
+                }
+            ),
+            set(),
+        )
+
+        with tempfile.TemporaryDirectory() as tmp:
+            tmp_path = pathlib.Path(tmp)
+            calls_log = tmp_path / "calls.log"
+            post_body = tmp_path / "post.json"
+            fake_gh = tmp_path / "gh"
+            fake_gh.write_text(
+                "#!/bin/sh\n"
+                f'printf "%s\\n" "$*" >> "{calls_log}"\n'
+                'case "$*" in\n'
+                '  *"--method POST"*) '
+                f'cat > "{post_body}" ;;\n'
+                '  *"/pulls/412/files"*) '
+                'printf "%s\\n" ".github/workflows/ci.yml" ;;\n'
+                '  *"/pulls/412"*) '
+                'printf "%s\\n" \'{"title":"fix(cli): api crash",'
+                '"body":"","additions":5,"deletions":2,'
+                '"changed_files":1,"head":{"ref":"deps/ci-fix"}}\' ;;\n'
+                '  *"/issues/412/labels"*) '
+                "exit 0 ;;\n"
+                "esac\n",
+                encoding="utf-8",
+            )
+            fake_gh.chmod(fake_gh.stat().st_mode | stat.S_IXUSR)
+            path_env = os.environ.get("PATH", "")
+            env = {
+                **os.environ,
+                "PATH": f"{tmp}:{path_env}",
+                "GITHUB_REPOSITORY": "google/stellar-engine",
+                "EVENT_NAME": "workflow_run",
+                "PR_NUMBER": "412",
+                "DRY_RUN": "0",
+                "PR_TITLE": "feat(modules): ignored",
+                "PR_BODY": "ignored",
+                "PR_CHANGED_FILE_PATHS_OVERRIDE": "",
+                "EXISTING_LABELS_OVERRIDE": "Priority - High",
+            }
+            subprocess.run(
+                ["bash", "-e", "-o", "pipefail", "-c", run_script],
+                env=env,
+                capture_output=True,
+                check=True,
+                text=True,
+            )
+            calls = calls_log.read_text(encoding="utf-8").splitlines()
+            self.assertIn("api repos/google/stellar-engine/pulls/412", calls)
+            self.assertTrue(
+                any("pulls/412/files?per_page=100" in call for call in calls)
+            )
+            self.assertTrue(
+                any("issues/412/labels?per_page=100" in call for call in calls)
+            )
+            self.assertEqual(
+                json.loads(post_body.read_text(encoding="utf-8")),
+                {
+                    "labels": [
+                        "Bug",
+                        "Dependencies - GitHub Actions",
+                        "Level of Effort - Low",
+                        "Priority - Medium",
+                        "Scope - Fast",
+                    ]
+                },
+            )
 
 
 if __name__ == "__main__":
