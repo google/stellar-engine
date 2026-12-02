@@ -50,7 +50,7 @@ locals {
       location = coalesce(
         tv.logging.location,
         var.logging.location,
-        var.storage_location
+        local.default_storage_location
       )
       project_id = try(coalesce(
         tv.logging.project_id,
@@ -83,7 +83,7 @@ locals {
         try(tv.logging.siem_pubsub.location, null),
         tv.logging.location,
         var.logging.location,
-        var.storage_location
+        local.default_storage_location
       )
       siem_message_retention_duration = try(
         tv.logging.siem_pubsub.message_retention_duration,
@@ -200,13 +200,15 @@ locals {
 }
 
 data "google_logging_project_settings" "tenant_logging" {
-  for_each = local._tenant_logging_project_ids
-  project  = each.key
+  for_each   = local._tenant_logging_project_ids
+  project    = each.key
+  depends_on = [module.tenant-projects]
 }
 
 data "google_project" "tenant_logging" {
   for_each   = local._tenant_logging_siem_lookup_projects
   project_id = each.key
+  depends_on = [module.tenant-projects]
 }
 
 resource "google_kms_crypto_key_iam_member" "tenant_log_bucket_cmek" {
