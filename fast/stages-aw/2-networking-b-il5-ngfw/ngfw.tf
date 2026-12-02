@@ -25,6 +25,33 @@ locals {
     ? 12
     : var.ngfw_stig_config.min_password_length
   )
+  _ngfw_mig_update = var.ngfw_mig_update_policy
+  # A null max_surge_fixed keeps the legacy surge of one instance per zone.
+  _ngfw_mig_update_policies = {
+    for k, zones in local.nva_zones : k => {
+      minimal_action         = local._ngfw_mig_update.minimal_action
+      type                   = local._ngfw_mig_update.type
+      min_ready_sec          = local._ngfw_mig_update.min_ready_sec
+      most_disruptive_action = local._ngfw_mig_update.most_disruptive_action
+      replacement_method     = local._ngfw_mig_update.replacement_method
+      max_surge = {
+        fixed = coalesce(
+          local._ngfw_mig_update.max_surge_fixed, length(zones)
+        )
+      }
+      max_unavailable = {
+        fixed = local._ngfw_mig_update.max_unavailable_fixed
+      }
+    }
+  }
+  _ngfw_mig_zones_valid = {
+    for k, zones in local.nva_zones : k => alltrue([
+      for v in [
+        local._ngfw_mig_update.max_surge_fixed,
+        local._ngfw_mig_update.max_unavailable_fixed,
+      ] : v == null ? true : (v == 0 || v >= length(zones))
+    ])
+  }
   _ngfw_timezone = (
     var.ngfw_stig_config == null
     ? "US/Pacific"
@@ -93,9 +120,20 @@ locals {
   _ngfw_auth_code_data = (
     data.google_secret_manager_regional_secret_version.ngfw_auth_code
   )
-  _ngfw_auth_code = (
+  _ngfw_auth_code = sensitive(
     local._ngfw_byol_enabled
     ? trimspace(local._ngfw_auth_code_data[0].secret_data)
+    : ""
+  )
+  # Instance metadata is readable with compute.instances.get, and an MD5 of a
+  # short auth code is brute-forceable offline. Derive the rollout marker from
+  # the resolved secret version identity instead of the secret payload.
+  _ngfw_auth_code_marker = (
+    local._ngfw_byol_enabled
+    ? sha256(join("\n", [
+      local._ngfw_auth_code_data[0].name,
+      local._ngfw_auth_code_data[0].create_time,
+    ]))
     : ""
   )
   _ngfw_ssh_pubkey   = tls_private_key.ngfw_ssh.public_key_openssh
@@ -206,9 +244,23 @@ data "google_storage_project_service_account" "gcs_account" {
 }
 
 data "google_compute_image" "vmseries" {
-  filter      = "name=vmseries-flex-byol-1120 AND family=${var.vmseries_image}"
+  filter = join(" AND ", compact([
+    var.vmseries_image_name != null ? "name=${var.vmseries_image_name}" : null,
+    var.vmseries_image != null ? "family=${var.vmseries_image}" : null,
+  ]))
   most_recent = true
   project     = "paloaltonetworksgcp-public"
+
+  lifecycle {
+    precondition {
+      condition = (
+        var.vmseries_image_name != null || var.vmseries_image != null
+      )
+      error_message = (
+        "Set at least one of vmseries_image or vmseries_image_name."
+      )
+    }
+  }
 }
 
 data "google_compute_zones" "available" {
@@ -382,22 +434,27 @@ data "external" "openssl" {
 }
 
 locals {
-  # Evict GCS convenience bindings so project viewer/editor roles on vdss-host
-  # cannot read or overwrite bootstrap.xml or license authcodes; objectViewer
-  # stays managed by google_storage_bucket_iam_binding.binding below.
-  _ngfw_bootstrap_bucket_iam = {
-    "roles/storage.legacyObjectOwner"  = []
-    "roles/storage.legacyObjectReader" = []
-    "roles/storage.legacyBucketOwner" = compact([
-      lookup(local.service_accounts, "networking", null)
-    ])
-    "roles/storage.legacyBucketReader" = compact([
-      lookup(local.service_accounts, "networking-r", null)
-    ])
-    "roles/storage.objectAdmin" = compact([
-      lookup(local.service_accounts, "networking", null)
-    ])
-  }
+  # Evict legacy GCS convenience bindings so project viewer/editor/owner roles
+  # on vdss-host cannot read or overwrite bootstrap.xml or license authcodes;
+  # omit roles/storage.objectAdmin when networking is unset, and keep
+  # objectViewer managed by google_storage_bucket_iam_binding.binding below.
+  _ngfw_bootstrap_bucket_iam = merge(
+    {
+      "roles/storage.legacyObjectOwner"  = []
+      "roles/storage.legacyObjectReader" = []
+      "roles/storage.legacyBucketOwner" = compact([
+        try(local.service_accounts["networking"], null)
+      ])
+      "roles/storage.legacyBucketReader" = compact([
+        try(local.service_accounts["networking-r"], null)
+      ])
+    },
+    try(trimspace(local.service_accounts["networking"]), "") != "" ? {
+      "roles/storage.objectAdmin" = [
+        local.service_accounts["networking"]
+      ]
+    } : {}
+  )
 }
 
 # Google Cloud Storage Module
@@ -515,9 +572,10 @@ resource "google_storage_bucket_object" "init_cfg" {
   name     = "config/init-cfg.txt"
   for_each = var.regions
 
+  # Keep secrets out of init-cfg.txt: init-cfg-md5 publishes its digest in
+  # instance metadata. PAN-OS reads BYOL auth codes from license/authcodes.
   content = templatefile("${path.module}/templates/init-cfg.txt.tpl", {
     op-command-modes = "mgmt-interface-swap"
-    auth_code        = local._ngfw_auth_code
   })
   bucket = module.ngfw-bootstrap-bucket[each.key].name
 }
@@ -590,10 +648,10 @@ resource "google_compute_region_instance_template" "ngfw_template" {
         google_storage_bucket_object.bootstrap_xml[each.key].md5hash
       )
     },
+    # Roll out on a new auth code secret version without publishing any
+    # digest of the auth code itself.
     local._ngfw_byol_enabled ? {
-      authcodes-md5 = (
-        google_storage_bucket_object.authcodes[each.key].md5hash
-      )
+      authcodes-version = local._ngfw_auth_code_marker
       init-cfg-md5 = (
         google_storage_bucket_object.init_cfg[each.key].md5hash
       )
@@ -617,7 +675,17 @@ resource "google_compute_region_instance_template" "ngfw_template" {
   # }
   lifecycle {
     create_before_destroy = true
+    precondition {
+      condition = local._ngfw_mig_zones_valid[each.key]
+      error_message = join(" ", [
+        "Fixed surge and unavailable counts must be 0 or >= the NGFW",
+        "zone count.",
+      ])
+    }
   }
+  depends_on = [
+    google_storage_bucket_object.authcodes,
+  ]
 }
 
 module "ngfw-mig" {
@@ -637,17 +705,7 @@ module "ngfw-mig" {
     initial_delay_sec = 900
   }
   health_check_config = local._ngfw_mig_health_check_config
-  update_policy = {
-    minimal_action = "REPLACE"
-    type           = "PROACTIVE"
-    min_ready_sec  = 300
-    max_surge = {
-      fixed = length(local.nva_zones[each.key])
-    }
-    max_unavailable = {
-      fixed = 0
-    }
-  }
+  update_policy       = local._ngfw_mig_update_policies[each.key]
 
 }
 

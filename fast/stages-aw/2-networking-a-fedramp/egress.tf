@@ -202,7 +202,7 @@ module "egress-psc-addresses" {
       service_attachment = {
         psc_service_attachment_link = var.psc_google_apis.bundle
         service_directory_registration = (
-          var.psc_google_apis.service_directory_registration
+          local._psc_service_directory_registration
         )
       }
     }

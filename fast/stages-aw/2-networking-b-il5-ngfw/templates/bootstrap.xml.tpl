@@ -95,14 +95,7 @@
       <trusted-root-CA>
         <member>syslog-collector-ca</member>
       </trusted-root-CA>
-    </ssl-decrypt>
-    <certificate-profile>
-      <entry name="syslog-collector-ca-profile">
-        <CA>
-          <entry name="syslog-collector-ca"/>
-        </CA>
-      </entry>
-    </certificate-profile>%{ endif }%{ if syslog_enabled }
+    </ssl-decrypt>%{ endif }%{ if syslog_enabled }
     <log-settings>
       <syslog>
         <entry name="${ syslog_profile_name }">
@@ -183,7 +176,7 @@
                 <dhcp-client>
                   <create-default-route>no</create-default-route>
                 </dhcp-client>
-                <interface-management-profile>ssh-https-ping</interface-management-profile>
+                <interface-management-profile>ping-only</interface-management-profile>
               </layer3>
             </entry>
           </ethernet>
@@ -197,10 +190,7 @@
             </entry>
           </monitor-profile>
           <interface-management-profile>
-            <entry name="ssh-https-ping">
-              <http>no</http>
-              <https>yes</https>
-              <ssh>yes</ssh>
+            <entry name="ping-only">
               <ping>yes</ping>
             </entry>
             <entry name="ssh-healthcheck">

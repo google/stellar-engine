@@ -91,6 +91,16 @@ locals {
       local._psc_dns_rules_by_vpc, k, var.dns_policy_rules
     )
   }
+  _psc_service_directory_registration = {
+    namespace = try(
+      var.psc_google_apis.service_directory_registration.namespace,
+      null
+    )
+    region = coalesce(
+      try(var.psc_google_apis.service_directory_registration.region, null),
+      var.regions.primary
+    )
+  }
 }
 
 # Central Hub VPC PSC Endpoint for Google APIs (also serves on-prem via inbound
@@ -107,7 +117,7 @@ module "hub-psc-addresses" {
       service_attachment = {
         psc_service_attachment_link = var.psc_google_apis.bundle
         service_directory_registration = (
-          var.psc_google_apis.service_directory_registration
+          local._psc_service_directory_registration
         )
       }
     }
@@ -128,7 +138,7 @@ module "env-psc-addresses" {
       service_attachment = {
         psc_service_attachment_link = var.psc_google_apis.bundle
         service_directory_registration = (
-          var.psc_google_apis.service_directory_registration
+          local._psc_service_directory_registration
         )
       }
     }

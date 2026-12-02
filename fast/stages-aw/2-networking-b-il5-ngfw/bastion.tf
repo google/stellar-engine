@@ -12,11 +12,34 @@
 # See the License for the specific language governing permissions and
 # limitations under the License.
 
+# Omit status = "UP" so transient zonal dips do not flap the bastion zone and
+# ForceNew management-bastion.
+data "google_compute_zones" "bastion" {
+  region  = var.regions["primary"]
+  project = module.vdss-host-project.project_id
+
+  depends_on = [module.vdss-host-project]
+}
+
+locals {
+  _bastion_default_zone = "${var.regions["primary"]}-c"
+  _bastion_zones = try(
+    data.google_compute_zones.bastion.names,
+    []
+  )
+  _bastion_zone = try(
+    contains(local._bastion_zones, local._bastion_default_zone)
+    ? local._bastion_default_zone
+    : local._bastion_zones[0],
+    local._bastion_default_zone
+  )
+}
+
 # Google Compute Shielded VM Module
 module "bastion-vm" {
   source               = "../../../modules/compute-vm"
   project_id           = module.vdss-host-project.project_id
-  zone                 = "${var.regions["primary"]}-c"
+  zone                 = local._bastion_zone
   name                 = "management-bastion"
   confidential_compute = "SEV" # CIS Compliance Benchmark 4.11 - Must use compliant instance and image types
   shielded_config = {

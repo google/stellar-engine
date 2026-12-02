@@ -481,6 +481,123 @@ class TestStage2Networking(unittest.TestCase):
         self.assertIn("does not read this value today", readme)
         self.assertIn("0-bootstrap.auto.tfvars.json", readme)
 
+    def test_stage2_portability_and_lookups(self):
+        """Verify Stage 2 portability fixes across NGFW, PSC, and spokes."""
+        ngfw_tf = (_IL5_NET_DIR / "ngfw.tf").read_text(encoding="utf-8")
+        il5_vars = (_IL5_NET_DIR / "variables.tf").read_text(encoding="utf-8")
+        self.assertNotIn("vmseries-flex-byol-1120", ngfw_tf)
+        self.assertIn('filter = join(" AND ", compact([', ngfw_tf)
+        self.assertIn(
+            "var.vmseries_image_name != null ?"
+            ' "name=${var.vmseries_image_name}" : null,',
+            ngfw_tf,
+        )
+        self.assertIn(
+            "var.vmseries_image != null ?"
+            ' "family=${var.vmseries_image}" : null,',
+            ngfw_tf,
+        )
+        self.assertIn(
+            "var.vmseries_image_name != null || var.vmseries_image != null",
+            ngfw_tf,
+        )
+        self.assertIn('variable "vmseries_image_name"', il5_vars)
+        self.assertIn('default  = "vmseries-flex-byol-1120"', il5_vars)
+        self.assertEqual(
+            il5_vars.count('"^[a-z0-9](?:[a-z0-9-]*[a-z0-9])?$"'), 2
+        )
+
+        bastion_tf = (_IL5_NET_DIR / "bastion.tf").read_text(encoding="utf-8")
+        bastion_zones_match = re.search(
+            r'data "google_compute_zones" "bastion" \{.*?\n\}',
+            bastion_tf,
+            re.DOTALL,
+        )
+        self.assertIsNotNone(bastion_zones_match)
+        self.assertNotRegex(bastion_zones_match.group(0), r"(?m)^\s*status\s*=")
+        self.assertIn("data.google_compute_zones.bastion.names", bastion_tf)
+        self.assertIn("zone                 = local._bastion_zone", bastion_tf)
+
+        psc_2a = (_FEDRAMP_NET_DIR / "psc-google-apis.tf").read_text(
+            encoding="utf-8"
+        )
+        egress_2a = (_FEDRAMP_NET_DIR / "egress.tf").read_text(encoding="utf-8")
+        self.assertIn("_psc_service_directory_registration = {", psc_2a)
+        self.assertIn("var.regions.primary", psc_2a)
+        self.assertEqual(
+            psc_2a.count("local._psc_service_directory_registration"), 2
+        )
+        self.assertIn("local._psc_service_directory_registration", egress_2a)
+        self.assertNotIn(
+            "var.psc_google_apis.service_directory_registration\n", psc_2a
+        )
+        self.assertNotIn(
+            "var.psc_google_apis.service_directory_registration\n", egress_2a
+        )
+
+        for stage_dir in (_FEDRAMP_NET_DIR, _IL5_NET_DIR):
+            with self.subTest(stage=stage_dir.name):
+                branch_tf = (stage_dir / "branch-net-envs.tf").read_text(
+                    encoding="utf-8"
+                )
+                self.assertIn("local._spoke_dns_admins[each.key]", branch_tf)
+                self.assertIn(
+                    'local.service_accounts["gke-${local._spoke_sa_env[k]}"]',
+                    branch_tf,
+                )
+                self.assertIn(
+                    "lookup(var.proxy_subnets, lower(each.key), null)",
+                    branch_tf,
+                )
+                self.assertIn("lower(v.env) == lower(k)", branch_tf)
+
+                outputs_tf = (stage_dir / "outputs.tf").read_text(
+                    encoding="utf-8"
+                )
+                self.assertIn("shared_subnet = try(", outputs_tf)
+                self.assertIn(
+                    "s.name if s.tenant != null && s.region =="
+                    " var.regions.primary",
+                    outputs_tf,
+                )
+
+        outputs_2b = (_IL5_NET_DIR / "outputs.tf").read_text(encoding="utf-8")
+        self.assertIn(
+            "prod-landing = module.vdss-host-project.number", outputs_2b
+        )
+        self.assertIn(
+            "for k, v in module.env-spoke-projects : lower(k) => v.number",
+            outputs_2b,
+        )
+
+    def test_il5_authcodes_depends_on_ngfw_template_and_iam_deny(self):
+        """Verify authcodes orders before ngfw_template and IAM deny."""
+        ngfw_tf = (_IL5_NET_DIR / "ngfw.tf").read_text(encoding="utf-8")
+        iam_deny_tf = (_IL5_NET_DIR / "iam-deny.tf").read_text(encoding="utf-8")
+        template_match = re.search(
+            r'resource "google_compute_region_instance_template" '
+            r'"ngfw_template" \{.*?\n\}',
+            ngfw_tf,
+            re.DOTALL,
+        )
+        self.assertIsNotNone(template_match)
+        self.assertRegex(
+            template_match.group(0),
+            r"depends_on\s*=\s*\[[^\]]*"
+            r"google_storage_bucket_object\.authcodes",
+        )
+        deny_match = re.search(
+            r'module "vdss-host-project-iam-deny" \{.*?\n\}',
+            iam_deny_tf,
+            re.DOTALL,
+        )
+        self.assertIsNotNone(deny_match)
+        self.assertRegex(
+            deny_match.group(0),
+            r"depends_on\s*=\s*\[[^\]]*"
+            r"google_storage_bucket_object\.authcodes",
+        )
+
 
 if __name__ == "__main__":
     unittest.main()

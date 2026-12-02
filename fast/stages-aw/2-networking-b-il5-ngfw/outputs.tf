@@ -25,9 +25,15 @@ locals {
     folder = v
     vpc    = module.env-spoke-vpc[name].id
     region = var.regions.primary
-    shared_subnet = module.env-spoke-vpc[name].subnet_self_links[
-      "${var.regions.primary}/${[for s in try(var.subnets[lower(name)], []) : s.name if s.tenant != null][0]}"
-    ]
+    shared_subnet = try(
+      module.env-spoke-vpc[name].subnet_self_links[
+        "${var.regions.primary}/${[
+          for s in try(var.subnets[lower(name)], []) :
+          s.name if s.tenant != null && s.region == var.regions.primary
+        ][0]}"
+      ],
+      null
+    )
     host_project = module.env-spoke-projects[name].project_id
     proxy_only   = module.env-spoke-vpc[name].subnets_proxy_only[lower("${var.regions.primary}/proxy-${var.regions.primary}")].self_link
   } }
@@ -39,9 +45,10 @@ locals {
   host_project_ids = {
     for k, v in module.env-spoke-projects : lower(k) => v.id
   }
-  host_project_numbers = {
-    prod-landing = module.vdss-host-project.number
-  }
+  host_project_numbers = merge(
+    { prod-landing = module.vdss-host-project.number },
+    { for k, v in module.env-spoke-projects : lower(k) => v.number }
+  )
   ncc_spokes_output = {
     router_appliances = {
       for k, v in google_network_connectivity_spoke.router_appliances : k => v.id
