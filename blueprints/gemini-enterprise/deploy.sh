@@ -231,7 +231,7 @@ configure_data_stores() {
     # Expects GCS_LIST and BQ_LIST to be defined arrays in the calling scope
     
     # Clear existing import config to prevent duplicate import blocks on replay
-    > gemini-stage-0/import.tf
+    : > gemini-stage-0/import.tf
 
     while true; do
         echo ""
@@ -2200,7 +2200,8 @@ configure_stage_0() {
     local ACCESS_TOKEN
     if ACCESS_TOKEN=$(gcloud auth print-access-token 2>/dev/null); then
         local CACHE_CONFIG_URL="https://us-central1-aiplatform.googleapis.com/v1/projects/${PROJECT_ID}/cacheConfig"
-        local CACHE_PAYLOAD=$(jq -n --arg pid "$PROJECT_ID" '{name: "projects/\($pid)/cacheConfig", disableCache: true}')
+        local CACHE_PAYLOAD
+        CACHE_PAYLOAD=$(jq -n --arg pid "$PROJECT_ID" '{name: "projects/\($pid)/cacheConfig", disableCache: true}')
         
         local CACHE_RESPONSE
         CACHE_RESPONSE=$(curl -s -w "\n%{http_code}" -X PATCH \
@@ -2210,7 +2211,8 @@ configure_stage_0() {
             "${CACHE_CONFIG_URL}" \
             <<<"$(curl_auth_config "${ACCESS_TOKEN}")")
             
-        local CACHE_HTTP_CODE=$(echo "$CACHE_RESPONSE" | tail -n 1)
+        local CACHE_HTTP_CODE
+        CACHE_HTTP_CODE=$(echo "$CACHE_RESPONSE" | tail -n 1)
         if [[ "$CACHE_HTTP_CODE" == "200" || "$CACHE_HTTP_CODE" == "204" ]]; then
             echo -e "${GREEN}Successfully disabled Implicit Model Data Caching.${NC}"
         else
@@ -2578,7 +2580,7 @@ configure_stage_0() {
 
     # Extract keys of data stores for linking in apps
     GCS_KEYS=()
-    if [[ -n "$GCS_LIST" ]]; then
+    if [[ ${#GCS_LIST[@]} -gt 0 ]]; then
         for ds in "${GCS_LIST[@]}"; do
             key=$(echo "$ds" | cut -d'=' -f1 | xargs)
             [[ -n "$key" ]] && GCS_KEYS+=("$key")
@@ -2586,7 +2588,7 @@ configure_stage_0() {
     fi
 
     BQ_KEYS=()
-    if [[ -n "$BQ_LIST" ]]; then
+    if [[ ${#BQ_LIST[@]} -gt 0 ]]; then
         for ds in "${BQ_LIST[@]}"; do
             key=$(echo "$ds" | cut -d'=' -f1 | xargs)
             [[ -n "$key" ]] && BQ_KEYS+=("$key")
@@ -3090,7 +3092,9 @@ ensure_gem4gov_installed() {
         if [[ -d "gem4gov-cli" ]]; then
             echo "Installing gem4gov CLI..."
             pip3 install -e gem4gov-cli
-            export PATH="$PATH:$(python3 -m site --user-base)/bin"
+            local user_base
+            user_base="$(python3 -m site --user-base)"
+            export PATH="$PATH:${user_base}/bin"
         else
             echo -e "${RED}gem4gov-cli directory not found.${NC}"
             return 1
@@ -3448,7 +3452,7 @@ import_documents_helper() {
         # BQ_DS_MAP gives us dataset.table directly in SELECTED_SOURCE variable
         # Use tr to remove any lingering carriage returns from jq parsing
         CLEAN_SOURCE=$(echo "$SELECTED_SOURCE" | tr -d '\r\n ')
-        SOURCE_PARTS=(${CLEAN_SOURCE//./ })
+        IFS='.' read -r -a SOURCE_PARTS <<< "$CLEAN_SOURCE"
         DATASET=${SOURCE_PARTS[0]}
         TABLE=${SOURCE_PARTS[1]}
         
@@ -3966,13 +3970,17 @@ deploy_analytics_dashboard() {
     hydrate_from_state
     
     # Try to read from state
-    local state_project_id=$(echo "$STATE_CONTENT" | jq -r '.outputs.main_project_id.value // empty')
-    local state_dataset_id=$(echo "$STATE_CONTENT" | jq -r '.outputs.analytics_dataset_id.value // empty')
-    local state_sa_email=$(echo "$STATE_CONTENT" | jq -r '.outputs.analytics_sa_email.value // empty')
+    local state_project_id
+    state_project_id=$(echo "$STATE_CONTENT" | jq -r '.outputs.main_project_id.value // empty')
+    local state_dataset_id
+    state_dataset_id=$(echo "$STATE_CONTENT" | jq -r '.outputs.analytics_dataset_id.value // empty')
+    local state_sa_email
+    state_sa_email=$(echo "$STATE_CONTENT" | jq -r '.outputs.analytics_sa_email.value // empty')
     local state_build_sa_email state_build_bucket_name state_region
     state_build_sa_email=$(echo "$STATE_CONTENT" | jq -r '.outputs.analytics_build_sa_email.value // empty')
     state_build_bucket_name=$(echo "$STATE_CONTENT" | jq -r '.outputs.analytics_build_bucket_name.value // empty')
-    local state_repo_name=$(echo "$STATE_CONTENT" | jq -r '.outputs.analytics_repo_name.value // empty')
+    local state_repo_name
+    state_repo_name=$(echo "$STATE_CONTENT" | jq -r '.outputs.analytics_repo_name.value // empty')
     state_region=$(echo "$STATE_CONTENT" | jq -r '.outputs.region.value // empty')
     
     # Fallback or prompt
@@ -3998,14 +4006,16 @@ deploy_analytics_dashboard() {
 
     
     # Substitute in app.py using env vars
-    local script_dir="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
+    local script_dir
+    script_dir="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
     
     # Determine Region for AR and Cloud Run
     local region="${state_region:-${REGION:-us-central1}}"
     
     # Fallback for repo name if not in state
     if [[ -z "$state_repo_name" ]]; then
-        local prefix=$(echo "$STATE_CONTENT" | jq -r '.outputs.prefix.value // empty')
+        local prefix
+        prefix=$(echo "$STATE_CONTENT" | jq -r '.outputs.prefix.value // empty')
         if [[ -n "$prefix" ]]; then
             state_repo_name="${prefix}-gemini-analytics"
         else
@@ -4095,9 +4105,12 @@ connect_analytics_dashboard() {
     # Hydrate state
     hydrate_from_state
     
-    local state_project_id=$(echo "$STATE_CONTENT" | jq -r '.outputs.main_project_id.value // empty')
-    local prefix=$(echo "$STATE_CONTENT" | jq -r '.outputs.prefix.value // empty')
-    local region=$(echo "$STATE_CONTENT" | jq -r '.outputs.region.value // empty')
+    local state_project_id
+    state_project_id=$(echo "$STATE_CONTENT" | jq -r '.outputs.main_project_id.value // empty')
+    local prefix
+    prefix=$(echo "$STATE_CONTENT" | jq -r '.outputs.prefix.value // empty')
+    local region
+    region=$(echo "$STATE_CONTENT" | jq -r '.outputs.region.value // empty')
     
     if [[ -z "$state_project_id" || -z "$prefix" || -z "$region" ]]; then
         echo -e "${RED}Error: Could not determine project details from state.${NC}"

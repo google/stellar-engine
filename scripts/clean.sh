@@ -36,13 +36,10 @@ else
 fi
 
 # Parse arguments (overrides config.env)
-CLEAN_ORG_LEVEL=false
 for arg in "$@"; do
   case $arg in
     --org)
-      CLEAN_ORG_LEVEL=true
-      shift
-      ;;
+      shift ;; # Legacy no-op flag retained for compatibility; org cleanup always runs.
     --prefix=*)
       PREFIX="${arg#*=}"
       shift
