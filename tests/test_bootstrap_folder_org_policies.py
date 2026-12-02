@@ -150,7 +150,7 @@ class TestBootstrapFolderOrgPolicies(unittest.TestCase):
         self.assertRegex(
             self.text,
             r"aw_managed_policies\s*=\s*\(\s*"
-            r'var\.assured_workloads\.regime\s*==\s*'
+            r"var\.assured_workloads\.regime\s*==\s*"
             r'"COMPLIANCE_REGIME_UNSPECIFIED"\s*'
             r"\?\s*\[\s*\]\s*:\s*yamldecode\(file\(\s*"
             r"fileexists\(local\._aw_regime_file\)\s*"
