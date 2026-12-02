@@ -40,6 +40,32 @@ class TestBlueprintAndModuleValidations(unittest.TestCase):
         self.assertIn('service            = "sqladmin.googleapis.com"', pg_tf)
         self.assertIn("google_project_service.sqladmin", pg_tf)
 
+    def test_il5_blueprints_omit_container_scanning_by_default(self):
+        """Ensure IL5 blueprints gate containerscanning behind opt-in vars."""
+        img_vars = (
+            REPO_ROOT / "blueprints/il5/image-factory/variables.tf"
+        ).read_text(encoding="utf-8")
+        self.assertIn('variable "enable_container_scanning"', img_vars)
+        img_main = (
+            REPO_ROOT / "blueprints/il5/image-factory/main.tf"
+        ).read_text(encoding="utf-8")
+        self.assertIn("var.enable_container_scanning", img_main)
+        self.assertIn("oslogin.googleapis.com", img_main)
+        self.assertIn(
+            "enable_vulnerability_scanning = var.enable_container_scanning",
+            img_main,
+        )
+
+        ar_vars = (
+            REPO_ROOT / "blueprints/il5/artifact-registry/variables.tf"
+        ).read_text(encoding="utf-8")
+        self.assertIn('variable "enable_container_scanning"', ar_vars)
+        ar_main = (
+            REPO_ROOT / "blueprints/il5/artifact-registry/main.tf"
+        ).read_text(encoding="utf-8")
+        self.assertIn("var.enable_container_scanning", ar_main)
+        self.assertIn("for_each           = local.required_apis", ar_main)
+
     def test_modules_enforce_30_char_id_preconditions(self):
         """Ensure project and iam-service-account enforce 30-char IDs (#228)."""
         proj_tf = (REPO_ROOT / "modules/project/main.tf").read_text(

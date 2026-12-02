@@ -93,6 +93,32 @@ run "plan_required_vpc_network_name" {
     condition     = google_artifact_registry_repository.docker_repos_developer["app-a"].kms_key_name == "projects/test-core-project/locations/us-east4/keyRings/test-kr/cryptoKeys/test-key"
     error_message = "Expected developer repository to use CMEK."
   }
+
+  assert {
+    condition = (
+      toset(keys(google_project_service.api))
+      == toset(["artifactregistry.googleapis.com"])
+    )
+    error_message = "Expected only artifactregistry.googleapis.com enabled by default."
+  }
+}
+
+run "plan_enable_container_scanning" {
+  command = plan
+
+  variables {
+    enable_container_scanning = true
+  }
+
+  assert {
+    condition = (
+      toset(keys(google_project_service.api)) == toset([
+        "artifactregistry.googleapis.com",
+        "containerscanning.googleapis.com",
+      ])
+    )
+    error_message = "Expected opt-in enable_container_scanning to enable containerscanning.googleapis.com."
+  }
 }
 
 run "reject_empty_vpc_network_name" {
