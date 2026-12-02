@@ -120,6 +120,7 @@ The bootstrap checklist includes these roles:
 - `roles/iam.serviceAccountAdmin`
 - `roles/iam.serviceAccountTokenCreator`
 - `roles/resourcemanager.tagAdmin`
+- `roles/resourcemanager.tagUser`
 
 A shared billing account whose IAM you cannot change still works with Stage 0.
 
@@ -158,6 +159,13 @@ runs and CI/CD triggers succeed (see
     `roles/cloudasset.viewer` to `<prefix>-security-0` (or disable
     `vpc_sc.resource_discovery.enabled` when `vpc_sc.perimeter_default` is
     unset).
+  - If enabling `iam_deny_guardrails` with shared organization-parented tags,
+    grant `roles/resourcemanager.tagUser` on the organization (or directly on
+    the shared `tagValues/<id>` resources) plus `roles/iam.denyAdmin` at the
+    organization scope to `<prefix>-prod-bootstrap-0` (and
+    `roles/iam.denyReviewer` to `<prefix>-prod-bootstrap-0r`), because
+    folder-scoped `roles/resourcemanager.tagUser` cannot bind an
+    organization-parented tag value.
 - On the Assured Workloads root folder (`folders/<folder_id>`) when
   `deploy_org_resources.custom_roles` is also `false`:
   - `roles/iam.securityReviewer` to `<prefix>-prod-bootstrap-0r` (and

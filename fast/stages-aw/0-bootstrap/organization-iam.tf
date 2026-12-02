@@ -105,6 +105,7 @@ locals {
         "roles/resourcemanager.projectCreator",
         "roles/resourcemanager.projectMover",
         "roles/resourcemanager.tagAdmin",
+        "roles/resourcemanager.tagUser",
         "roles/assuredworkloads.admin"
       ]
       additive = concat(
@@ -181,7 +182,8 @@ locals {
         "roles/resourcemanager.folderAdmin",
         "roles/resourcemanager.organizationAdmin",
         "roles/resourcemanager.projectCreator",
-        "roles/resourcemanager.tagAdmin"
+        "roles/resourcemanager.tagAdmin",
+        "roles/resourcemanager.tagUser"
       ]
       # TODO: align additive roles with the README
       additive = concat(
