@@ -40,13 +40,14 @@ _AW_MANAGED_POLICIES = (
     "iam.disableServiceAccountKeyCreation",
     "storage.publicAccessPrevention",
 )
+_AW_OS_LOGIN_POLICIES = tuple(
+    sorted(_AW_MANAGED_POLICIES + ("compute.requireOsLogin",))
+)
 _AW_REGIME_EXPECTED = {
     "_default": _AW_MANAGED_POLICIES,
-    "fedramp_high": tuple(sorted(_AW_MANAGED_POLICIES + ("compute.requireOsLogin",))),
-    "fedramp_moderate": tuple(
-        sorted(_AW_MANAGED_POLICIES + ("compute.requireOsLogin",))
-    ),
-    "il2": tuple(sorted(_AW_MANAGED_POLICIES + ("compute.requireOsLogin",))),
+    "fedramp_high": _AW_OS_LOGIN_POLICIES,
+    "fedramp_moderate": _AW_OS_LOGIN_POLICIES,
+    "il2": _AW_OS_LOGIN_POLICIES,
     "il4": _AW_MANAGED_POLICIES,
     "il5": _AW_MANAGED_POLICIES,
 }
@@ -142,12 +143,15 @@ class TestBootstrapFolderOrgPolicies(unittest.TestCase):
     def test_aw_managed_policies_protect_enclave_baseline_constraints(self):
         self.assertRegex(
             self.text,
-            r'_aw_regime_file\s*=\s*"\$\{path\.module\}/data/assured-workloads/\$\{lower\(var\.assured_workloads\.regime\)\}\.yaml"',
+            r'_aw_regime_file\s*=\s*"\$\{path\.module\}/'
+            r"data/assured-workloads/"
+            r'\$\{lower\(var\.assured_workloads\.regime\)\}\.yaml"',
         )
         self.assertRegex(
             self.text,
             r"aw_managed_policies\s*=\s*\(\s*"
-            r'var\.assured_workloads\.regime\s*==\s*"COMPLIANCE_REGIME_UNSPECIFIED"\s*'
+            r'var\.assured_workloads\.regime\s*==\s*'
+            r'"COMPLIANCE_REGIME_UNSPECIFIED"\s*'
             r"\?\s*\[\s*\]\s*:\s*yamldecode\(file\(\s*"
             r"fileexists\(local\._aw_regime_file\)\s*"
             r"\?\s*local\._aw_regime_file\s*"
@@ -158,11 +162,8 @@ class TestBootstrapFolderOrgPolicies(unittest.TestCase):
         self.assertEqual(found_files, set(_AW_REGIME_EXPECTED))
         for regime, expected in _AW_REGIME_EXPECTED.items():
             with self.subTest(regime=regime):
-                data = yaml.safe_load(
-                    (_AW_POLICIES_DIR / f"{regime}.yaml").read_text(
-                        encoding="utf-8"
-                    )
-                )
+                path = _AW_POLICIES_DIR / f"{regime}.yaml"
+                data = yaml.safe_load(path.read_text(encoding="utf-8"))
                 self.assertIsInstance(data, dict)
                 constraints = data.get("managed_policies")
                 self.assertIsInstance(constraints, list)
@@ -180,7 +181,7 @@ class TestBootstrapFolderOrgPolicies(unittest.TestCase):
         )
         self.assertIsNotNone(match)
         section = match.group(0)
-        for constraint in _AW_MANAGED_POLICIES + ("compute.requireOsLogin",):
+        for constraint in _AW_OS_LOGIN_POLICIES:
             with self.subTest(constraint=constraint):
                 self.assertIn(f"`{constraint}`", section)
         self.assertIn("Do not import those", section)
@@ -193,9 +194,7 @@ class TestBootstrapFolderOrgPolicies(unittest.TestCase):
         )
         self.assertEqual(imported, ["storage.uniformBucketLevelAccess"])
         for constraint in imported:
-            self.assertNotIn(
-                constraint, _AW_MANAGED_POLICIES + ("compute.requireOsLogin",)
-            )
+            self.assertNotIn(constraint, _AW_OS_LOGIN_POLICIES)
 
     def test_root_folder_config_omits_scalar_context_condition_vars(self):
         self.assertNotIn("condition_vars", self.root_folder)
