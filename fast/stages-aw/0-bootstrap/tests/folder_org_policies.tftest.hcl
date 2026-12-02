@@ -207,6 +207,45 @@ run "fedramp_high_folder_mode_excludes_require_os_login" {
   }
 }
 
+run "fedramp_moderate_folder_mode_excludes_require_os_login" {
+  command = plan
+
+  providers = {
+    google      = google
+    google-beta = google-beta
+    local       = local
+    null        = null
+    time        = time
+  }
+
+  variables {
+    assured_workloads = {
+      regime   = "FEDRAMP_MODERATE"
+      location = "us-east4"
+    }
+  }
+
+  assert {
+    condition     = length(local.aw_managed_policies) == 13
+    error_message = "FedRAMP Moderate must populate all 13 AW-managed baseline policies (including compute.requireOsLogin)."
+  }
+
+  assert {
+    condition     = contains(local.aw_managed_policies, "compute.requireOsLogin")
+    error_message = "FedRAMP Moderate must include compute.requireOsLogin in local.aw_managed_policies."
+  }
+
+  assert {
+    condition     = !contains(keys(local._root_folder_org_policies), "compute.requireOsLogin")
+    error_message = "FedRAMP Moderate folder mode must exclude compute.requireOsLogin."
+  }
+
+  assert {
+    condition     = contains(keys(local._root_folder_org_policies), "storage.uniformBucketLevelAccess")
+    error_message = "FedRAMP Moderate folder mode must keep non-AW-managed folder policies."
+  }
+}
+
 run "unspecified_regime_folder_mode_keeps_baseline_policies" {
   command = plan
 

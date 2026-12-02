@@ -23,6 +23,7 @@ import yaml
 _REPO_ROOT = pathlib.Path(__file__).resolve().parents[1]
 _BOOTSTRAP_DIR = _REPO_ROOT / "fast/stages-aw/0-bootstrap"
 _ORG_TF = _BOOTSTRAP_DIR / "organization.tf"
+_AW_POLICIES_DIR = _BOOTSTRAP_DIR / "data/assured-workloads"
 _UPGRADING_MD = _REPO_ROOT / "UPGRADING-7.md"
 _PLACEHOLDER_RE = re.compile(r"\$\{[^}]+\}")
 _AW_MANAGED_POLICIES = (
@@ -39,7 +40,16 @@ _AW_MANAGED_POLICIES = (
     "iam.disableServiceAccountKeyCreation",
     "storage.publicAccessPrevention",
 )
-_AW_OS_LOGIN_REGIMES = ("FEDRAMP_MODERATE", "FEDRAMP_HIGH", "IL2")
+_AW_REGIME_EXPECTED = {
+    "_default": _AW_MANAGED_POLICIES,
+    "fedramp_high": tuple(sorted(_AW_MANAGED_POLICIES + ("compute.requireOsLogin",))),
+    "fedramp_moderate": tuple(
+        sorted(_AW_MANAGED_POLICIES + ("compute.requireOsLogin",))
+    ),
+    "il2": tuple(sorted(_AW_MANAGED_POLICIES + ("compute.requireOsLogin",))),
+    "il4": _AW_MANAGED_POLICIES,
+    "il5": _AW_MANAGED_POLICIES,
+}
 
 
 def _block(text, header):
@@ -130,21 +140,34 @@ class TestBootstrapFolderOrgPolicies(unittest.TestCase):
         self.assertNotIn("factories_config", self.root_folder)
 
     def test_aw_managed_policies_protect_enclave_baseline_constraints(self):
-        aw_block = re.search(
+        self.assertRegex(
+            self.text,
+            r'_aw_regime_file\s*=\s*"\$\{path\.module\}/data/assured-workloads/\$\{lower\(var\.assured_workloads\.regime\)\}\.yaml"',
+        )
+        self.assertRegex(
+            self.text,
             r"aw_managed_policies\s*=\s*\(\s*"
             r'var\.assured_workloads\.regime\s*==\s*"COMPLIANCE_REGIME_UNSPECIFIED"\s*'
-            r"\?\s*\[\s*\]\s*:\s*concat\(\s*\[([\s\S]*?)\],\s*"
-            r"contains\(\[([\s\S]*?)\],\s*var\.assured_workloads\.regime\)\s*"
-            r'\?\s*\["compute\.requireOsLogin"\]\s*:\s*\[\s*\]\s*'
-            r"\)\s*\)",
-            self.text,
+            r"\?\s*\[\s*\]\s*:\s*yamldecode\(file\(\s*"
+            r"fileexists\(local\._aw_regime_file\)\s*"
+            r"\?\s*local\._aw_regime_file\s*"
+            r':\s*"\$\{path\.module\}/data/assured-workloads/_default\.yaml"\s*'
+            r"\)\)\.managed_policies\s*\)",
         )
-        self.assertIsNotNone(aw_block)
-        constraints = re.findall(r'"([^"]+)"', aw_block.group(1))
-        self.assertEqual(constraints, sorted(_AW_MANAGED_POLICIES))
-        self.assertEqual(len(constraints), 12)
-        os_login_regimes = tuple(re.findall(r'"([^"]+)"', aw_block.group(2)))
-        self.assertEqual(os_login_regimes, _AW_OS_LOGIN_REGIMES)
+        found_files = {p.stem for p in _AW_POLICIES_DIR.glob("*.yaml")}
+        self.assertEqual(found_files, set(_AW_REGIME_EXPECTED))
+        for regime, expected in _AW_REGIME_EXPECTED.items():
+            with self.subTest(regime=regime):
+                data = yaml.safe_load(
+                    (_AW_POLICIES_DIR / f"{regime}.yaml").read_text(
+                        encoding="utf-8"
+                    )
+                )
+                self.assertIsInstance(data, dict)
+                constraints = data.get("managed_policies")
+                self.assertIsInstance(constraints, list)
+                self.assertEqual(constraints, sorted(constraints))
+                self.assertEqual(tuple(constraints), expected)
 
     def test_upgrading_guide_excludes_aw_managed_policies_from_imports(self):
         upgrading = _UPGRADING_MD.read_text(encoding="utf-8")
