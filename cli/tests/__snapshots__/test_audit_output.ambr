@@ -1,0 +1,831 @@
+# serializer version: 1
+# name: test_json_report_snapshot
+  dict({
+    'collectors': dict({
+      'assured-workloads': dict({
+        'data': dict({
+          'workloads': list([
+            dict({
+              'compliance_regime': 'IL5',
+              'compliance_status': dict({
+                'activeViolationCount': 2,
+              }),
+              'compliant_but_disallowed_services': list([
+              ]),
+              'display_name': 'tenant workload',
+              'kms_settings': True,
+              'location': 'us',
+              'name': 'organizations/123456789012/locations/us/workloads/wl-1',
+              'partner': '',
+              'resource_monitoring_enabled': False,
+              'resource_settings': list([
+              ]),
+              'resources': list([
+                dict({
+                  'resource_id': '100',
+                  'resource_type': 'CONSUMER_FOLDER',
+                }),
+              ]),
+              'updates': list([
+                dict({
+                  'constraint': 'constraints/gcp.restrictServiceUsage',
+                  'create_time': '2026-11-02T00:00:00Z',
+                  'name': 'organizations/123456789012/locations/us/workloads/wl-1/updates/u1',
+                  'resource': 'folders/100',
+                  'state': 'AVAILABLE',
+                }),
+                dict({
+                  'constraint': '',
+                  'create_time': '',
+                  'name': 'organizations/123456789012/locations/us/workloads/wl-1/updates/u0',
+                  'resource': '',
+                  'state': 'APPLIED',
+                }),
+              ]),
+              'violation_counts': dict({
+                'RESOLVED': 1,
+                'UNRESOLVED': 2,
+              }),
+              'violation_notifications_enabled': False,
+              'violations': list([
+                dict({
+                  'acknowledged': False,
+                  'begin_time': '2026-11-01T00:00:00Z',
+                  'category': 'ORG_POLICY',
+                  'constraint': '',
+                  'name': 'organizations/123456789012/locations/us/workloads/wl-1/violations/v1',
+                  'non_compliant_org_policy': 'folders/200/policies/gcp.restrictServiceUsage',
+                  'parent_violation': '',
+                  'resource_name': '',
+                  'resource_type': '',
+                  'state': 'UNRESOLVED',
+                  'violation_type': '',
+                }),
+                dict({
+                  'acknowledged': True,
+                  'begin_time': '',
+                  'category': 'ORG_POLICY',
+                  'constraint': '',
+                  'name': 'organizations/123456789012/locations/us/workloads/wl-1/violations/v2',
+                  'non_compliant_org_policy': 'folders/200/policies/gcp.restrictServiceUsage',
+                  'parent_violation': '',
+                  'resource_name': '',
+                  'resource_type': '',
+                  'state': 'UNRESOLVED',
+                  'violation_type': '',
+                }),
+                dict({
+                  'acknowledged': False,
+                  'begin_time': '',
+                  'category': 'RESOURCE',
+                  'constraint': '',
+                  'name': 'organizations/123456789012/locations/us/workloads/wl-1/violations/v3',
+                  'non_compliant_org_policy': '',
+                  'parent_violation': '',
+                  'resource_name': '',
+                  'resource_type': '',
+                  'state': 'RESOLVED',
+                  'violation_type': '',
+                }),
+              ]),
+            }),
+          ]),
+        }),
+        'errors': list([
+        ]),
+        'notes': list([
+          'Queried Assured Workloads locations: us, us-east4; pass --aw-location to check other locations.',
+        ]),
+        'status': 'ok',
+        'warnings': list([
+        ]),
+      }),
+      'hierarchy': dict({
+        'data': dict({
+          'folders': list([
+            dict({
+              'depth': 0,
+              'display_name': 'organizations/123456789012',
+              'name': 'organizations/123456789012',
+              'parent': '',
+            }),
+            dict({
+              'depth': 1,
+              'display_name': 'tenants',
+              'name': 'folders/100',
+              'parent': 'organizations/123456789012',
+            }),
+            dict({
+              'depth': 2,
+              'display_name': 'tenant-a',
+              'name': 'folders/200',
+              'parent': 'folders/100',
+            }),
+          ]),
+          'projects': list([
+            dict({
+              'explicit': True,
+              'number': '3000',
+              'parent': 'organizations/123456789012',
+              'project_id': 'platform-iac',
+            }),
+            dict({
+              'explicit': False,
+              'number': '3001',
+              'parent': 'folders/200',
+              'project_id': 'tenant-a-prj',
+            }),
+          ]),
+          'roots': list([
+            'organizations/123456789012',
+          ]),
+        }),
+        'errors': list([
+        ]),
+        'notes': list([
+        ]),
+        'status': 'ok',
+        'warnings': list([
+        ]),
+      }),
+      'iam-deny': dict({
+        'data': dict({
+          'admin_activity': dict({
+            'actors': list([
+              dict({
+                'changes': 1,
+                'principal': 'user-0d8b3da1ccc8@example.com',
+                'service': 'logging.googleapis.com',
+              }),
+              dict({
+                'changes': 2,
+                'principal': 'user-3f589d4905a2@example.com',
+                'service': 'logging.googleapis.com',
+              }),
+              dict({
+                'changes': 1,
+                'principal': 'deployer@platform-iac.iam.gserviceaccount.com',
+                'service': 'pubsub.googleapis.com',
+              }),
+            ]),
+            'entries': 4,
+            'views': list([
+              'projects/platform-iac/locations/us-east4/buckets/_Required/views/_AllLogs',
+            ]),
+          }),
+          'attachment_points': list([
+            dict({
+              'attachment_point': 'organizations/123456789012',
+              'policies': list([
+                dict({
+                  'display_name': 'Platform logging',
+                  'name': 'policies/cloudresourcemanager.googleapis.com%2Forganizations%2F123456789012/denypolicies/platform-logging',
+                  'rules': list([
+                    dict({
+                      'condition': "resource.matchTag('x', 'y')",
+                      'denied_permissions': 1,
+                      'denied_principals': list([
+                        'principalSet://goog/public:all',
+                      ]),
+                      'exception_principals': list([
+                        'principalSet://goog/group/admins@example.com',
+                        'principal://goog/subject/user-0d8b3da1ccc8@example.com',
+                      ]),
+                      'services': list([
+                        'logging.googleapis.com',
+                      ]),
+                    }),
+                  ]),
+                }),
+              ]),
+            }),
+            dict({
+              'attachment_point': 'folders/100',
+              'policies': list([
+                dict({
+                  'display_name': '',
+                  'name': 'policies/cloudresourcemanager.googleapis.com%2Ffolders%2F100/denypolicies/block-all',
+                  'rules': list([
+                    dict({
+                      'condition': '',
+                      'denied_permissions': 1,
+                      'denied_principals': list([
+                        'principalSet://goog/public:all',
+                      ]),
+                      'exception_principals': list([
+                      ]),
+                      'services': list([
+                        'secretmanager.googleapis.com',
+                      ]),
+                    }),
+                  ]),
+                }),
+              ]),
+            }),
+            dict({
+              'attachment_point': 'folders/200',
+              'policies': list([
+              ]),
+            }),
+            dict({
+              'attachment_point': 'projects/platform-iac',
+              'policies': list([
+              ]),
+            }),
+          ]),
+          'log_buckets': list([
+            dict({
+              'default_location': 'global',
+              'parent': 'organizations/123456789012',
+              'required_location': 'global',
+            }),
+            dict({
+              'default_location': 'us-east4',
+              'parent': 'projects/platform-iac',
+              'required_location': 'us-east4',
+            }),
+          ]),
+          'policy_count': 2,
+        }),
+        'errors': list([
+        ]),
+        'notes': list([
+          "user-3f589d4905a2@example.com made 2 logging.googleapis.com changes on platform-iac; not directly excepted on policies/cloudresourcemanager.googleapis.com%2Forganizations%2F123456789012/denypolicies/platform-logging (conditional: resource.matchTag('x', 'y')). Verify membership in principalSet://goog/group/admins@example.com.",
+        ]),
+        'status': 'ok',
+        'warnings': list([
+        ]),
+      }),
+      'inventory': dict({
+        'data': dict({
+          'projects': list([
+            dict({
+              'build_triggers': list([
+              ]),
+              'project_id': 'platform-iac',
+            }),
+            dict({
+              'build_triggers': list([
+                dict({
+                  'approval_required': False,
+                  'disabled': False,
+                  'filename': 'cloudbuild.yaml',
+                  'id': 't1',
+                  'location': 'global',
+                  'name': 'deploy',
+                  'repository': '',
+                  'service_account': '',
+                }),
+                dict({
+                  'approval_required': False,
+                  'disabled': False,
+                  'filename': '',
+                  'id': 't2',
+                  'location': 'global',
+                  'name': 'plan',
+                  'repository': '',
+                  'service_account': 'projects/tenant-a-prj/serviceAccounts/ci@tenant-a-prj.iam.gserviceaccount.com',
+                }),
+              ]),
+              'fleet_memberships': list([
+                dict({
+                  'cluster': '//container.googleapis.com/projects/tenant-a-prj/locations/us-east4/clusters/gke-1',
+                  'issuer': '',
+                  'name': 'projects/tenant-a-prj/locations/us-east4/memberships/gke-1',
+                  'state': 'READY',
+                }),
+              ]),
+              'project_id': 'tenant-a-prj',
+              'wif_pools': list([
+                dict({
+                  'disabled': False,
+                  'name': 'projects/3001/locations/global/workloadIdentityPools/ci',
+                  'providers': list([
+                    dict({
+                      'attribute_condition': '',
+                      'attribute_mapping': list([
+                        'google.subject',
+                      ]),
+                      'aws_account_id': '',
+                      'disabled': False,
+                      'issuer_uri': 'https://token.actions.githubusercontent.com',
+                      'kind': 'oidc',
+                      'name': 'projects/3001/locations/global/workloadIdentityPools/ci/providers/github',
+                      'state': 'ACTIVE',
+                    }),
+                    dict({
+                      'attribute_condition': "assertion.project_path == 'a/b'",
+                      'attribute_mapping': list([
+                      ]),
+                      'aws_account_id': '',
+                      'disabled': False,
+                      'issuer_uri': 'https://gitlab.example.com',
+                      'kind': 'oidc',
+                      'name': 'projects/3001/locations/global/workloadIdentityPools/ci/providers/gitlab',
+                      'state': 'ACTIVE',
+                    }),
+                  ]),
+                  'state': 'ACTIVE',
+                }),
+              ]),
+            }),
+          ]),
+        }),
+        'errors': list([
+        ]),
+        'notes': list([
+          'Queried Cloud Build trigger locations: global, us-east4; pass --build-location to check other regions.',
+        ]),
+        'status': 'ok',
+        'warnings': list([
+        ]),
+      }),
+      'org-policy': dict({
+        'data': dict({
+          'resources': list([
+            dict({
+              'effective': dict({
+                'gcp.resourceLocations': dict({
+                  'allow_all': False,
+                  'allowed_values': list([
+                  ]),
+                  'conditional': False,
+                  'denied_values': list([
+                  ]),
+                  'deny_all': False,
+                }),
+                'gcp.restrictNonCmekServices': dict({
+                  'allow_all': False,
+                  'allowed_values': list([
+                  ]),
+                  'conditional': False,
+                  'denied_values': list([
+                  ]),
+                  'deny_all': False,
+                }),
+                'gcp.restrictServiceUsage': dict({
+                  'allow_all': False,
+                  'allowed_values': list([
+                  ]),
+                  'conditional': False,
+                  'denied_values': list([
+                  ]),
+                  'deny_all': False,
+                }),
+              }),
+              'resource': 'organizations/123456789012',
+              'sets_own_restrict_service_usage': False,
+            }),
+            dict({
+              'effective': dict({
+                'gcp.resourceLocations': dict({
+                  'allow_all': False,
+                  'allowed_values': list([
+                    'in:us-locations',
+                  ]),
+                  'conditional': False,
+                  'denied_values': list([
+                  ]),
+                  'deny_all': False,
+                }),
+                'gcp.restrictNonCmekServices': dict({
+                  'allow_all': False,
+                  'allowed_values': list([
+                  ]),
+                  'conditional': False,
+                  'denied_values': list([
+                  ]),
+                  'deny_all': False,
+                }),
+                'gcp.restrictServiceUsage': dict({
+                  'allow_all': False,
+                  'allowed_values': list([
+                  ]),
+                  'conditional': False,
+                  'denied_values': list([
+                  ]),
+                  'deny_all': False,
+                }),
+              }),
+              'resource': 'folders/100',
+              'sets_own_restrict_service_usage': False,
+            }),
+            dict({
+              'effective': dict({
+                'gcp.resourceLocations': dict({
+                  'allow_all': False,
+                  'allowed_values': list([
+                  ]),
+                  'conditional': False,
+                  'denied_values': list([
+                  ]),
+                  'deny_all': False,
+                }),
+                'gcp.restrictNonCmekServices': dict({
+                  'allow_all': False,
+                  'allowed_values': list([
+                  ]),
+                  'conditional': False,
+                  'denied_values': list([
+                  ]),
+                  'deny_all': False,
+                }),
+                'gcp.restrictServiceUsage': dict({
+                  'allow_all': False,
+                  'allowed_values': list([
+                  ]),
+                  'conditional': False,
+                  'denied_values': list([
+                  ]),
+                  'deny_all': False,
+                }),
+              }),
+              'resource': 'folders/200',
+              'sets_own_restrict_service_usage': True,
+            }),
+            dict({
+              'effective': dict({
+                'gcp.resourceLocations': dict({
+                  'allow_all': False,
+                  'allowed_values': list([
+                  ]),
+                  'conditional': False,
+                  'denied_values': list([
+                  ]),
+                  'deny_all': False,
+                }),
+                'gcp.restrictNonCmekServices': dict({
+                  'allow_all': False,
+                  'allowed_values': list([
+                  ]),
+                  'conditional': False,
+                  'denied_values': list([
+                  ]),
+                  'deny_all': False,
+                }),
+                'gcp.restrictServiceUsage': dict({
+                  'allow_all': False,
+                  'allowed_values': list([
+                  ]),
+                  'conditional': False,
+                  'denied_values': list([
+                  ]),
+                  'deny_all': False,
+                }),
+              }),
+              'enabled_not_allowed': list([
+              ]),
+              'enabled_services': 2,
+              'resource': 'projects/platform-iac',
+              'sets_own_restrict_service_usage': False,
+            }),
+            dict({
+              'effective': dict({
+                'gcp.resourceLocations': dict({
+                  'allow_all': False,
+                  'allowed_values': list([
+                  ]),
+                  'conditional': False,
+                  'denied_values': list([
+                  ]),
+                  'deny_all': False,
+                }),
+                'gcp.restrictNonCmekServices': dict({
+                  'allow_all': False,
+                  'allowed_values': list([
+                  ]),
+                  'conditional': False,
+                  'denied_values': list([
+                  ]),
+                  'deny_all': False,
+                }),
+                'gcp.restrictServiceUsage': dict({
+                  'allow_all': False,
+                  'allowed_values': list([
+                    'cloudbuild.googleapis.com',
+                    'compute.googleapis.com',
+                    'gkehub.googleapis.com',
+                    'storage.googleapis.com',
+                  ]),
+                  'conditional': False,
+                  'denied_values': list([
+                  ]),
+                  'deny_all': False,
+                }),
+              }),
+              'enabled_not_allowed': list([
+                'bigquery.googleapis.com',
+              ]),
+              'enabled_services': 6,
+              'resource': 'projects/tenant-a-prj',
+              'sets_own_restrict_service_usage': False,
+            }),
+          ]),
+        }),
+        'errors': list([
+        ]),
+        'notes': list([
+        ]),
+        'status': 'ok',
+        'warnings': list([
+        ]),
+      }),
+      'vpc-sc': dict({
+        'data': dict({
+          'access_policies': list([
+            dict({
+              'name': 'accessPolicies/9',
+              'perimeters': list([
+                dict({
+                  'dry_run': dict({
+                    'access_levels': list([
+                    ]),
+                    'egress_policies': 0,
+                    'ingress_policies': 0,
+                    'resources': list([
+                      'projects/3001',
+                    ]),
+                    'restricted_services': list([
+                      'bigquery.googleapis.com',
+                      'storage.googleapis.com',
+                    ]),
+                    'vpc_accessible_services_allowed': list([
+                    ]),
+                    'vpc_accessible_services_restricted': False,
+                  }),
+                  'dry_run_diff': dict({
+                    'ingress_policies': dict({
+                      'added': list([
+                      ]),
+                      'dry_run': 0,
+                      'enforced': 1,
+                      'removed': list([
+                        dict({
+                          'ingressFrom': dict({
+                            'identityType': 'ANY_IDENTITY',
+                            'sources': list([
+                              dict({
+                                'accessLevel': '*',
+                              }),
+                            ]),
+                          }),
+                          'ingressTo': dict({
+                            'operations': list([
+                              dict({
+                                'serviceName': 'storage.googleapis.com',
+                              }),
+                            ]),
+                            'resources': list([
+                              '*',
+                            ]),
+                          }),
+                        }),
+                      ]),
+                    }),
+                    'restricted_services': dict({
+                      'added': list([
+                        'bigquery.googleapis.com',
+                      ]),
+                      'removed': list([
+                      ]),
+                    }),
+                  }),
+                  'enforced': dict({
+                    'access_levels': list([
+                    ]),
+                    'egress_policies': 0,
+                    'ingress_policies': 1,
+                    'resources': list([
+                      'projects/3001',
+                    ]),
+                    'restricted_services': list([
+                      'storage.googleapis.com',
+                    ]),
+                    'vpc_accessible_services_allowed': list([
+                    ]),
+                    'vpc_accessible_services_restricted': False,
+                  }),
+                  'name': 'accessPolicies/9/servicePerimeters/tenants',
+                  'perimeter_type': 'PERIMETER_TYPE_REGULAR',
+                  'title': 'tenants',
+                  'use_explicit_dry_run_spec': True,
+                }),
+              ]),
+              'scopes': list([
+              ]),
+              'title': 'org',
+            }),
+          ]),
+          'projects_outside_enforced_perimeters': list([
+            'platform-iac',
+          ]),
+          'violations': dict({
+            'entries': 3,
+            'groups': list([
+              dict({
+                'count': 1,
+                'dry_run': False,
+                'reason': 'RESOURCES_NOT_IN_SAME_SERVICE_PERIMETER',
+                'service': 'bigquery.googleapis.com',
+              }),
+              dict({
+                'count': 2,
+                'dry_run': True,
+                'reason': 'RESOURCES_NOT_IN_SAME_SERVICE_PERIMETER',
+                'service': 'bigquery.googleapis.com',
+              }),
+            ]),
+            'views': list([
+              'projects/platform-iac/locations/us-east4/buckets/_Default/views/_Default',
+            ]),
+          }),
+        }),
+        'errors': list([
+        ]),
+        'notes': list([
+        ]),
+        'status': 'ok',
+        'warnings': list([
+        ]),
+      }),
+    }),
+    'exit_code': 1,
+    'findings': list([
+      dict({
+        'collector': 'assured-workloads',
+        'message': '2 unresolved ORG_POLICY violations on folders/200/policies/gcp.restrictServiceUsage (1 unacknowledged).',
+        'remediation': 'Fix the parent org policy violation first, then acknowledge historical child violations; see docs/assured-workloads-operations.md.',
+        'resource': 'organizations/123456789012/locations/us/workloads/wl-1',
+        'rule': 'aw.violation.unresolved',
+        'severity': 'high',
+      }),
+      dict({
+        'collector': 'vpc-sc',
+        'message': 'The enforced ingress rule 1 allows any identity, any source, any resource.',
+        'remediation': 'Name the identities, sources, resources, and methods the rule needs; see https://cloud.google.com/vpc-service-controls/docs/ingress-egress-rules.',
+        'resource': 'accessPolicies/9/servicePerimeters/tenants',
+        'rule': 'vpc_sc.rule.wildcard',
+        'severity': 'high',
+      }),
+      dict({
+        'collector': 'assured-workloads',
+        'message': 'Assured Workloads suggests an update to constraints/gcp.restrictServiceUsage on folders/100.',
+        'remediation': 'Mirror the suggested policy in Terraform before applying the update; see docs/assured-workloads-operations.md.',
+        'resource': 'organizations/123456789012/locations/us/workloads/wl-1/updates/u1',
+        'rule': 'aw.update.available',
+        'severity': 'medium',
+      }),
+      dict({
+        'collector': 'org-policy',
+        'message': '1 enabled services are not allowed by the effective gcp.restrictServiceUsage policy: bigquery.googleapis.com.',
+        'remediation': 'Disable each service or add it to the allowlist; only services on the supported list are governed, see https://cloud.google.com/organization-policy/reference/services-that-support-restricting-service-usage. Pass --ignore-service for a service that the constraint does not govern.',
+        'resource': 'projects/tenant-a-prj',
+        'rule': 'org_policy.restrict_service_usage.enabled_not_allowed',
+        'severity': 'medium',
+      }),
+      dict({
+        'collector': 'vpc-sc',
+        'message': '1 project(s) are outside enforced VPC Service Controls perimeters: platform-iac.',
+        'remediation': 'Add each regulated project to an enforced service perimeter or confirm it is intentionally excluded.',
+        'resource': 'organizations/123456789012',
+        'rule': 'vpc_sc.project.outside_perimeter',
+        'severity': 'medium',
+      }),
+      dict({
+        'collector': 'vpc-sc',
+        'message': 'Enforced perimeters denied 1 requests in the last 7 days.',
+        'remediation': 'Review each denial and add a scoped ingress or egress rule only for legitimate traffic.',
+        'resource': 'projects/platform-iac/locations/us-east4/buckets/_Default/views/_Default',
+        'rule': 'vpc_sc.violations.enforced',
+        'severity': 'medium',
+      }),
+      dict({
+        'collector': 'inventory',
+        'message': 'The provider has no attribute condition, so every identity that the issuer signs tokens for can get a federated token.',
+        'remediation': 'Add an attribute condition that pins the repository, account, or subject; see https://cloud.google.com/iam/docs/workload-identity-federation#conditions.',
+        'resource': 'projects/3001/locations/global/workloadIdentityPools/ci/providers/github',
+        'rule': 'wif.provider.no_attribute_condition',
+        'severity': 'medium',
+      }),
+      dict({
+        'collector': 'inventory',
+        'message': 'The trigger sets no service account, so builds run as the project default build identity.',
+        'remediation': 'Set a dedicated least-privilege service account on the trigger.',
+        'resource': 'projects/tenant-a-prj/locations/global/triggers/t1',
+        'rule': 'cloudbuild.trigger.default_service_account',
+        'severity': 'low',
+      }),
+      dict({
+        'collector': 'iam-deny',
+        'message': 'A deny rule denies every principal and lists no exception principals.',
+        'remediation': 'Confirm a break-glass path, such as an exception group or a tag condition.',
+        'resource': 'policies/cloudresourcemanager.googleapis.com%2Ffolders%2F100/denypolicies/block-all',
+        'rule': 'iam_deny.rule.no_exception_principals',
+        'severity': 'low',
+      }),
+      dict({
+        'collector': 'vpc-sc',
+        'message': 'The dry-run configuration differs from the enforced one in ingress_policies, restricted_services.',
+        'remediation': 'Review the dry-run violations, then enforce or discard the dry-run configuration.',
+        'resource': 'accessPolicies/9/servicePerimeters/tenants',
+        'rule': 'vpc_sc.dry_run.differs',
+        'severity': 'low',
+      }),
+      dict({
+        'collector': 'vpc-sc',
+        'message': 'The dry-run configuration would have denied 2 requests in the last 7 days.',
+        'remediation': 'Fix or allow that traffic before enforcing the dry-run configuration.',
+        'resource': 'projects/platform-iac/locations/us-east4/buckets/_Default/views/_Default',
+        'rule': 'vpc_sc.violations.dry_run',
+        'severity': 'low',
+      }),
+    ]),
+    'generated_at': '2026-12-01T00:00:00Z',
+    'schema_version': 1,
+    'scope': dict({
+      'aw_locations': list([
+        'us',
+        'us-east4',
+      ]),
+      'build_locations': list([
+        'global',
+        'us-east4',
+      ]),
+      'collectors': list([
+        'assured-workloads',
+        'org-policy',
+        'iam-deny',
+        'vpc-sc',
+        'inventory',
+      ]),
+      'constraints': list([
+        'gcp.restrictServiceUsage',
+        'gcp.resourceLocations',
+        'gcp.restrictNonCmekServices',
+      ]),
+      'log_days': 7,
+      'org_id': '123456789012',
+      'projects': list([
+        'platform-iac',
+      ]),
+      'roots': list([
+        'organizations/123456789012',
+      ]),
+    }),
+    'summary': dict({
+      'errors': 0,
+      'high': 2,
+      'low': 4,
+      'medium': 5,
+      'warnings': 0,
+    }),
+  })
+# ---
+# name: test_markdown_summary_snapshot
+  '''
+  # stellar audit
+  
+  - Generated: 2026-12-01T00:00:00Z
+  - Organization: 123456789012
+  - Roots: organizations/123456789012
+  - Collectors: assured-workloads, org-policy, iam-deny, vpc-sc, inventory
+  - Findings: 2 high, 5 medium, 4 low
+  - Warnings: 0
+  - Read errors: 0
+  - Exit code: 1
+  
+  ## Collectors
+  
+  | Collector | Status | Errors |
+  | --- | --- | --- |
+  | hierarchy | ok | 0 |
+  | assured-workloads | ok | 0 |
+  | org-policy | ok | 0 |
+  | iam-deny | ok | 0 |
+  | vpc-sc | ok | 0 |
+  | inventory | ok | 0 |
+  
+  ## Findings
+  
+  | Severity | Rule | Resource | Finding |
+  | --- | --- | --- | --- |
+  | high | `aw.violation.unresolved` | `organizations/123456789012/locations/us/workloads/wl-1` | 2 unresolved ORG_POLICY violations on folders/200/policies/gcp.restrictServiceUsage (1 unacknowledged). |
+  | high | `vpc_sc.rule.wildcard` | `accessPolicies/9/servicePerimeters/tenants` | The enforced ingress rule 1 allows any identity, any source, any resource. |
+  | medium | `aw.update.available` | `organizations/123456789012/locations/us/workloads/wl-1/updates/u1` | Assured Workloads suggests an update to constraints/gcp.restrictServiceUsage on folders/100. |
+  | medium | `org_policy.restrict_service_usage.enabled_not_allowed` | `projects/tenant-a-prj` | 1 enabled services are not allowed by the effective gcp.restrictServiceUsage policy: bigquery.googleapis.com. |
+  | medium | `vpc_sc.project.outside_perimeter` | `organizations/123456789012` | 1 project(s) are outside enforced VPC Service Controls perimeters: platform-iac. |
+  | medium | `vpc_sc.violations.enforced` | `projects/platform-iac/locations/us-east4/buckets/_Default/views/_Default` | Enforced perimeters denied 1 requests in the last 7 days. |
+  | medium | `wif.provider.no_attribute_condition` | `projects/3001/locations/global/workloadIdentityPools/ci/providers/github` | The provider has no attribute condition, so every identity that the issuer signs tokens for can get a federated token. |
+  | low | `cloudbuild.trigger.default_service_account` | `projects/tenant-a-prj/locations/global/triggers/t1` | The trigger sets no service account, so builds run as the project default build identity. |
+  | low | `iam_deny.rule.no_exception_principals` | `policies/cloudresourcemanager.googleapis.com%2Ffolders%2F100/denypolicies/block-all` | A deny rule denies every principal and lists no exception principals. |
+  | low | `vpc_sc.dry_run.differs` | `accessPolicies/9/servicePerimeters/tenants` | The dry-run configuration differs from the enforced one in ingress_policies, restricted_services. |
+  | low | `vpc_sc.violations.dry_run` | `projects/platform-iac/locations/us-east4/buckets/_Default/views/_Default` | The dry-run configuration would have denied 2 requests in the last 7 days. |
+  
+  ## Notes
+  
+  - assured-workloads: Queried Assured Workloads locations: us, us-east4; pass --aw-location to check other locations.
+  - iam-deny: user-3f589d4905a2@example.com made 2 logging.googleapis.com changes on platform-iac; not directly excepted on policies/cloudresourcemanager.googleapis.com%2Forganizations%2F123456789012/denypolicies/platform-logging (conditional: resource.matchTag('x', 'y')). Verify membership in principalSet://goog/group/admins@example.com.
+  - inventory: Queried Cloud Build trigger locations: global, us-east4; pass --build-location to check other regions.
+  
+  '''
+# ---

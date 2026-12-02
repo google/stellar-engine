@@ -446,6 +446,93 @@ already include.
 - Without that access, someone who has it pre-creates the resources that the
   `billing.precreate` check lists, and Stage 0 imports them.
 
+### 6.4 Audit Day-2 posture
+
+Preflight checks the prerequisites before Stage 0, and the `stellar audit`
+command reads the deployed organization afterward, so you can collect
+posture evidence on a schedule. It calls only list and get methods, plus
+the Cloud Logging `entries:list` read method, and never changes a resource.
+
+```bash
+stellar audit \
+  --org 123456789012 \
+  --folder 111111111111 \
+  --project abc-prod-iac-core-0 \
+  --aw-location us \
+  --log-days 7 \
+  --output ~/audit-evidence
+```
+
+| Collector | Reads | Reports |
+| --- | --- | --- |
+| `assured-workloads` | Workloads in each `--aw-location`, with their violations and updates | Unresolved violations grouped by org policy, and available updates |
+| `org-policy` | Effective `--constraint` policies on every walked folder and project, whether the node sets its own `gcp.restrictServiceUsage` policy, and enabled services | Enabled services that the effective `gcp.restrictServiceUsage` policy does not allow |
+| `iam-deny` | Deny policies on the organization, the walked folders, and the `--project` projects, and the `_Required` and `_Default` log bucket locations | Rules that deny every principal without exceptions, a missing `_Required` bucket, and principals that changed Logging, Pub/Sub, or Secret Manager configuration without an exception or group path on an applicable rule |
+| `vpc-sc` | Access policies, perimeters, and their dry-run configuration | Wildcard ingress or egress rules, dry-run drift across ingress, egress, and VPC accessible services, perimeters without restricted services, unprotected projects, and enforced or dry-run denials |
+| `inventory` | Cloud Build triggers, workload identity pools and providers, and fleet memberships, for each enabled API | Active providers without an attribute condition and triggers without a service account |
+
+- The `--env` or `--prefix` flag loads an environment's `answers.yaml` to
+  fill unset `--org`, `--aw-location` from the environment compliance
+  location, and `--build-location` from the environment region plus
+  `global`. Without `--env`, the active `current` environment is reused
+  when its organization matches.
+- Without an environment, `--aw-location` defaults to `us` and `us-east4`,
+  and `--build-location` defaults to `global` and `us-east4`. Collectors
+  record queried locations in their notes.
+- The walk starts at each `--folder`, or at the organization without one,
+  and stops at the `--max-depth` folder level.
+- The `--project` flag adds automation or platform projects, including ones
+  outside the walk.
+- The `--log-days` flag reads Admin Activity logs through the `_Required`
+  bucket and VPC Service Controls denials through the `_Default` bucket of
+  each `--project` project, in the bucket location that the audit
+  discovers, so regional buckets work. When a project disables `_Default`
+  or routes Policy Denied logs only to a custom log bucket, those denials
+  are not read and a missing `_Default` bucket is recorded in the
+  collector notes.
+- The `--collector` flag runs only the named collectors, and the
+  `--ignore-service` flag skips a service that `gcp.restrictServiceUsage`
+  does not govern, as the
+  [supported services](https://cloud.google.com/organization-policy/reference/services-that-support-restricting-service-usage)
+  page lists.
+- The `--format json` flag prints the report, whose `schema_version` changes
+  only when a key is renamed or removed.
+- The `--output` flag also writes the JSON report, a Markdown summary, and a
+  SHA-256 sums file named `stellar-audit-<UTC time>`.
+- The output directory gets mode 700 and each file mode 600. The command
+  never overwrites a file and warns when the file system ignores POSIX
+  modes, such as a Windows drive mounted under `/mnt`.
+- OAuth tokens, JWTs, API keys, and private keys are always redacted.
+- The `--redact` flag also replaces user email addresses with a hash keyed
+  per run, so one address keeps one hash within a report but a guessed
+  address cannot be confirmed. It defaults to on with `--output`, and
+  service accounts and groups stay readable.
+- When anything that redaction should remove survives, the command prints
+  and writes nothing and exits with status 2.
+- The `--transport` flag and the `STELLAR_GCP_TRANSPORT` variable choose
+  gRPC or REST for Resource Manager, Organization Policy, and Service Usage.
+  The other APIs always use REST.
+- Every request uses the CA bundle and proxy that preflight detects.
+- User credentials need a quota project for the Assured Workloads and
+  Access Context Manager APIs, which `--quota-project`,
+  `STELLAR_QUOTA_PROJECT`, or the active `gcloud` `billing/quota_project` or
+  `core/project` setting supplies.
+- When `assuredworkloads.googleapis.com` or `accesscontextmanager.googleapis.com`
+  is disabled on the quota project, the collector records a partial-coverage
+  `warning` instead of failing the whole run, unless `--strict` is set.
+
+| Exit status | Meaning |
+| --- | --- |
+| 0 | Every read succeeded and the audit found nothing. |
+| 1 | Every read succeeded and the audit has findings. |
+| 2 | A read failed, an input was invalid, redaction failed, or `--strict` met a warning. |
+
+A failed read wins over findings, because an incomplete audit can hide a
+finding. The audit needs these read-only roles on the organization:
+Assured Workloads Reader, Organization Policy Viewer, Browser, Service
+Usage Viewer, Deny Reviewer, Logs Viewer, Access Context Manager Reader,
+Cloud Build Viewer, IAM Workload Identity Pool Viewer, and Fleet Viewer.
+
 ## 7 Render the workspaces
 
 The `stellar render` command turns the answers into one Terraform workspace
