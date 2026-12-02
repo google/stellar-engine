@@ -184,6 +184,54 @@ printf 'Authorization: Bearer %s\n' "$(gcloud auth print-access-token)" | \
 
 3. If an unencrypted `metadataStores/default` store already exists in `us-central1` (or another region) and holds no metadata to retain, delete it and recreate it with CMEK in an approved region. Confirm that the Assured Workloads violation transitions to `RESOLVED` after rescan.
 
+### Service and sub-feature caveats
+
+Confirm current service and feature eligibility against the [Assured Workloads supported products list](https://cloud.google.com/assured-workloads/docs/supported-products), the [Assured Workloads Data Boundary for IL5](https://cloud.google.com/assured-workloads/docs/control-packages/il5), and the [Google Cloud FedRAMP and DoD compliance scope](https://cloud.google.com/security/compliance/fedramp) before enabling an API in Terraform. Many IL5-authorized services restrict specific sub-features, tiers, or regional endpoints compared to FedRAMP High deployments.
+
+| Service | IL5 scope constraint or excluded sub-feature | Recommended Stellar Engine pattern |
+| :--- | :--- | :--- |
+| BigQuery | Excludes US multi-region datasets, remote data sources, BigLake, BigQuery sharing, Gemini in BigQuery, externally trained BigQuery ML models, policy-tag data masking, Google Drive export, remote functions, saved queries, workflow scheduling, and BigQuery Studio notebooks | Pin datasets to an approved single US region, keep cross-project queries inside IL5 projects, and use column-level data policies instead of policy tags |
+| Cloud Load Balancing and Cloud Armor | Global load balancing, Cloud CDN, global Cloud Armor policies, and global self-managed TLS certificates are disabled | Use regional internal load balancers and regional Cloud Armor policies enforced by Stage 0 `data/custom-org-policies/lb_policy.yaml` and Assured Workloads folder controls |
+| Cloud Run | Excludes Cloud Trace integration, Eventarc triggers, and the standalone `cloudfunctions.googleapis.com` API | Use Direct VPC egress instead of deprecated Serverless VPC Access and verify current Cloud Run functions scope in `control-packages/il5` |
+| Secret Manager | Global secret replication is outside IL5 residency scope | Create regional secrets in approved US regions encrypted with Cloud HSM CMEK keys |
+| Service Directory | Standalone customer usage is restricted; permitted as a dependency for Google-managed integrations | Scope `servicedirectory.googleapis.com` to Private Service Connect endpoint registration in Stage 2 |
+| Storage, data, and AI sub-features | Filestore restricts tiers to Basic HDD and Basic SSD; Firestore excludes MongoDB compatibility; Managed Service for Apache Kafka excludes Kafka Connect and Schema Registry; Memorystore excludes Memcached and Redis Cluster ACLs; Cloud Vision uses the regional `us-vision.googleapis.com` endpoint; Speech-to-Text excludes custom models | Deploy supported base tiers with single-region Cloud HSM CMEK keys and confirm sub-feature eligibility before rollout |
+| Backup, scanning, and workflow wrappers | `backupdr.googleapis.com`, `gkebackup.googleapis.com`, `containerscanning.googleapis.com`, `cloudscheduler.googleapis.com`, and `workflows.googleapis.com` may be absent from the default IL5 folder `gcp.restrictServiceUsage` allowlist | Check the live folder allowlist before enabling; use native compute and storage backups below or follow the section 5 Exception to Policy workflow |
+
+### Native backup alternatives
+
+When `backupdr.googleapis.com` or `gkebackup.googleapis.com` is absent from the live Assured Workloads folder `gcp.restrictServiceUsage` allowlist, satisfy NIST SP 800-53 CP-9 and CP-10 contingency requirements using IL5-authorized native compute, storage, and database backup primitives encrypted with Cloud HSM CMEK keys.
+
+- Configure `google_compute_resource_policy` snapshot schedules attached through `google_compute_disk_resource_policy_attachment` to capture incremental, CMEK-encrypted Persistent Disk snapshots on an hourly, daily, or weekly schedule with explicit `retention_policy` and regional `storage_locations`. Scheduled Persistent Disk snapshots inherit the Cloud HSM CMEK key configured on the source disk because `google_compute_resource_policy` does not accept a `kms_key_name` attribute. Use Compute Engine machine images when full VM recovery images are needed.
+- Enable Object Versioning, lifecycle archival rules, and Retention Policies with Bucket Lock on Cloud Storage backup vaults in your approved US region so backups remain immutable until retention expires. Store Terraform state and database exports in versioned, CMEK-encrypted buckets.
+- Enable automated daily backups and point-in-time recovery on Cloud SQL, Cloud Spanner, and AlloyDB for PostgreSQL, and configure native snapshots for Filestore shares.
+- Rebuild stateless GKE workloads declaratively from GitOps manifests and CMEK-encrypted Artifact Registry images while backing up stateful persistent volumes with regional Persistent Disk snapshot schedules.
+
+```hcl
+resource "google_compute_resource_policy" "daily_snapshot" {
+  name   = "acme-daily-pd-snapshot"
+  region = "us-east4"
+
+  snapshot_schedule_policy {
+    schedule {
+      daily_schedule {
+        days_in_cycle = 1
+        start_time    = "04:00"
+      }
+    }
+
+    retention_policy {
+      max_retention_days    = 30
+      on_source_disk_delete = "KEEP_AUTO_SNAPSHOTS"
+    }
+
+    snapshot_properties {
+      storage_locations = ["us-east4"]
+    }
+  }
+}
+```
+
 ## 7. Related documentation
 
 - Follow the [Path to authorization](./path-to-authorization.md) for Risk Management Framework phases and authorization package artifacts.
