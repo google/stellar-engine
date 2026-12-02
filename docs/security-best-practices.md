@@ -40,6 +40,7 @@ To validate this baseline against real-world attacker tactics, techniques, and p
   - [Cloud KMS](#cloud-kms)
   - [Cloud Storage](#cloud-storage)
   - [Data residency](#data-residency)
+- [9. Service allowlist verification](#9-service-allowlist-verification)
 <!-- END TOC -->
 
 ## 1. Identity and access management
@@ -231,3 +232,34 @@ Enforce geographic data residency by combining Organization Policy constraints w
 - Restrict IAM permissions for regional and global services so operators cannot provision resources outside compliant boundaries.
 - Audit deployed assets regularly to verify continuous compliance with regional residency policies.
 - Account for existing resources separately during migrations, because `constraints/gcp.resourceLocations` evaluates new resource creation and does not relocate pre-existing resources.
+
+## 9. Service allowlist verification
+
+Verify planned Google Cloud API enablements before running `terraform apply` so unapproved services fail in CI/CD rather than mid-deployment under `constraints/gcp.restrictServiceUsage`. The repository includes `tools/check_plan_services.py` to inspect `google_project_service` and `google_project_services` resources from a Terraform JSON plan against Stellar Engine policy YAML files, `gcloud org-policies describe` exports, or newline-delimited allowlist files.
+
+Export the Terraform plan as JSON and run the plan gate against your active service allowlist policy:
+
+```bash
+terraform plan -out=tfplan
+terraform show -json tfplan > plan.json
+python3 tools/check_plan_services.py plan.json \
+  --allowlist-yaml fast/assets/org-policy-packs/tenant-service-allowlist/tenant_service_allowlist_policy.yaml \
+  --warn-ungoverned
+```
+
+You can also export the effective live folder policy from `gcloud` with `--effective` so inherited parent folder allowlists are included, or pass a `dryRunSpec`-only export when evaluating a dry-run policy, using `--allowlist-yaml`:
+
+```bash
+gcloud org-policies describe gcp.restrictServiceUsage \
+  --effective --folder=123456789012 > allowlist.yaml
+python3 tools/check_plan_services.py plan.json \
+  --allowlist-yaml allowlist.yaml \
+  --format json
+```
+
+Review the exit codes and safety behavior when integrating the script into deployment pipelines:
+
+- Exit code `0` indicates that all checked service enablements match the allowlist and no denylisted services appear in the plan.
+- Exit code `1` indicates one or more disallowed, denylisted, or plan-time unknown services that require removal or allowlist updates before apply.
+- Exit code `2` indicates a CLI usage error, unreadable input file, or malformed JSON or YAML payload.
+- Pass the `--warn-ungoverned` flag to report core management APIs not governed by `gcp.restrictServiceUsage` so you can review them against IAM Deny controls.

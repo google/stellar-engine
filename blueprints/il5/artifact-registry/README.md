@@ -36,6 +36,7 @@ The configuration uses YAML factories to create remote Yum repositories for Cent
 
 - Deploy this blueprint inside a FedRAMP High or IL5 Assured Workloads folder within your Google Cloud organization.
 - Assured Workloads enforces regional data residency and encryption guardrails required for federal and defense workloads.
+- Container vulnerability scanning via `containerscanning.googleapis.com` is disabled by default because Artifact Analysis is outside the default DoD IL5 service allowlist. FedRAMP High deployments that use Artifact Analysis can opt in by setting `enable_container_scanning = true`.
 
 ## 4 Organization policy prerequisites
 
@@ -101,13 +102,14 @@ Add additional entries under `docker:` to proxy more upstream container registri
 |---|---|:---:|:---:|:---:|
 | [core_project_id](variables.tf#L15) | Core project ID. | <code>string</code> | ✓ |  |
 | [developer_registries](variables.tf#L20) | A map of developer registries and readers/writers for those developer registries. | <code>map&#40;object&#40;&#123;&#8230;&#125;&#41;&#41;</code> | ✓ |  |
-| [kms_key_name](variables.tf#L28) | Short name of the existing KMS crypto key (for example `my-key`) used to encrypt Artifact Registry repositories, not the full resource path. It is looked up in the key ring named by `kms_keyring_name`. | <code>string</code> | ✓ |  |
-| [kms_keyring_name](variables.tf#L33) | Keyring attributes. | <code>string</code> | ✓ |  |
-| [main_project_id](variables.tf#L38) | GCP Project to deploy Google Artifact Registries into. | <code>string</code> | ✓ |  |
-| [network_project_id](variables.tf#L43) | Project that the Consumer Compute Engine VPC is located. | <code>string</code> | ✓ |  |
-| [region](variables.tf#L48) | GCP Region to deploy Consumer VM into. | <code>string</code> | ✓ |  |
-| [subnetwork_name](variables.tf#L53) | VPC Subnet to deploy Consumer VM into. | <code>string</code> | ✓ |  |
-| [vpc_network_name](variables.tf#L58) | Name of the VPC where the subnet is deployed. | <code>string</code> | ✓ |  |
+| [kms_key_name](variables.tf#L35) | Short name of the existing KMS crypto key (for example `my-key`) used to encrypt Artifact Registry repositories, not the full resource path. It is looked up in the key ring named by `kms_keyring_name`. | <code>string</code> | ✓ |  |
+| [kms_keyring_name](variables.tf#L40) | Keyring attributes. | <code>string</code> | ✓ |  |
+| [main_project_id](variables.tf#L45) | GCP Project to deploy Google Artifact Registries into. | <code>string</code> | ✓ |  |
+| [network_project_id](variables.tf#L50) | Project that the Consumer Compute Engine VPC is located. | <code>string</code> | ✓ |  |
+| [region](variables.tf#L55) | GCP Region to deploy Consumer VM into. | <code>string</code> | ✓ |  |
+| [subnetwork_name](variables.tf#L60) | VPC Subnet to deploy Consumer VM into. | <code>string</code> | ✓ |  |
+| [vpc_network_name](variables.tf#L65) | Name of the VPC where the subnet is deployed. | <code>string</code> | ✓ |  |
+| [enable_container_scanning](variables.tf#L28) | Enable the Container Scanning API for Artifact Analysis. | <code>bool</code> |  | <code>false</code> |
 
 ## Outputs
 

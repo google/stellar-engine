@@ -128,9 +128,10 @@ run "ngfw_bootstrap_bucket_clears_legacy_convenience_roles" {
       length(local._ngfw_bootstrap_bucket_iam["roles/storage.legacyObjectOwner"]) == 0 &&
       length(local._ngfw_bootstrap_bucket_iam["roles/storage.legacyObjectReader"]) == 0 &&
       length(local._ngfw_bootstrap_bucket_iam["roles/storage.legacyBucketOwner"]) == 0 &&
-      length(local._ngfw_bootstrap_bucket_iam["roles/storage.legacyBucketReader"]) == 0
+      length(local._ngfw_bootstrap_bucket_iam["roles/storage.legacyBucketReader"]) == 0 &&
+      !contains(keys(local._ngfw_bootstrap_bucket_iam), "roles/storage.objectAdmin")
     )
-    error_message = "Expected ngfw-bootstrap-bucket to clear legacy GCS convenience roles when networking SAs are not passed in service_accounts."
+    error_message = "Expected ngfw-bootstrap-bucket to evict all legacy GCS convenience roles and omit roles/storage.objectAdmin when service_accounts is unset."
   }
 
   assert {
@@ -141,5 +142,47 @@ run "ngfw_bootstrap_bucket_clears_legacy_convenience_roles" {
   assert {
     condition     = google_storage_bucket_iam_binding.binding["primary"].role == "roles/storage.objectViewer"
     error_message = "Expected google_storage_bucket_iam_binding.binding to keep least-privilege roles/storage.objectViewer."
+  }
+}
+
+run "ngfw_bootstrap_bucket_binds_networking_service_accounts" {
+  command = plan
+
+  providers = {
+    google              = google
+    google.billing      = google.billing
+    google-beta         = google-beta
+    google-beta.billing = google-beta.billing
+    external            = external
+    tls                 = tls
+    random              = random
+    time                = time
+    local               = local
+    null                = null
+  }
+
+  variables {
+    service_accounts = {
+      data-platform-dev    = null
+      data-platform-prod   = null
+      gke-dev              = null
+      gke-prod             = null
+      networking           = "networking-rw@test-iac-0.iam.gserviceaccount.com"
+      networking-r         = "networking-ro@test-iac-0.iam.gserviceaccount.com"
+      project-factory-dev  = null
+      project-factory-prod = null
+    }
+  }
+
+  assert {
+    condition = (
+      length(local._ngfw_bootstrap_bucket_iam["roles/storage.legacyObjectOwner"]) == 0 &&
+      length(local._ngfw_bootstrap_bucket_iam["roles/storage.legacyObjectReader"]) == 0 &&
+      local._ngfw_bootstrap_bucket_iam["roles/storage.legacyBucketOwner"] == tolist(["serviceAccount:networking-rw@test-iac-0.iam.gserviceaccount.com"]) &&
+      local._ngfw_bootstrap_bucket_iam["roles/storage.objectAdmin"] == ["serviceAccount:networking-rw@test-iac-0.iam.gserviceaccount.com"] &&
+      local._ngfw_bootstrap_bucket_iam["roles/storage.legacyBucketReader"] == tolist(["serviceAccount:networking-ro@test-iac-0.iam.gserviceaccount.com"]) &&
+      !contains(keys(local._ngfw_bootstrap_bucket_iam), "roles/storage.objectViewer")
+    )
+    error_message = "Expected ngfw-bootstrap-bucket to bind exact networking and networking-r SA members when provided."
   }
 }

@@ -173,14 +173,20 @@ locals {
     ),
     local._peered_network_parts[1],
   )
-  required_apis = toset([
-    "artifactregistry.googleapis.com",
-    "cloudbuild.googleapis.com",
-    "compute.googleapis.com",
-    "containerscanning.googleapis.com",
-    "oslogin.googleapis.com",
-    "storage.googleapis.com",
-  ])
+  required_apis = toset(concat(
+    [
+      "artifactregistry.googleapis.com",
+      "cloudbuild.googleapis.com",
+      "compute.googleapis.com",
+      "oslogin.googleapis.com",
+      "storage.googleapis.com",
+    ],
+    (
+      var.enable_container_scanning
+      ? ["containerscanning.googleapis.com"]
+      : []
+    ),
+  ))
   staging_bucket_builder_role = "roles/storage.objectViewer"
   subnetwork_host_project     = local._subnetwork_parts[0]
   subnetwork_name             = local._subnetwork_parts[2]
@@ -347,7 +353,7 @@ module "builder-registry" {
   name                          = var.artifact_registry_name
   description                   = "Private CMEK mirror for image builders."
   encryption_key                = var.kms_key_id
-  enable_vulnerability_scanning = true
+  enable_vulnerability_scanning = var.enable_container_scanning
   labels                        = var.labels
 
   format = {

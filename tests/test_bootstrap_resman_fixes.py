@@ -39,6 +39,13 @@ def _render_workflow_template(content: str) -> str:
         rendered,
     )
     rendered = re.sub(
+        r"[ \t]*%\{\s*~?\s*if branch != null\s*~?\s*\}\n"
+        r"([\s\S]*?)"
+        r"[ \t]*%\{\s*~?\s*endif\s*~?\s*\}\n?",
+        r"\1",
+        rendered,
+    )
+    rendered = re.sub(
         r"[ \t]*%\{\s*~?\s*for f in tf_var_files\s*~?\s*\}\n"
         r"([\s\S]*?)"
         r"[ \t]*%\{\s*~?\s*endfor\s*~?\s*\}\n?",
@@ -57,6 +64,10 @@ def _render_workflow_template(content: str) -> str:
     )
     replacements = {
         "${stage_name}": "1-resman",
+        '${replace(stage_name, "_", "-")}': "1-resman",
+        "${branch}": "main",
+        '${trim(branch, "^$")}': "main",
+        "${project_id}": "prefix-prod-iac-core-0",
         "${service_accounts.apply}": "resman@example.iam.gserviceaccount.com",
         "${service_accounts.plan}": "resman-r@example.iam.gserviceaccount.com",
         "${identity_provider}": (
@@ -256,8 +267,9 @@ class TestBootstrapResmanFixes(unittest.TestCase):
 
         unrendered_var_re = re.compile(r"(?<!\$)\$\{[^{}]+\}")
         for tpl_dir in _TEMPLATE_DIRS:
-            for wf_type in ("github", "gitlab", "sourcerepo"):
-                tpl_path = tpl_dir / f"workflow-{wf_type}.yaml"
+            tpl_paths = sorted(tpl_dir.glob("workflow-*.yaml"))
+            self.assertEqual(len(tpl_paths), 4)
+            for tpl_path in tpl_paths:
                 with self.subTest(
                     rendered_template=str(tpl_path.relative_to(_REPO_ROOT))
                 ):
@@ -277,8 +289,81 @@ class TestBootstrapResmanFixes(unittest.TestCase):
                     )
                     rendered = _render_workflow_template(raw)
                     parsed = yaml.safe_load(rendered)
-                    self.assertIsInstance(parsed, dict)
+                    self.assertIsInstance(parsed, (dict, list))
                     self.assertTrue(parsed)
+
+    def test_automation_project_delegated_roles_are_not_authoritative(self):
+        automation_tf = (_BOOTSTRAP_DIR / "automation.tf").read_text(
+            encoding="utf-8"
+        )
+        iam_match = re.search(r"\n  iam = \{([\s\S]*?)\n  \}\n", automation_tf)
+        self.assertIsNotNone(iam_match)
+        authoritative_roles = set(
+            re.findall(r'"(roles/[^"]+)"\s*=', iam_match.group(1))
+        )
+
+        delegated_match = re.search(
+            r"delegated_grants_resman\s*=\s*\{([\s\S]*?)\n    \}",
+            automation_tf,
+        )
+        self.assertIsNotNone(delegated_match)
+        delegated_roles = set(
+            re.findall(r'"(roles/[^"]+)"', delegated_match.group(1))
+        )
+        delegated_roles.discard("roles/resourcemanager.projectIamAdmin")
+        self.assertTrue(delegated_roles)
+
+        self.assertEqual(
+            authoritative_roles & delegated_roles,
+            set(),
+            "Delegated resman roles must not also be managed authoritatively "
+            "on module.automation-project.",
+        )
+
+    def test_ssm_security_hardening_invariants(self):
+        automation_tf = (_BOOTSTRAP_DIR / "automation.tf").read_text(
+            encoding="utf-8"
+        )
+        self.assertNotIn("roles/securesourcemanager.repoAdmin", automation_tf)
+        self.assertIn("roles/securesourcemanager.repoCreator", automation_tf)
+
+        bootstrap_cicd = (_BOOTSTRAP_DIR / "cicd.tf").read_text(
+            encoding="utf-8"
+        )
+        self.assertIn("branch_rules", bootstrap_cicd)
+        self.assertIn("iam_bindings_additive", bootstrap_cicd)
+
+        for cicd_path in sorted(_RESMAN_DIR.glob("cicd-*.tf")):
+            with self.subTest(cicd_file=cicd_path.name):
+                content = cicd_path.read_text(encoding="utf-8")
+                self.assertIn("branch_rules", content)
+                self.assertIn(
+                    "serviceAccount:${var.automation.service_accounts.resman}",
+                    content,
+                )
+
+        canonical_wf = (
+            _REPO_ROOT / "fast/assets/templates/workflow-ssm.yaml"
+        ).read_text(encoding="utf-8")
+        canonical_tr = (
+            _REPO_ROOT / "fast/assets/templates/workflow-ssm-triggers.yaml"
+        ).read_text(encoding="utf-8")
+        self.assertIn("mirror.gcr.io/library/alpine:3.21", canonical_wf)
+        self.assertNotIn("name: alpine:3\n", canonical_wf)
+        self.assertIn("sha256sum -c -", canonical_wf)
+        self.assertIn("_TF_SHA256:", canonical_wf)
+
+        for tpl_dir in _TEMPLATE_DIRS:
+            self.assertEqual(
+                (tpl_dir / "workflow-ssm.yaml").read_text(encoding="utf-8"),
+                canonical_wf,
+            )
+            self.assertEqual(
+                (tpl_dir / "workflow-ssm-triggers.yaml").read_text(
+                    encoding="utf-8"
+                ),
+                canonical_tr,
+            )
 
     def test_billing_export_omits_bigquerydatatransfer_on_il4_il5(self):
         billing_tf = (_BOOTSTRAP_DIR / "billing.tf").read_text(encoding="utf-8")
@@ -294,62 +379,6 @@ class TestBootstrapResmanFixes(unittest.TestCase):
             '"DATA_BOUNDARY_FOR_IL5"',
         ):
             self.assertIn(regime, billing_tf)
-
-    def test_sourcerepo_triggers_only_pass_declared_template_keys(self):
-        source_repo_vars = (
-            _REPO_ROOT / "modules/source-repository/variables.tf"
-        ).read_text(encoding="utf-8")
-        template_schema = re.search(
-            r"\btemplate\s*=\s*object\(\{([\s\S]*?)\}\)", source_repo_vars
-        )
-        self.assertIsNotNone(template_schema)
-        declared_keys = set(
-            re.findall(r"^\s*(\w+)\s*=", template_schema.group(1), re.MULTILINE)
-        )
-        self.assertEqual(
-            declared_keys, {"branch_name", "project_id", "tag_name"}
-        )
-
-        cicd_files = (
-            _BOOTSTRAP_DIR / "cicd.tf",
-            *sorted(_RESMAN_DIR.glob("cicd-*.tf")),
-        )
-        module_count = 0
-        for tf_path in cicd_files:
-            content = tf_path.read_text(encoding="utf-8")
-            for match in re.finditer(
-                r'module\s+"([^"]+)"\s*\{[\s\S]*?\n\}', content
-            ):
-                mod_name = match.group(1)
-                block = match.group(0)
-                if "modules/source-repository" not in block:
-                    continue
-                module_count += 1
-                templates = re.findall(
-                    r"\btemplate\s*=\s*\{([\s\S]*?)\n\s*\}", block
-                )
-                self.assertTrue(
-                    templates,
-                    f"Expected trigger template block in "
-                    f"{tf_path.name}:{mod_name}",
-                )
-                for tpl in templates:
-                    passed_keys = set(
-                        re.findall(r"^\s*(\w+)\s*=", tpl, re.MULTILINE)
-                    )
-                    self.assertNotIn(
-                        "repo_name",
-                        passed_keys,
-                        f"Undeclared repo_name passed in "
-                        f"{tf_path.name}:{mod_name}",
-                    )
-                    self.assertEqual(
-                        passed_keys,
-                        declared_keys,
-                        f"Unexpected trigger template keys in "
-                        f"{tf_path.name}:{mod_name}: {passed_keys}",
-                    )
-        self.assertEqual(module_count, 12)
 
 
 if __name__ == "__main__":

@@ -19,6 +19,14 @@ locals {
   ]...)
 
   docker_registries = merge(google_artifact_registry_repository.docker_repos, { "docker-hub" = google_artifact_registry_repository.docker_hub })
+  required_apis = toset(concat(
+    ["artifactregistry.googleapis.com"],
+    (
+      var.enable_container_scanning
+      ? ["containerscanning.googleapis.com"]
+      : []
+    ),
+  ))
 }
 
 data "google_project" "project" {
@@ -47,7 +55,7 @@ resource "google_project_service_identity" "artifact_registry_agent" {
 }
 
 resource "google_project_service" "api" {
-  for_each           = toset(["artifactregistry.googleapis.com", "containerscanning.googleapis.com"])
+  for_each           = local.required_apis
   project            = data.google_project.project.id
   service            = each.value
   disable_on_destroy = false

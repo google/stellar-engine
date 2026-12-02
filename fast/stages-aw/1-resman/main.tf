@@ -67,7 +67,7 @@ locals {
     if(
       v != null &&
       (
-        try(v.type, null) == "sourcerepo"
+        try(v.type, null) == "ssm"
         ||
         contains(
           keys(local.identity_providers),
@@ -82,7 +82,7 @@ locals {
     if(
       v != null &&
       (
-        try(v.cicd.type, null) == "sourcerepo"
+        try(v.cicd.type, null) == "ssm"
         ||
         contains(
           keys(local.identity_providers),
@@ -137,6 +137,26 @@ locals {
       : "group:${v}@${var.organization.domain}"
     )
   }
+  ssm_instance = {
+    branch_protection = coalesce(
+      try(var.automation.ssm_instance.branch_protection, null),
+      {
+        enabled                   = false
+        minimum_approvals_count   = 1
+        require_comments_resolved = true
+        require_linear_history    = false
+      }
+    )
+    id = coalesce(
+      try(var.automation.ssm_instance.id, null),
+      "${var.prefix}-prod-ssm-instance"
+    )
+    location = coalesce(
+      try(var.automation.ssm_instance.location, null),
+      "us-central1"
+    )
+  }
+  ssm_service_agent_iam_email = "serviceAccount:service-${var.automation.project_number}@gcp-sa-sourcemanager.iam.gserviceaccount.com"
 }
 
 data "google_client_openid_userinfo" "provider_identity" {

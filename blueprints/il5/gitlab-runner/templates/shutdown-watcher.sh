@@ -20,10 +20,13 @@
 set -uo pipefail
 
 readonly MD_URL='http://metadata.google.internal/computeMetadata/v1'
-readonly STATUS_URL="${MD_URL}/instance/attributes/shutdown-status"
+readonly STATUS_URL="${MD_URL}/instance/shutdown-details"
 
 shutdown_status() {
-  curl -sf --max-time 10 -H 'Metadata-Flavor: Google' "${STATUS_URL}" ||
+  curl -sf --max-time 10 --noproxy 'metadata.google.internal,169.254.169.254' \
+    -H 'Metadata-Flavor: Google' "${STATUS_URL}" |
+    grep -q '"stopState"[[:space:]]*:[[:space:]]*"PENDING_STOP"' &&
+    printf '%s\n' 'PENDING_STOP' ||
     true
 }
 

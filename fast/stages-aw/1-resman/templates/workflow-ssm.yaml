@@ -1,0 +1,110 @@
+# Copyright 2024 Google LLC
+#
+# Licensed under the Apache License, Version 2.0 (the "License");
+# you may not use this file except in compliance with the License.
+# You may obtain a copy of the License at
+#
+#      http://www.apache.org/licenses/LICENSE-2.0
+#
+# Unless required by applicable law or agreed to in writing, software
+# distributed under the License is distributed on an "AS IS" BASIS,
+# WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+# See the License for the specific language governing permissions and
+# limitations under the License.
+
+steps:
+  - name: mirror.gcr.io/library/alpine:3.21
+    id: tf-download
+    entrypoint: sh
+    args:
+    - -eEuo
+    - pipefail
+    - -c
+    - |-
+      mkdir -p /builder/home/.local/bin
+      wget -q "https://releases.hashicorp.com/terraform/$${_TF_VERSION}/terraform_$${_TF_VERSION}_linux_amd64.zip"
+      echo "$${_TF_SHA256}  terraform_$${_TF_VERSION}_linux_amd64.zip" | sha256sum -c -
+      unzip terraform_$${_TF_VERSION}_linux_amd64.zip -d /builder/home/.local/bin
+      rm terraform_$${_TF_VERSION}_linux_amd64.zip
+      chmod 755 /builder/home/.local/bin/terraform
+  - name: mirror.gcr.io/library/alpine:3.21
+    id: tf-check-format
+    entrypoint: sh
+    args:
+    - -eEuo
+    - pipefail
+    - -c
+    - |-
+      terraform fmt -recursive -check /workspace/
+  - name: gcr.io/google.com/cloudsdktool/cloud-sdk:alpine
+    id: tf-files
+    entrypoint: bash
+    args:
+    - -eEuo
+    - pipefail
+    - -c
+    - |-
+      gcloud storage cp \
+        gs://$${_FAST_OUTPUTS_BUCKET}/providers/$${_TF_PROVIDERS_FILE} ./
+      gcloud storage cp -r \
+        gs://$${_FAST_OUTPUTS_BUCKET}/tfvars ./
+      for f in $${_TF_VAR_FILES}; do
+        ln -s tfvars/$f ./
+      done
+  - name: gcr.io/google.com/cloudsdktool/cloud-sdk:alpine
+    id: tf-init
+    entrypoint: bash
+    args:
+    - -eEuo
+    - pipefail
+    - -c
+    - |-
+      git config --global credential.'https://*.*.sourcemanager.dev'.helper gcloud.sh
+      terraform init -no-color
+  - name: mirror.gcr.io/library/alpine:3.21
+    id: tf-check-validate
+    entrypoint: sh
+    args:
+    - -eEuo
+    - pipefail
+    - -c
+    - |-
+      terraform validate -no-color
+  - name: mirror.gcr.io/library/alpine:3.21
+    id: tf-plan
+    entrypoint: sh
+    args:
+    - -eEuo
+    - pipefail
+    - -c
+    - |-
+      if [ "$${_COMMAND}" = "plan" ]; then
+        terraform plan -no-color -input=false -lock=false -out plan.out
+      else
+        terraform plan -no-color -input=false -out plan.out
+      fi
+    # store artifact and ask for approval here if needed
+  - name: mirror.gcr.io/library/alpine:3.21
+    id: tf-apply
+    entrypoint: sh
+    args:
+    - -eEuo
+    - pipefail
+    - -c
+    - |-
+      if [ "$${_COMMAND}" = "apply" ]; then
+        terraform apply -no-color -input=false -auto-approve plan.out
+      else
+        echo "Skipping terraform apply (_COMMAND=$${_COMMAND})."
+      fi
+options:
+  env:
+    - PATH=/google-cloud-sdk/bin:/usr/local/bin:/usr/bin:/bin:/builder/home/.local/bin
+  logging: CLOUD_LOGGING_ONLY
+substitutions:
+  _COMMAND: apply
+  _FAST_OUTPUTS_BUCKET: ${outputs_bucket}
+  _TF_PROVIDERS_FILE: ${tf_providers_files.apply}
+  _TF_VAR_FILES: ${tf_var_files == [] ? "''" : join("\n    ", tf_var_files)}
+  _TF_VERSION: 1.17.2
+  _TF_SHA256: e6f16b2f0b137ee5729caa8c4e79a3bae4ee261acd198a1fcfa8584a6296605b

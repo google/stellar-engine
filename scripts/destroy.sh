@@ -491,7 +491,9 @@ fi
 # Prefix Safety Check
 log_info "Performing safety checks..."
 # Check for state files with mismatched prefixes
-mismatched_states=$(find . -name "terraform.tfstate" -exec grep -l "prod-iac-core" {} \; | xargs -r grep -L "${PREFIX}-prod-iac-core" 2>/dev/null || echo "")
+mismatched_states=$(find . \
+  \( -name ".git" -o -name ".terraform" -o -name ".venv" -o -name "venv" -o -name "node_modules" -o -name "__pycache__" \) -prune -o \
+  -name "terraform.tfstate" -type f -exec grep -q "prod-iac-core" {} \; -exec grep -L "${PREFIX}-prod-iac-core" {} \; 2>/dev/null || echo "")
 if [[ -n "$mismatched_states" ]]; then
     log_warn "WARNING: Found terraform state files that do NOT match current prefix '${PREFIX}':"
     echo "$mismatched_states"
@@ -510,6 +512,298 @@ if promptUser "Would you like to reauthenticate?"; then
   gcloud auth login
   gcloud auth application-default login
 fi
+
+# Append a normalized Assured Workloads location to AW_REGIONS once.
+add_aw_region() {
+  local candidate="${1:-}"
+  local existing
+  candidate=$(printf '%s' "${candidate}" | tr -d '[:space:]' | tr '[:upper:]' '[:lower:]')
+  [[ "${candidate}" =~ ^[a-z0-9-]+$ ]] || return 0
+  if [[ ${#AW_REGIONS[@]} -gt 0 ]]; then
+    for existing in "${AW_REGIONS[@]}"; do
+      if [[ "${existing}" == "${candidate}" ]]; then
+        return 0
+      fi
+    done
+  fi
+  AW_REGIONS+=("${candidate}")
+}
+
+# Populate AW_REGIONS with configured/discovered regions by default (falling
+# back to us-east4 only when no location is configured). When
+# SCAN_ALL_AW_REGIONS=true is set, append all 44 documented GCP Assured
+# Workloads locations (cloud.google.com/assured-workloads/docs/locations).
+populate_aw_regions() {
+  local documented_locations=(
+    "us"
+    "europe"
+    "ca"
+    "us-east4"
+    "us-west1"
+    "us-central1"
+    "us-east1"
+    "us-east5"
+    "us-south1"
+    "us-west2"
+    "us-west3"
+    "us-west4"
+    "northamerica-northeast1"
+    "northamerica-northeast2"
+    "southamerica-east1"
+    "southamerica-west1"
+    "europe-central2"
+    "europe-north1"
+    "europe-north2"
+    "europe-southwest1"
+    "europe-west1"
+    "europe-west2"
+    "europe-west3"
+    "europe-west4"
+    "europe-west6"
+    "europe-west8"
+    "europe-west9"
+    "europe-west10"
+    "europe-west12"
+    "asia-east1"
+    "asia-east2"
+    "asia-northeast1"
+    "asia-northeast2"
+    "asia-northeast3"
+    "asia-south1"
+    "asia-south2"
+    "asia-southeast1"
+    "asia-southeast2"
+    "australia-southeast1"
+    "australia-southeast2"
+    "africa-south1"
+    "me-central1"
+    "me-central2"
+    "me-west1"
+  )
+  local bootstrap_tfvars="${SCRIPT_DIR}/../fast/stages-aw/0-bootstrap/terraform.tfvars"
+  local bootstrap_auto_json="${SCRIPT_DIR}/../fast/stages-aw/0-bootstrap/0-bootstrap.auto.tfvars.json"
+  local tf_aw_location=""
+  local loc=""
+
+  AW_REGIONS=()
+  add_aw_region "${AW_REGION:-}"
+  add_aw_region "${REGION:-}"
+
+  if [[ -f "./0-bootstrap.auto.tfvars.json" ]] && command -v jq >/dev/null 2>&1; then
+    tf_aw_location=$(jq -r '.assured_workloads.location // empty' "./0-bootstrap.auto.tfvars.json" 2>/dev/null || echo "")
+    add_aw_region "${tf_aw_location}"
+  fi
+  if [[ -f "${bootstrap_auto_json}" ]] && command -v jq >/dev/null 2>&1; then
+    tf_aw_location=$(jq -r '.assured_workloads.location // empty' "${bootstrap_auto_json}" 2>/dev/null || echo "")
+    add_aw_region "${tf_aw_location}"
+  fi
+  if [[ -f "${bootstrap_tfvars}" ]]; then
+    tf_aw_location=$(awk '
+      /^[[:space:]]*(#|\/\/)/ { next }
+      /^[[:space:]]*assured_workloads[[:space:]]*=[[:space:]]*\{/ { in_aw=1 }
+      in_aw && /location[[:space:]]*=/ {
+        line=$0
+        sub(/^.*location[[:space:]]*=[[:space:]]*"/, "", line)
+        sub(/".*$/, "", line)
+        print line
+        exit
+      }
+      in_aw && /\}/ { in_aw=0 }
+    ' "${bootstrap_tfvars}" 2>/dev/null || echo "")
+    add_aw_region "${tf_aw_location}"
+  fi
+
+  if [[ "${SCAN_ALL_AW_REGIONS:-false}" == "true" ]]; then
+    for loc in "${documented_locations[@]}"; do
+      add_aw_region "${loc}"
+    done
+  elif [[ ${#AW_REGIONS[@]} -eq 0 ]]; then
+    add_aw_region "us-east4"
+  fi
+}
+
+# Return 0 if an Assured Workload belongs to the current enclave, matching
+# either its resources[].resourceId against AW_FOLDER_ID /
+# COMMON_SERVICES_FOLDER_ID or its displayName against PREFIX as a delimited
+# token (e.g. StellarEngine-<prefix> or <prefix>-*). Fails closed otherwise.
+workload_belongs_to_enclave() {
+  local display_name="${1:-}"
+  local resource_ids="${2:-}"
+  local normalized_prefix=""
+  local normalized_name=""
+  local normalized_ids=""
+  local aw_folder_num="${AW_FOLDER_ID:-}"
+  local cs_folder_num="${COMMON_SERVICES_FOLDER_ID:-}"
+  local candidate_id=""
+
+  aw_folder_num="${aw_folder_num#folders/}"
+  cs_folder_num="${cs_folder_num#folders/}"
+
+  if [[ -n "${resource_ids}" ]]; then
+    normalized_ids=" ${resource_ids//;/ } "
+    normalized_ids="${normalized_ids//,/ }"
+    normalized_ids="${normalized_ids//$'\t'/ }"
+    for candidate_id in "${aw_folder_num}" "${cs_folder_num}"; do
+      [[ -n "${candidate_id}" ]] || continue
+      if [[ "${normalized_ids}" == *" ${candidate_id} "* || "${normalized_ids}" == *" folders/${candidate_id} "* ]]; then
+        return 0
+      fi
+    done
+  fi
+
+  if [[ -n "${PREFIX:-}" && -n "${display_name}" ]]; then
+    normalized_prefix=$(printf '%s' "${PREFIX}" | tr '[:upper:]' '[:lower:]')
+    normalized_name=$(printf '%s' "${display_name}" | tr '[:upper:]' '[:lower:]')
+    case "${normalized_name}" in
+      "${normalized_prefix}"|"${normalized_prefix}"-*|*-"${normalized_prefix}"|*-"${normalized_prefix}"-*|"${normalized_prefix}"_*|*_"${normalized_prefix}"|*_"${normalized_prefix}"_*|"${normalized_prefix}"\ *|*\ "${normalized_prefix}"|*\ "${normalized_prefix}"\ *)
+        return 0
+        ;;
+    esac
+  fi
+
+  return 1
+}
+
+# Extract project IDs or numeric project numbers directly attached to an
+# Assured Workload, handling both CONSUMER_PROJECT numeric IDs and projects/
+# prefixed values.
+list_aw_workload_projects() {
+  local workload="$1"
+  local aw_location="$2"
+  local raw_resources=""
+  local res_type=""
+  local res_id=""
+
+  raw_resources=$(gcloud assured workloads describe "${workload}" \
+    --location="${aw_location}" \
+    --flatten="resources[]" \
+    --format="value(resources.resourceType,resources.resourceId)" 2>/dev/null || echo "")
+
+  [[ -n "${raw_resources}" ]] || return 0
+
+  while IFS=$'\t' read -r res_type res_id; do
+    if [[ -z "${res_id}" && "${res_type}" == *" "* ]]; then
+      res_id="${res_type#* }"
+      res_type="${res_type%% *}"
+    elif [[ -z "${res_id}" ]]; then
+      res_id="${res_type}"
+      res_type=""
+    fi
+    if [[ "${res_type}" == "CONSUMER_PROJECT" ]]; then
+      [[ -n "${res_id}" ]] && printf '%s\n' "${res_id#projects/}"
+    elif [[ "${res_id}" == projects/* ]]; then
+      printf '%s\n' "${res_id#projects/}"
+    fi
+  done <<< "${raw_resources}"
+}
+
+# Invalidate the cached Assured Workloads inventory after a workload deletion
+# so subsequent lookups do not retry deleting the same workload.
+invalidate_aw_workload_inventory() {
+  AW_INVENTORY_LOADED="false"
+  AW_WORKLOAD_INVENTORY=()
+}
+
+# Cache the organization's Assured Workloads inventory once per run so orphaned
+# project checks do not repeat serial gcloud calls across every location.
+load_aw_workload_inventory() {
+  local aw_location=""
+  local location_workloads=""
+  local entry=""
+
+  if [[ "${AW_INVENTORY_LOADED:-false}" == "true" ]]; then
+    return 0
+  fi
+
+  populate_aw_regions
+  AW_WORKLOAD_INVENTORY=()
+
+  if [[ ${#AW_REGIONS[@]} -gt 0 ]]; then
+    for aw_location in "${AW_REGIONS[@]}"; do
+      location_workloads=$(gcloud assured workloads list \
+        --organization="${ORGANIZATION_ID}" \
+        --location="${aw_location}" \
+        --format="value(name,resources[].resourceId)" 2>/dev/null || echo "")
+      if [[ -n "${location_workloads}" ]]; then
+        while IFS= read -r entry; do
+          [[ -n "${entry}" ]] || continue
+          AW_WORKLOAD_INVENTORY+=("${aw_location}"$'\t'"${entry}")
+        done <<< "${location_workloads}"
+      fi
+    done
+  fi
+
+  AW_INVENTORY_LOADED="true"
+}
+
+# Match an orphaned project ID, project number, or ancestor folder ID against
+# the cached Assured Workloads inventory. Sets MATCHED_AW_WORKLOAD and
+# MATCHED_AW_LOCATION on hit.
+find_aw_workload_for_project() {
+  local target_project="${1:-}"
+  local target_project_number="${2:-}"
+  local target_ancestors="${3:-}"
+  local entry=""
+  local aw_location=""
+  local workload_name=""
+  local resource_ids=""
+  local normalized=""
+  local ancestor_id=""
+  local normalized_ancestors=""
+
+  MATCHED_AW_WORKLOAD=""
+  MATCHED_AW_LOCATION=""
+
+  [[ -n "${target_project}" || -n "${target_project_number}" || -n "${target_ancestors}" ]] || return 1
+
+  if [[ -z "${target_ancestors}" && -n "${target_project}" ]]; then
+    target_ancestors=$(gcloud projects get-ancestors "${target_project}" \
+      --filter="type=folder" \
+      --format="value(id)" 2>/dev/null || echo "")
+  fi
+
+  if [[ -n "${target_ancestors}" ]]; then
+    normalized_ancestors=$(printf '%s\n' "${target_ancestors}" | tr ',;\t\r\n' '     ')
+  fi
+
+  load_aw_workload_inventory
+  if [[ ${#AW_WORKLOAD_INVENTORY[@]} -eq 0 ]]; then
+    return 1
+  fi
+
+  for entry in "${AW_WORKLOAD_INVENTORY[@]}"; do
+    IFS=$'\t' read -r aw_location workload_name resource_ids <<< "${entry}"
+    [[ -n "${resource_ids}" ]] || continue
+    normalized=" ${resource_ids//;/ } "
+    normalized="${normalized//,/ }"
+    normalized="${normalized//$'\t'/ }"
+    if [[ -n "${target_project}" ]] && \
+      [[ "${normalized}" == *" ${target_project} "* || "${normalized}" == *" projects/${target_project} "* ]]; then
+      MATCHED_AW_WORKLOAD="${workload_name}"
+      MATCHED_AW_LOCATION="${aw_location}"
+      return 0
+    fi
+    if [[ -n "${target_project_number}" ]] && \
+      [[ "${normalized}" == *" ${target_project_number} "* || "${normalized}" == *" projects/${target_project_number} "* ]]; then
+      MATCHED_AW_WORKLOAD="${workload_name}"
+      MATCHED_AW_LOCATION="${aw_location}"
+      return 0
+    fi
+    if [[ -n "${normalized_ancestors}" ]]; then
+      for ancestor_id in ${normalized_ancestors}; do
+        ancestor_id="${ancestor_id#folders/}"
+        [[ -n "${ancestor_id}" ]] || continue
+        if [[ "${normalized}" == *" ${ancestor_id} "* || "${normalized}" == *" folders/${ancestor_id} "* ]]; then
+          MATCHED_AW_WORKLOAD="${workload_name}"
+          MATCHED_AW_LOCATION="${aw_location}"
+          return 0
+        fi
+      done
+    fi
+  done
+
+  return 1
+}
 
 
 ########### Stage 3 - Security ############
@@ -1147,32 +1441,48 @@ EOF
             log_info "Waiting 90 seconds for IAM policy changes..."; sleep 90
           fi
 
-          # List and delete Assured Workloads (with proper project cleanup)
-          log_info "Listing Assured Workloads in organization ${ORGANIZATION_ID}..."
-          local workloads
-          workloads=$(gcloud assured workloads list \
-            --organization="${ORGANIZATION_ID}" \
-            --location="${AW_REGION:-us-east4}" \
-            --format="value(name)" 2>/dev/null)
+          # List and delete enclave-scoped Assured Workloads across configured locations
+          populate_aw_regions
+          log_info "Listing Assured Workloads in organization ${ORGANIZATION_ID} across locations: ${AW_REGIONS[*]}..."
+          local aw_location
+          local found_workloads=false
+          for aw_location in "${AW_REGIONS[@]}"; do
+            local workloads
+            workloads=$(gcloud assured workloads list \
+              --organization="${ORGANIZATION_ID}" \
+              --location="${aw_location}" \
+              --format="value(name,displayName,resources[].resourceId)" 2>/dev/null || echo "")
 
-          if [[ -n "$workloads" ]]; then
-            log_info "Found Assured Workloads to delete:"
-            echo "$workloads"
+            if [[ -z "$workloads" ]]; then
+              continue
+            fi
 
-            for workload in $workloads; do
-              log_info "Processing Assured Workload: $workload"
+            local matched_in_location=false
+            local workload=""
+            local workload_display_name=""
+            local workload_resource_ids=""
+            while IFS=$'\t' read -r workload workload_display_name workload_resource_ids; do
+              [[ -n "$workload" ]] || continue
 
-              # First, get all projects in this workload
+              if ! workload_belongs_to_enclave "${workload_display_name}" "${workload_resource_ids}"; then
+                log_info "Skipping unrelated Assured Workload '${workload_display_name:-${workload}}' in ${aw_location} (does not match prefix '${PREFIX:-}' or enclave folder)"
+                continue
+              fi
+
+              found_workloads=true
+              matched_in_location=true
+              log_info "Processing enclave Assured Workload: ${workload_display_name:-${workload}} (${workload}) in ${aw_location}"
+
+              # First, get all projects in this workload (handles numeric CONSUMER_PROJECT IDs and projects/ prefixes)
               local workload_projects
-              workload_projects=$(gcloud assured workloads describe "$workload" \
-                --location="${AW_REGION:-us-east4}" \
-                --format="value(resources[].resourceId)" 2>/dev/null | grep "^projects/" | sed 's|projects/||' || echo "")
+              workload_projects=$(list_aw_workload_projects "$workload" "${aw_location}")
 
               if [[ -n "$workload_projects" ]]; then
                 log_info "Found projects in workload that need cleanup:"
                 echo "$workload_projects"
 
                 # Delete each project in the workload
+                local project
                 for project in $workload_projects; do
                   log_info "Attempting to delete project $project from workload"
 
@@ -1208,8 +1518,9 @@ EOF
               while [[ $attempt -le $max_attempts ]]; do
                 log_info "Attempt $attempt/$max_attempts to delete workload $workload"
 
-                if gcloud_safe assured workloads delete "$workload" --location="${AW_REGION:-us-east4}"; then
+                if gcloud_safe assured workloads delete "$workload" --location="${aw_location}"; then
                   log_info "Successfully deleted Assured Workload: $workload"
+                  invalidate_aw_workload_inventory
                   break
                 else
                   log_warn "Attempt $attempt failed - workload may still contain resources"
@@ -1218,7 +1529,7 @@ EOF
                     log_info "Checking workload contents..."
                     local remaining_resources
                     remaining_resources=$(gcloud assured workloads describe "$workload" \
-                      --location="${AW_REGION:-us-east4}" \
+                      --location="${aw_location}" \
                       --format="value(resources[].resourceId)" 2>/dev/null || echo "")
 
                     if [[ -n "$remaining_resources" ]]; then
@@ -1230,6 +1541,7 @@ EOF
                       local max_wait=24  # 2 minutes in 5-second intervals
                       while [[ $wait_count -lt $max_wait ]]; do
                         local still_exists=false
+                        local resource
                         for resource in $remaining_resources; do
                           if [[ "$resource" =~ ^projects/ ]]; then
                             local project_id=${resource#projects/}
@@ -1265,23 +1577,40 @@ EOF
                 log_error "The workload may still contain resources or have dependencies"
                 return 1
               fi
-            done
+            done <<< "$workloads"
 
-            # Verify workloads are actually deleted
-            log_info "Verifying Assured Workloads deletion..."
-            local remaining_workloads
-            remaining_workloads=$(gcloud assured workloads list \
-              --organization="${ORGANIZATION_ID}" \
-              --location="${AW_REGION:-us-east4}" \
-              --format="value(name)" 2>/dev/null || echo "")
+            if [[ "$matched_in_location" == "true" ]]; then
+              # Verify enclave workloads are actually deleted
+              log_info "Verifying enclave Assured Workloads deletion in ${aw_location}..."
+              local remaining_workloads_raw
+              local remaining_enclave_workloads=""
+              local rem_wl=""
+              local rem_name=""
+              local rem_res=""
+              remaining_workloads_raw=$(gcloud assured workloads list \
+                --organization="${ORGANIZATION_ID}" \
+                --location="${aw_location}" \
+                --format="value(name,displayName,resources[].resourceId)" 2>/dev/null || echo "")
 
-            if [[ -n "$remaining_workloads" ]]; then
-              log_warn "Some workloads may still exist: $remaining_workloads"
-              log_warn "This may cause issues with terraform destroy"
-            else
-              log_info "All Assured Workloads successfully deleted"
+              if [[ -n "$remaining_workloads_raw" ]]; then
+                while IFS=$'\t' read -r rem_wl rem_name rem_res; do
+                  [[ -n "$rem_wl" ]] || continue
+                  if workload_belongs_to_enclave "${rem_name}" "${rem_res}"; then
+                    remaining_enclave_workloads="${remaining_enclave_workloads}${rem_wl} "
+                  fi
+                done <<< "$remaining_workloads_raw"
+              fi
+
+              if [[ -n "$remaining_enclave_workloads" ]]; then
+                log_warn "Some enclave workloads may still exist in ${aw_location}: ${remaining_enclave_workloads}"
+                log_warn "This may cause issues with terraform destroy"
+              else
+                log_info "All enclave Assured Workloads successfully deleted in ${aw_location}"
+              fi
             fi
-          else
+          done
+
+          if [[ "$found_workloads" == "false" ]]; then
             log_info "No Assured Workloads found to delete"
           fi
 
@@ -1337,23 +1666,11 @@ EOF
   log_info "=========================================="
   log_info "FINAL ASSURED WORKLOADS CLEANUP (AUTOMATIC)"
   log_info "=========================================="
-  log_info "Checking ALL regions for Assured Workloads..."
+  log_info "Checking configured regions for enclave Assured Workloads..."
   current_account=$(gcloud config list --format 'value(core.account)')
 
-  # Check multiple regions (not just one)
-  AW_REGIONS=("us-east4" "us-west1" "us-central1" "us-east1")
-  if [[ -n "${AW_REGION:-}" ]]; then
-    # Add configured region if not already in list
-    if [[ ! " ${AW_REGIONS[*]} " == *" ${AW_REGION} "* ]]; then
-      AW_REGIONS+=("${AW_REGION}")
-    fi
-  fi
-  if [[ -n "${REGION:-}" ]]; then
-    # Add configured primary region if not already in list
-    if [[ ! " ${AW_REGIONS[*]} " == *" ${REGION} "* ]]; then
-      AW_REGIONS+=("${REGION}")
-    fi
-  fi
+  # Discover configured and documented Assured Workloads locations
+  populate_aw_regions
 
   log_info "Will check regions: ${AW_REGIONS[*]}"
   echo
@@ -1373,7 +1690,7 @@ EOF
       log_info "User already has Assured Workloads admin role"
     fi
 
-  # List and handle existing workloads across ALL regions
+  # List and handle enclave-scoped workloads across configured regions
   total_workloads_found=0
   total_workloads_deleted=0
   total_workloads_retained=0
@@ -1383,189 +1700,185 @@ EOF
     workloads=$(gcloud assured workloads list \
       --organization="${ORGANIZATION_ID}" \
       --location="${region}" \
-      --format="value(name)" 2>/dev/null || echo "")
+      --format="value(name,displayName,resources[].resourceId)" 2>/dev/null || echo "")
 
     if [[ -z "$workloads" ]]; then
       log_info "  No workloads found in $region"
       continue
     fi
 
-    workload_count=$(echo "$workloads" | wc -l)
-    total_workloads_found=$((total_workloads_found + workload_count))
-    log_info "  Found $workload_count workload(s) in $region"
+    while IFS=$'\t' read -r workload workload_name workload_resource_ids; do
+      [[ -n "$workload" ]] || continue
 
-    if [[ -n "$workloads" ]]; then
-
-      for workload in $workloads; do
+      if [[ -z "$workload_name" ]]; then
         workload_name=$(gcloud assured workloads describe "$workload" --location="${region}" --format="value(displayName)" 2>/dev/null || echo "Unknown")
-        log_info "  Processing: $workload_name (region: $region)"
+      fi
 
-        # Get projects in this workload
-        workload_projects=$(gcloud assured workloads describe "$workload" \
-          --location="${region}" \
-          --format="value(resources[].resourceId)" 2>/dev/null | grep "^projects/" | sed 's|projects/||' || echo "")
+      if ! workload_belongs_to_enclave "${workload_name}" "${workload_resource_ids}"; then
+        log_info "  Skipping unrelated workload: ${workload_name} (region: $region; does not match prefix '${PREFIX:-}' or enclave folder)"
+        continue
+      fi
 
-        if [[ -n "$workload_projects" ]]; then
-          log_info "Found projects in workload: $workload_projects"
+      total_workloads_found=$((total_workloads_found + 1))
+      log_info "  Processing enclave workload: $workload_name (region: $region)"
 
-          # Clean up each project
-          for project in $workload_projects; do
-            log_info "Cleaning up project $project from workload"
+      # Get projects in this workload (handles numeric CONSUMER_PROJECT IDs and projects/ prefixes)
+      workload_projects=$(list_aw_workload_projects "$workload" "${region}")
 
-            # Remove liens
-            gcloud_safe resource-manager liens list --project="$project" --format="value(name)" 2>/dev/null | while read -r lien; do
-              if [[ -n "$lien" ]]; then
-                log_info "Removing lien: $lien"
-                gcloud_safe resource-manager liens delete "$lien" || true
-              fi
-            done
+      if [[ -n "$workload_projects" ]]; then
+        log_info "Found projects in workload: $workload_projects"
 
-            # Unlink billing
-            gcloud_safe billing projects unlink "$project" 2>/dev/null || true
+        # Clean up each project
+        for project in $workload_projects; do
+          log_info "Cleaning up project $project from workload"
 
-            # Delete project and wait for completion
-            if gcloud_safe projects delete "$project" --quiet; then
-              log_info "Project $project deletion initiated, waiting for completion..."
-              wait_for_project_deletion "$project"
-            else
-              log_warn "Failed to delete project $project - will be handled by terraform later"
+          # Remove liens
+          gcloud_safe resource-manager liens list --project="$project" --format="value(name)" 2>/dev/null | while read -r lien; do
+            if [[ -n "$lien" ]]; then
+              log_info "Removing lien: $lien"
+              gcloud_safe resource-manager liens delete "$lien" || true
             fi
           done
-        fi
 
-        # Now delete the empty workload with proper retry logic
-        log_info "    Attempting to delete workload: $workload_name"
-        max_attempts=5
-        attempt=1
-        workload_deleted=false
+          # Unlink billing
+          gcloud_safe billing projects unlink "$project" 2>/dev/null || true
 
-        while [[ $attempt -le $max_attempts ]]; do
-          log_info "    Attempt $attempt/$max_attempts"
-
-          if gcloud_safe assured workloads delete "$workload" --location="${region}" --quiet; then
-            log_info "    ✓ Successfully deleted workload: $workload_name"
-            workload_deleted=true
-            ((total_workloads_deleted++)) || true
-            break
+          # Delete project and wait for completion
+          if gcloud_safe projects delete "$project" --quiet; then
+            log_info "Project $project deletion initiated, waiting for completion..."
+            wait_for_project_deletion "$project"
           else
-            log_warn "    Attempt $attempt failed - workload may still contain resources"
+            log_warn "Failed to delete project $project - will be handled by terraform later"
+          fi
+        done
+      fi
 
-            if [[ $attempt -lt $max_attempts ]]; then
-              # Check what resources are still in the workload
-              log_info "    Checking workload contents..."
+      # Now delete the empty workload with proper retry logic
+      log_info "    Attempting to delete workload: $workload_name"
+      max_attempts=5
+      attempt=1
+      workload_deleted=false
+
+      while [[ $attempt -le $max_attempts ]]; do
+        log_info "    Attempt $attempt/$max_attempts"
+
+        if gcloud_safe assured workloads delete "$workload" --location="${region}" --quiet; then
+          log_info "    ✓ Successfully deleted workload: $workload_name"
+          invalidate_aw_workload_inventory
+          workload_deleted=true
+          ((total_workloads_deleted++)) || true
+          break
+        else
+          log_warn "    Attempt $attempt failed - workload may still contain resources"
+
+          if [[ $attempt -lt $max_attempts ]]; then
+            # Check what resources are still in the workload
+            log_info "    Checking workload contents..."
+            remaining_resources=$(gcloud assured workloads describe "$workload" \
+              --location="${region}" \
+              --format="value(resources[].resourceId)" 2>/dev/null || echo "")
+
+            if [[ -n "$remaining_resources" ]]; then
+              log_info "Workload still contains: $remaining_resources"
+
+              # Aggressively clean up contained resources
+              for resource in $remaining_resources; do
+                if [[ "$resource" =~ ^[0-9]+$ ]]; then
+                   # It's a folder
+                   log_info "Found folder $resource in workload - attempting recursive cleanup"
+                   clean_folder_recursive "$resource"
+                fi
+              done
+
+              # Re-check contents after cleanup
               remaining_resources=$(gcloud assured workloads describe "$workload" \
-                --location="${region}" \
-                --format="value(resources[].resourceId)" 2>/dev/null || echo "")
+              --location="${region}" \
+              --format="value(resources[].resourceId)" 2>/dev/null || echo "")
 
-              if [[ -n "$remaining_resources" ]]; then
-                log_info "Workload still contains: $remaining_resources"
+              # Check if remaining resources are only undeletable Assured Workload folders
+              only_aw_folders=true
+              for resource in $remaining_resources; do
+                if [[ "$resource" =~ ^projects/ ]]; then
+                  # It's a project, not just a folder
+                  only_aw_folders=false
+                  break
+                elif [[ "$resource" =~ ^[0-9]+$ ]]; then
+                  # Check if it's an Assured Workload folder
+                  folder_info=$(gcloud resource-manager folders describe "$resource" --format="value(displayName)" 2>/dev/null || echo "")
 
-                # Aggressively clean up contained resources
-                for resource in $remaining_resources; do
-                  if [[ "$resource" =~ ^[0-9]+$ ]]; then
-                     # It's a folder
-                     log_info "Found folder $resource in workload - attempting recursive cleanup"
-                     clean_folder_recursive "$resource"
+                  # Verify if folder is actually empty
+                  is_empty=true
+                  if gcloud projects list --filter="parent.id=$resource" --format="value(projectId)" --limit=1 2>/dev/null | grep -q .; then
+                      is_empty=false
+                  elif gcloud resource-manager folders list --folder="$resource" --format="value(name)" --limit=1 2>/dev/null | grep -q .; then
+                      is_empty=false
                   fi
-                done
 
-                # Re-check contents after cleanup
-                remaining_resources=$(gcloud assured workloads describe "$workload" \
-                --location="${region}" \
-                --format="value(resources[].resourceId)" 2>/dev/null || echo "")
+                  if [[ "$is_empty" == "false" ]]; then
+                      log_warn "Folder $resource ($folder_info) is NOT empty - recursive cleanup might have failed"
+                      only_aw_folders=false
+                  elif ! echo "$folder_info" | grep -qi "StellarEngine"; then
+                    log_warn "Folder $resource ($folder_info) remains - might be retention protected"
+                  fi
+                fi
+              done
 
-                # Check if remaining resources are only undeletable Assured Workload folders
-                only_aw_folders=true
+              if [[ "$only_aw_folders" == "true" ]]; then
+                log_warn "    Workload only contains Assured Workload folders (30-day retention)"
+                log_warn "    Cannot delete now - will auto-delete after retention period"
+                ((total_workloads_retained++)) || true
+                break  # Break out of the attempt loop
+              fi
+
+              log_info "Waiting for resources to be fully deleted..."
+              # Poll for resource deletion status
+              wait_count=0
+              max_wait=24  # 2 minutes in 5-second intervals
+              while [[ $wait_count -lt $max_wait ]]; do
+                still_exists=false
                 for resource in $remaining_resources; do
                   if [[ "$resource" =~ ^projects/ ]]; then
-                    # It's a project, not just a folder
-                    only_aw_folders=false
-                    break
+                    project_id=${resource#projects/}
+                    # Check if project is truly active
+                    p_state=$(gcloud projects describe "$project_id" --format="value(lifecycleState)" 2>/dev/null || echo "DELETED")
+                    if [[ "$p_state" != "DELETED" ]] && [[ "$p_state" != "DELETE_REQUESTED" ]]; then
+                      still_exists=true
+                      break
+                    fi
                   elif [[ "$resource" =~ ^[0-9]+$ ]]; then
-                    # Check if it's an Assured Workload folder
-                    folder_info=$(gcloud resource-manager folders describe "$resource" --format="value(displayName)" 2>/dev/null || echo "")
-                    
-                    # Verify if folder is actually empty
-                    is_empty=true
-                    if gcloud projects list --filter="parent.id=$resource" --format="value(projectId)" --limit=1 2>/dev/null | grep -q .; then
-                        is_empty=false
-                    elif gcloud resource-manager folders list --folder="$resource" --format="value(name)" --limit=1 2>/dev/null | grep -q .; then
-                        is_empty=false
-                    fi
-
-                    if [[ "$is_empty" == "false" ]]; then
-                        log_warn "Folder $resource ($folder_info) is NOT empty - recursive cleanup might have failed"
-                        only_aw_folders=false
-                    elif ! echo "$folder_info" | grep -qi "StellarEngine"; then
-                      # It's a folder but not an Assured Workload folder
-                      # If we reached here, recursive cleanup failed to delete it?
-                      # Assume it might be an AW folder with different naming?
-                      # Or just assume we can't delete it.
-                      # Let's keep existing logic but be looser
-                      # only_aw_folders=false
-                      log_warn "Folder $resource ($folder_info) remains - might be retention protected"
-                    fi
-                  fi
-                done
-
-                if [[ "$only_aw_folders" == "true" ]]; then
-                  log_warn "    Workload only contains Assured Workload folders (30-day retention)"
-                  log_warn "    Cannot delete now - will auto-delete after retention period"
-                  ((total_workloads_retained++)) || true
-                  break  # Break out of the attempt loop
-                fi
-
-                log_info "Waiting for resources to be fully deleted..."
-                # Poll for resource deletion status
-                wait_count=0
-                max_wait=24  # 2 minutes in 5-second intervals
-                while [[ $wait_count -lt $max_wait ]]; do
-                  still_exists=false
-                  for resource in $remaining_resources; do
-                    if [[ "$resource" =~ ^projects/ ]]; then
-                      project_id=${resource#projects/}
-                      project_id=${resource#projects/}
-                      # Check if project is truly active
-                      p_state=$(gcloud projects describe "$project_id" --format="value(lifecycleState)" 2>/dev/null || echo "DELETED")
-                      if [[ "$p_state" != "DELETED" ]] && [[ "$p_state" != "DELETE_REQUESTED" ]]; then
+                    # Folder ID - check if it still exists (excluding Assured Workload folders)
+                    folder_info=$(gcloud resource-manager folders describe "$resource" --format="value(displayName,lifecycleState)" 2>/dev/null || echo "")
+                    if [[ -n "$folder_info" ]] && echo "$folder_info" | grep -q "ACTIVE"; then
+                      if ! echo "$folder_info" | grep -qi "StellarEngine"; then
+                        # Non-Assured Workload folder still exists
                         still_exists=true
                         break
                       fi
-                    elif [[ "$resource" =~ ^[0-9]+$ ]]; then
-                      # Folder ID - check if it still exists (excluding Assured Workload folders)
-                      folder_info=$(gcloud resource-manager folders describe "$resource" --format="value(displayName,lifecycleState)" 2>/dev/null || echo "")
-                      if [[ -n "$folder_info" ]] && echo "$folder_info" | grep -q "ACTIVE"; then
-                        if ! echo "$folder_info" | grep -qi "StellarEngine"; then
-                          # Non-Assured Workload folder still exists
-                          still_exists=true
-                          break
-                        fi
-                      fi
                     fi
-                  done
-
-                  if [[ "$still_exists" == "false" ]]; then
-                    log_info "All deletable resources are now deleted"
-                    break
                   fi
-
-                  sleep 5
-                  wait_count=$((wait_count + 1))
                 done
-              fi
+
+                if [[ "$still_exists" == "false" ]]; then
+                  log_info "All deletable resources are now deleted"
+                  break
+                fi
+
+                sleep 5
+                wait_count=$((wait_count + 1))
+              done
             fi
           fi
-          ((attempt++))
-        done
-
-        if [[ "$workload_deleted" == "false" ]] && [[ $attempt -gt $max_attempts ]]; then
-          log_error "    ✗ Failed to delete workload: $workload_name"
-          log_error "    This workload may require manual deletion"
-          ((total_workloads_retained++)) || true
         fi
-        echo
+        ((attempt++))
       done
-    fi
+
+      if [[ "$workload_deleted" == "false" ]] && [[ $attempt -gt $max_attempts ]]; then
+        log_error "    ✗ Failed to delete workload: $workload_name"
+        log_error "    This workload may require manual deletion"
+        ((total_workloads_retained++)) || true
+      fi
+      echo
+    done <<< "$workloads"
   done
 
   # Summary of Assured Workloads cleanup
@@ -1573,23 +1886,35 @@ EOF
   log_info "=========================================="
   log_info "ASSURED WORKLOADS CLEANUP SUMMARY"
   log_info "=========================================="
-  log_info "Total workloads found: $total_workloads_found"
+  log_info "Total enclave workloads found: $total_workloads_found"
   log_info "Successfully deleted: $total_workloads_deleted"
   if [[ $total_workloads_retained -gt 0 ]]; then
     log_warn "Retained (30-day retention): $total_workloads_retained"
     log_warn "These will auto-delete after the retention period expires"
   fi
 
-  # Final verification across all regions
-  log_info "Verifying remaining workloads across all regions..."
+  # Final verification across checked regions (enclave-scoped)
+  log_info "Verifying remaining enclave workloads across checked regions..."
   remaining_count=0
   for region in "${AW_REGIONS[@]}"; do
-    remaining=$(gcloud assured workloads list --organization="${ORGANIZATION_ID}" --location="${region}" --format="value(displayName)" 2>/dev/null || echo "")
-    if [[ -n "$remaining" ]]; then
-      count=$(echo "$remaining" | wc -l)
-      remaining_count=$((remaining_count + count))
-      formatted_remaining=$(echo "$remaining" | tr '\n' ' ')
-      log_warn "Region $region still has $count workload(s): $formatted_remaining"
+    remaining_raw=$(gcloud assured workloads list \
+      --organization="${ORGANIZATION_ID}" \
+      --location="${region}" \
+      --format="value(name,displayName,resources[].resourceId)" 2>/dev/null || echo "")
+    if [[ -n "$remaining_raw" ]]; then
+      region_remaining=""
+      region_count=0
+      while IFS=$'\t' read -r rem_wl rem_name rem_res; do
+        [[ -n "$rem_wl" ]] || continue
+        if workload_belongs_to_enclave "${rem_name}" "${rem_res}"; then
+          region_count=$((region_count + 1))
+          region_remaining="${region_remaining}${rem_name:-${rem_wl}} "
+        fi
+      done <<< "$remaining_raw"
+      if [[ $region_count -gt 0 ]]; then
+        remaining_count=$((remaining_count + region_count))
+        log_warn "Region $region still has $region_count enclave workload(s): ${region_remaining}"
+      fi
     fi
   done
 
@@ -1835,21 +2160,23 @@ if promptUser "Would you like to check for and clean up any orphaned resources?"
             log_info "Project creation time: $creation_time"
 
             # Check if part of Assured Workloads and handle automatically
-            if gcloud assured workloads list --organization="${ORGANIZATION_ID}" --location="${AW_REGION:-us-east4}" 2>/dev/null | grep -q "$project"; then
-              log_warn "Project $project is part of Assured Workloads - attempting automatic cleanup"
+            containing_workload=""
+            containing_location=""
+            if find_aw_workload_for_project "${project}" "${project_number:-}"; then
+              containing_workload="${MATCHED_AW_WORKLOAD}"
+              containing_location="${MATCHED_AW_LOCATION}"
+            fi
 
-                        # Find the specific workload containing this project
-                        containing_workload=$(gcloud assured workloads list \
-                          --organization="${ORGANIZATION_ID}" \                --location="${AW_REGION:-us-east4}" \
-                --format="table(name)" --filter="resources.resourceId:projects/$project" \
-                --format="value(name)" 2>/dev/null | head -1)
+            if [[ -n "$containing_location" ]]; then
+              log_warn "Project $project is part of Assured Workloads in ${containing_location} - attempting automatic cleanup"
 
               if [[ -n "$containing_workload" ]]; then
                 log_info "Found workload containing project: $containing_workload"
 
-                            # Grant Assured Workloads admin if needed
-                            current_account=$(gcloud config list --format 'value(core.account)')
-                            if ! gcloud organizations get-iam-policy "${ORGANIZATION_ID}" --flatten="bindings[].members" --format="table(bindings.role,bindings.members)" | grep -q "roles/assuredworkloads.admin.*$current_account"; then                  log_info "Granting Assured Workloads admin role to $current_account"
+                # Grant Assured Workloads admin if needed
+                current_account=$(gcloud config list --format 'value(core.account)')
+                if ! gcloud organizations get-iam-policy "${ORGANIZATION_ID}" --flatten="bindings[].members" --format="table(bindings.role,bindings.members)" | grep -q "roles/assuredworkloads.admin.*$current_account"; then
+                  log_info "Granting Assured Workloads admin role to $current_account"
                   gcloud_safe organizations add-iam-policy-binding "${ORGANIZATION_ID}" \
                     --member="user:$current_account" \
                     --role="roles/assuredworkloads.admin"
@@ -1858,8 +2185,9 @@ if promptUser "Would you like to check for and clean up any orphaned resources?"
 
                 # Try to delete the entire workload (which should delete projects)
                 log_info "Attempting to delete workload $containing_workload (which will delete project $project)"
-                if gcloud_safe assured workloads delete "$containing_workload" --location="${AW_REGION:-us-east4}"; then
+                if gcloud_safe assured workloads delete "$containing_workload" --location="${containing_location}"; then
                   log_info "Successfully deleted workload and project via Assured Workloads"
+                  invalidate_aw_workload_inventory
                 else
                   log_error "Failed to delete workload automatically"
                   log_error "Go to: https://console.cloud.google.com/assuredworkloads and delete the workload manually"

@@ -55,6 +55,16 @@ variable "automation" {
       resman   = string
       resman-r = string
     })
+    ssm_instance = optional(object({
+      branch_protection = optional(object({
+        enabled                   = optional(bool, false)
+        minimum_approvals_count   = optional(number, 1)
+        require_comments_resolved = optional(bool, true)
+        require_linear_history    = optional(bool, false)
+      }), {})
+      id       = string
+      location = string
+    }))
   })
 }
 
@@ -156,19 +166,28 @@ variable "cicd_repositories" {
       v == null || (
         try(v.identity_provider, null) != null
         ||
-        try(v.type, null) == "sourcerepo"
+        try(v.type, null) == "ssm"
       )
     ])
-    error_message = "Non-null repositories need a non-null provider unless type is 'sourcerepo'."
+    error_message = "Non-null repositories need a non-null provider unless type is 'ssm'."
   }
   validation {
     condition = alltrue([
       for k, v in coalesce(var.cicd_repositories, {}) :
       v == null || (
-        contains(["github", "gitlab", "sourcerepo"], coalesce(try(v.type, null), "null"))
+        contains(["github", "gitlab", "ssm"], coalesce(try(v.type, null), "null"))
       )
     ])
-    error_message = "Invalid repository type, supported types: 'github' 'gitlab' or 'sourcerepo'."
+    error_message = "Invalid repository type, supported types: 'github' 'gitlab' or 'ssm'."
+  }
+  validation {
+    condition = (
+      !contains(["IL4", "IL5"], coalesce(var.assured_workloads.regime, ""))
+      || !anytrue([
+        for k, v in coalesce(var.cicd_repositories, {}) : try(v.type, null) == "ssm"
+      ])
+    )
+    error_message = "Secure Source Manager ('ssm') is not supported in IL4 or IL5 compliance regimes. Use 'github' or 'gitlab' instead."
   }
 }
 
@@ -216,10 +235,37 @@ variable "factories_config" {
   description = "Configuration for the resource factories or external data."
   type = object({
     checklist_data = optional(string)
-    org_policies   = optional(string, "data/org-policies")
+    # Opt-in org policy factories for environment and tenant folders. Each
+    # path holds one subdirectory per folder (lowercased envs_folders key or
+    # <env>-<tenant> key) with modules/folder org policy YAML files.
+    folder_org_policies = optional(object({
+      envs    = optional(string)
+      tenants = optional(string)
+    }), {})
+    org_policies = optional(string, "data/org-policies")
   })
   nullable = false
   default  = {}
+  validation {
+    condition = alltrue([
+      for p in [
+        try(var.factories_config.folder_org_policies.envs, null),
+        try(var.factories_config.folder_org_policies.tenants, null),
+      ] :
+      p == null || (
+        trimspace(p == null ? "-" : p) != "" &&
+        length(fileset(
+          pathexpand(
+            p == null || trimspace(p == null ? "" : p) == "" ? "-" : p
+          ),
+          "*/*.yaml"
+        )) > 0
+      )
+    ])
+    error_message = (
+      "Folder org policy path needs a directory with <folder-key>/*.yaml."
+    )
+  }
 }
 
 variable "fast_features" {
@@ -388,13 +434,42 @@ variable "team_folders" {
     iam_by_principals        = map(list(string))
     impersonation_principals = list(string)
     cicd = optional(object({
-      branch            = string
-      identity_provider = string
+      branch            = optional(string)
+      identity_provider = optional(string)
       name              = string
       type              = string
     }))
   }))
   default = null
+  validation {
+    condition = alltrue([
+      for k, v in coalesce(var.team_folders, {}) :
+      try(v.cicd, null) == null || (
+        try(v.cicd.identity_provider, null) != null
+        ||
+        try(v.cicd.type, null) == "ssm"
+      )
+    ])
+    error_message = "Non-null team CI/CD repositories need a non-null provider unless type is 'ssm'."
+  }
+  validation {
+    condition = alltrue([
+      for k, v in coalesce(var.team_folders, {}) :
+      try(v.cicd, null) == null || (
+        contains(["github", "gitlab", "ssm"], coalesce(try(v.cicd.type, null), "null"))
+      )
+    ])
+    error_message = "Invalid team CI/CD repository type, supported types: 'github' 'gitlab' or 'ssm'."
+  }
+  validation {
+    condition = (
+      !contains(["IL4", "IL5"], coalesce(var.assured_workloads.regime, ""))
+      || !anytrue([
+        for k, v in coalesce(var.team_folders, {}) : try(v.cicd.type, null) == "ssm"
+      ])
+    )
+    error_message = "Secure Source Manager ('ssm') is not supported in IL4 or IL5 compliance regimes. Use 'github' or 'gitlab' instead."
+  }
 }
 
 variable "tenants" {
@@ -411,6 +486,30 @@ variable "tenants" {
       gcs = string
       kms = string
     }))
+    # Inline org policies applied to every environment folder of this tenant,
+    # keyed by constraint name using the modules/folder org_policies schema.
+    org_policies = optional(map(object({
+      inherit_from_parent = optional(bool) # for list policies only.
+      reset               = optional(bool)
+      rules = optional(list(object({
+        allow = optional(object({
+          all    = optional(bool)
+          values = optional(list(string))
+        }))
+        deny = optional(object({
+          all    = optional(bool)
+          values = optional(list(string))
+        }))
+        enforce = optional(bool) # for boolean policies only.
+        condition = optional(object({
+          description = optional(string)
+          expression  = optional(string)
+          location    = optional(string)
+          title       = optional(string)
+        }), {})
+        parameters = optional(string)
+      })), [])
+    })), {})
     organization = optional(object({
       customer_id = string
       domain      = string

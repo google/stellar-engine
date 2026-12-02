@@ -84,20 +84,30 @@ locals {
       billing_export = module.billing-export-project[0].number
     }
   )
-  _lockdown_gcs_buckets = !local._bind_bucket_lockdown_tags ? {} : {
-    bootstrap = {
-      id   = module.automation-tf-bootstrap-gcs.bucket.id
-      name = module.automation-tf-bootstrap-gcs.name
+  _lockdown_gcs_buckets = !local._bind_bucket_lockdown_tags ? {} : merge(
+    {
+      bootstrap = {
+        id   = module.automation-tf-bootstrap-gcs.bucket.id
+        name = module.automation-tf-bootstrap-gcs.name
+      }
+      output = {
+        id   = module.automation-tf-output-gcs.bucket.id
+        name = module.automation-tf-output-gcs.name
+      }
+      resman = {
+        id   = module.automation-tf-resman-gcs.bucket.id
+        name = module.automation-tf-resman-gcs.name
+      }
+    },
+    # Only Stage 0 principals read or write the checklist bucket, and all of
+    # them are already exempt through local._tfstate_bucket_exceptions.
+    !local.uses_checklist ? {} : {
+      checklist = {
+        id   = module.automation-tf-checklist-gcs[0].bucket.id
+        name = module.automation-tf-checklist-gcs[0].name
+      }
     }
-    output = {
-      id   = module.automation-tf-output-gcs.bucket.id
-      name = module.automation-tf-output-gcs.name
-    }
-    resman = {
-      id   = module.automation-tf-resman-gcs.bucket.id
-      name = module.automation-tf-resman-gcs.name
-    }
-  }
+  )
 }
 
 resource "google_tags_tag_key" "platform_scope" {
@@ -154,6 +164,7 @@ resource "google_tags_location_tag_binding" "iac_bucket_lockdown" {
   tag_value = local._bucket_lockdown_tag_value_id
   depends_on = [
     module.automation-tf-bootstrap-gcs,
+    module.automation-tf-checklist-gcs,
     module.automation-tf-output-gcs,
     module.automation-tf-resman-gcs,
   ]

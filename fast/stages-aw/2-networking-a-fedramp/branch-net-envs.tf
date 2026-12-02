@@ -18,6 +18,35 @@
 
 locals {
   _fw_policy_dir = "${var.factories_config.data_dir}/firewall-policies"
+  _env_keys_by_lower = {
+    for k in keys(var.envs_folders) : lower(k) => k
+  }
+  _spoke_sa_env = {
+    for k in keys(var.envs_folders) :
+    k => (lower(k) == "prod" ? "prod" : "dev")
+  }
+  _spoke_dns_admins = {
+    for k in keys(var.envs_folders) : k => compact([
+      try(
+        local.service_accounts["gke-${lower(k)}"],
+        local.service_accounts["gke-${local._spoke_sa_env[k]}"],
+        null
+      ),
+      try(
+        local.service_accounts["project-factory-${lower(k)}"],
+        local.service_accounts[
+          "project-factory-${local._spoke_sa_env[k]}"
+        ],
+        null
+      ),
+    ])
+  }
+  _spoke_svc_projects = {
+    for k in keys(var.envs_folders) : k => [
+      for _, v in var.tenant_accounts :
+      v.main_project if lower(v.env) == lower(k)
+    ]
+  }
   _spoke_fw_egress_files = {
     for k in keys(var.envs_folders) :
     k => "${local._fw_policy_dir}/${lower(k)}-egress.yaml"
@@ -53,8 +82,10 @@ locals {
           tenant          = ta.tenant
           admin_principal = ta.admin_principal
           region          = region
-          env             = ta.env
-          subnet_name     = s.name
+          env = lookup(
+            local._env_keys_by_lower, lower(ta.env), ta.env
+          )
+          subnet_name = s.name
         }
       ]
     ]
@@ -105,10 +136,7 @@ module "env-spoke-projects" {
     lookup(var.spoke_project_iam, lower(each.key), lookup(var.spoke_project_iam, each.key, {})),
     {
       "roles/dns.admin" = distinct(concat(
-        compact([
-          try(local.service_accounts["gke-${lower(each.key)}"], null),
-          try(local.service_accounts["project-factory-${lower(each.key)}"], null),
-        ]),
+        local._spoke_dns_admins[each.key],
         lookup(
           lookup(var.spoke_project_iam, lower(each.key), lookup(var.spoke_project_iam, each.key, {})),
           "roles/dns.admin",
@@ -148,16 +176,17 @@ module "env-spoke-vpc" {
   routes  = local._default_egress_routes
   subnets = try(var.subnets[lower(each.key)], [])
   subnets_proxy_only = [{
-    region        = var.regions.primary
-    active        = true
-    name          = lower("proxy-${var.regions.primary}")
-    ip_cidr_range = var.proxy_subnets[each.key]
+    region = var.regions.primary
+    active = true
+    name   = lower("proxy-${var.regions.primary}")
+    ip_cidr_range = coalesce(
+      lookup(var.proxy_subnets, lower(each.key), null),
+      lookup(var.proxy_subnets, each.key, null)
+    )
   }]
 
-  shared_vpc_host = true
-  shared_vpc_service_projects = [
-    for k, v in var.tenant_accounts : v.main_project if v.env == each.key
-  ]
+  shared_vpc_host             = true
+  shared_vpc_service_projects = local._spoke_svc_projects[each.key]
 }
 
 module "env-spoke-firewall-policy" {

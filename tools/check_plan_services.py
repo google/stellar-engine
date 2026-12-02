@@ -178,6 +178,24 @@ def _extract_string_list(values: Any, source: str) -> set[str]:
     return services
 
 
+def _is_true(value: Any) -> bool:
+    """Returns True for boolean True or case-insensitive string 'true'."""
+    return value is True or (
+        isinstance(value, str) and value.strip().lower() == "true"
+    )
+
+
+def _has_condition(rule: dict[str, Any]) -> bool:
+    """Returns True when a rule declares a non-empty condition."""
+    condition = rule.get("condition")
+    if not condition:
+        return False
+    if isinstance(condition, dict):
+        expression = condition.get("expression")
+        return isinstance(expression, str) and bool(expression.strip())
+    return bool(str(condition).strip())
+
+
 def _extract_policy_rules(
     policy: Any,
     source: str,
@@ -206,7 +224,7 @@ def _extract_policy_rules(
                 raise PlanGateError(
                     f"Expected mapping for rule.allow in {source}"
                 )
-            if allow_block.get("all") is True:
+            if _is_true(allow_block.get("all")) and not _has_condition(rule):
                 raise PlanGateError(
                     f"Policy in {source} sets allow.all=true instead of an "
                     "explicit service allowlist"
@@ -223,7 +241,7 @@ def _extract_policy_rules(
                 raise PlanGateError(
                     f"Expected mapping for rule.deny in {source}"
                 )
-            if deny_block.get("all") is True and "condition" not in rule:
+            if _is_true(deny_block.get("all")) and not _has_condition(rule):
                 deny_all = True
             denied.update(
                 _extract_string_list(
@@ -241,30 +259,37 @@ def _extract_gcloud_spec(
     source: str,
 ) -> tuple[set[str], set[str]] | None:
     """Extracts values from gcloud org-policies describe YAML output."""
-    spec = data.get("spec")
-    if not isinstance(spec, dict) or not isinstance(spec.get("rules"), list):
-        return None
     name = data.get("name")
     if isinstance(name, str) and not name.endswith("restrictServiceUsage"):
         return None
+    spec = data.get("spec")
+    spec_label = "spec"
+    if not isinstance(spec, dict) or not isinstance(spec.get("rules"), list):
+        spec = data.get("dryRunSpec")
+        spec_label = "dryRunSpec"
+    if not isinstance(spec, dict) or not isinstance(spec.get("rules"), list):
+        return None
     allowed: set[str] = set()
     denied: set[str] = set()
+    deny_all = False
     for rule in spec["rules"]:
         if not isinstance(rule, dict):
             raise PlanGateError(
-                f"Expected mapping entry in spec.rules in {source}"
+                f"Expected mapping entry in {spec_label}.rules in {source}"
             )
-        if rule.get("allowAll") is True:
+        if _is_true(rule.get("allowAll")) and not _has_condition(rule):
             raise PlanGateError(
                 f"Policy in {source} sets allowAll=true instead of an "
                 "explicit service allowlist"
             )
+        if _is_true(rule.get("denyAll")) and not _has_condition(rule):
+            deny_all = True
         values_block = rule.get("values")
         if values_block is None:
             continue
         if not isinstance(values_block, dict):
             raise PlanGateError(
-                f"Expected mapping for spec.rules[].values in {source}"
+                f"Expected mapping for {spec_label}.rules[].values in {source}"
             )
         allowed.update(
             _extract_string_list(
@@ -278,6 +303,8 @@ def _extract_gcloud_spec(
                 f"{source} (deniedValues)",
             )
         )
+    if deny_all:
+        return set(), denied
     return allowed, denied
 
 

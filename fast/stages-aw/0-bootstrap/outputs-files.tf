@@ -43,3 +43,10 @@ resource "local_file" "workflows" {
   filename        = "${try(pathexpand(var.outputs_location), "")}/workflows/${each.key}-workflow.yaml"
   content         = try(each.value, null)
 }
+
+resource "local_file" "triggers" {
+  for_each        = var.outputs_location == null ? {} : local.cicd_triggers
+  file_permission = "0600"
+  filename        = "${try(pathexpand(var.outputs_location), "")}/workflows/${each.key}-triggers.yaml"
+  content         = try(each.value, null)
+}

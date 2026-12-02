@@ -40,16 +40,22 @@ def _extract_module_block(text: str, module_name: str) -> str:
 
 
 def _extract_assignment_block(text: str, attr_name: str) -> str:
-    start = re.search(rf"^\s+{re.escape(attr_name)}\s*=\s*\{{", text, re.M)
+    start = re.search(
+        rf"^\s+{re.escape(attr_name)}\s*=\s*(?:merge\s*)?([{{(])",
+        text,
+        re.M,
+    )
     if start is None:
         raise AssertionError(f'Assignment "{attr_name} = {{" not found')
+    open_ch = start.group(1)
+    close_ch = "}" if open_ch == "{" else ")"
     depth = 0
     pos = start.end() - 1
     while pos < len(text):
         char = text[pos]
-        if char == "{":
+        if char == open_ch:
             depth += 1
-        elif char == "}":
+        elif char == close_ch:
             depth -= 1
             if depth == 0:
                 return text[start.start() : pos + 1]
@@ -229,9 +235,23 @@ class TestTfstateBucketLockdown(unittest.TestCase):
         )
         self.assertIn('"roles/storage.legacyObjectOwner"  = []', bucket_iam)
         self.assertIn('"roles/storage.legacyObjectReader" = []', bucket_iam)
-        self.assertIn('"roles/storage.legacyBucketOwner"', bucket_iam)
-        self.assertIn('"roles/storage.legacyBucketReader"', bucket_iam)
+        self.assertIn(
+            '"roles/storage.legacyBucketOwner" = compact([\n'
+            '        try(local.service_accounts["networking"], null)\n'
+            "      ])",
+            bucket_iam,
+        )
+        self.assertIn(
+            '"roles/storage.legacyBucketReader" = compact([\n'
+            '        try(local.service_accounts["networking-r"], null)\n'
+            "      ])",
+            bucket_iam,
+        )
         self.assertIn('"roles/storage.objectAdmin"', bucket_iam)
+        self.assertIn(
+            'try(trimspace(local.service_accounts["networking"]), "") != ""',
+            bucket_iam,
+        )
         self.assertNotIn('"roles/storage.objectViewer"', bucket_iam)
 
         bucket_block = _extract_module_block(ngfw_tf, "ngfw-bootstrap-bucket")

@@ -40,6 +40,340 @@ elif ! validate_env_vars "PREFIX" "BILLING_ACCOUNT"; then
   exit 1
 fi
 
+append_unique_env() {
+  local candidate="${1:-}"
+  local existing
+  [[ -n "${candidate}" ]] || return 0
+  if [[ ${#ENV_KEYS[@]} -gt 0 ]]; then
+    for existing in "${ENV_KEYS[@]}"; do
+      if [[ "${existing}" == "${candidate}" ]]; then
+        return 0
+      fi
+    done
+  fi
+  ENV_KEYS+=("${candidate}")
+}
+
+_parse_envs_block_awk() {
+  local target_file="$1"
+  local assign_op="$2"
+  [[ -f "${target_file}" ]] || return 0
+  awk -v op="${assign_op}" '
+  function emit_key(tok) {
+    gsub(/^[[:space:]]*"?|"?[[:space:]]*$/, "", tok)
+    if (tok != "") print tok
+  }
+  {
+    line = $0
+    pending_blk_comment = 0
+    if (!in_block) {
+      if (op == "=") {
+        cleaned = ""
+        n = length(line)
+        for (i = 1; i <= n; i++) {
+          c = substr(line, i, 1)
+          nxt = (i < n) ? substr(line, i + 1, 1) : ""
+          if (in_blk_comment) {
+            if (c == "*" && nxt == "/") {
+              in_blk_comment = 0
+              i++
+            }
+            continue
+          }
+          if (in_str) {
+            if (esc) {
+              esc = 0
+            } else if (c == "\\") {
+              esc = 1
+            } else if (c == "\"") {
+              in_str = 0
+            }
+            cleaned = cleaned c
+            continue
+          }
+          if (c == "#" || (c == "/" && nxt == "/")) {
+            break
+          }
+          if (c == "/" && nxt == "*") {
+            in_blk_comment = 1
+            i++
+            continue
+          }
+          if (c == "\"") {
+            in_str = 1
+          }
+          cleaned = cleaned c
+        }
+        line = cleaned
+      }
+      pat = (op == ":") ? "\"envs_folders\"[[:space:]]*:[[:space:]]*\\{" : "^[[:space:]]*envs_folders[[:space:]]*=[[:space:]]*\\{"
+      if (match(line, pat)) {
+        in_block = 1
+        print "__ENVS_FOLDERS_FOUND__"
+        depth = 0
+        val_depth = 0
+        tok = ""
+        in_str = 0
+        esc = 0
+        pending_blk_comment = in_blk_comment
+        in_blk_comment = 0
+        expect_key = 0
+        line = substr(line, RSTART + RLENGTH - 1)
+      } else {
+        next
+      }
+    } else if (depth == 1 && val_depth == 0 && !in_str && !in_blk_comment && !expect_key) {
+      expect_key = 1
+      tok = ""
+    }
+    n = length(line)
+    for (i = 1; i <= n; i++) {
+      c = substr(line, i, 1)
+      nxt = (i < n) ? substr(line, i + 1, 1) : ""
+      if (op == "=" && in_blk_comment) {
+        if (c == "*" && nxt == "/") {
+          in_blk_comment = 0
+          i++
+        }
+        continue
+      }
+      if (in_str) {
+        if (esc) {
+          if (depth == 1 && val_depth == 0 && expect_key) tok = tok c
+          esc = 0
+        } else if (c == "\\") {
+          esc = 1
+        } else if (c == "\"") {
+          in_str = 0
+        } else {
+          if (depth == 1 && val_depth == 0 && expect_key) tok = tok c
+        }
+        continue
+      }
+      if (op == "=" && (c == "#" || (c == "/" && nxt == "/"))) {
+        break
+      }
+      if (op == "=" && c == "/" && nxt == "*") {
+        in_blk_comment = 1
+        i++
+        continue
+      }
+      if (c == "\"") {
+        in_str = 1
+        if (depth == 1 && val_depth == 0 && expect_key) tok = ""
+        continue
+      }
+      if (c == "{") {
+        depth++
+        if (depth == 1) expect_key = 1
+        tok = ""
+        continue
+      }
+      if (c == "}") {
+        depth--
+        tok = ""
+        if (depth <= 0) exit
+        if (depth == 1 && val_depth == 0) expect_key = 1
+        continue
+      }
+      if (c == "[" || c == "(") {
+        if (depth >= 1) val_depth++
+        continue
+      }
+      if (c == "]" || c == ")") {
+        if (val_depth > 0) val_depth--
+        continue
+      }
+      if (depth == 1 && val_depth == 0) {
+        if (c == ",") {
+          tok = ""
+          expect_key = 1
+        } else if (expect_key && c == op && (op != "=" || nxt != "=")) {
+          emit_key(tok)
+          tok = ""
+          expect_key = 0
+        } else if (expect_key) {
+          if (c ~ /[A-Za-z0-9_-]/) {
+            tok = tok c
+          } else if (c !~ /[[:space:]]/) {
+            tok = ""
+          }
+        }
+      }
+    }
+    if (pending_blk_comment) {
+      in_blk_comment = 1
+    }
+  }
+  ' "${target_file}" 2>/dev/null || true
+}
+
+parse_json_envs_folders() {
+  local json_file="$1"
+  [[ -f "${json_file}" ]] || return 0
+  if command -v jq >/dev/null 2>&1; then
+    jq -r 'if (.envs_folders | type) == "object" then "__ENVS_FOLDERS_FOUND__", (.envs_folders | keys_unsorted[]) else empty end' \
+      "${json_file}" 2>/dev/null || true
+  elif command -v python3 >/dev/null 2>&1; then
+    python3 - "${json_file}" 2>/dev/null <<'PY' || true
+import json
+import sys
+
+with open(sys.argv[1], encoding="utf-8") as fh:
+    data = json.load(fh)
+envs = data.get("envs_folders")
+if isinstance(envs, dict):
+    print("__ENVS_FOLDERS_FOUND__")
+    for key in envs:
+        print(key)
+PY
+  else
+    _parse_envs_block_awk "${json_file}" ":"
+  fi
+}
+
+parse_hcl_envs_folders() {
+  _parse_envs_block_awk "$1" "="
+}
+
+parse_hcl_outputs_location() {
+  local tfvars_file="$1"
+  local raw_loc=""
+  local base_dir=""
+  local tilde="~"
+  [[ -f "${tfvars_file}" ]] || return 0
+  raw_loc=$(awk '
+    /^[[:space:]]*(#|\/\/)/ { next }
+    /^[[:space:]]*outputs_location[[:space:]]*=[[:space:]]*"[^"]*"/ {
+      line = $0
+      sub(/^[^=]*=[[:space:]]*"/, "", line)
+      sub(/".*$/, "", line)
+      print line
+      exit
+    }
+  ' "${tfvars_file}" 2>/dev/null || true)
+  [[ -n "${raw_loc}" ]] || return 0
+  case "${raw_loc}" in
+    "${tilde}")
+      [[ -n "${HOME:-}" ]] || return 0
+      raw_loc="${HOME}"
+      ;;
+    "${tilde}/"*)
+      [[ -n "${HOME:-}" ]] || return 0
+      raw_loc="${HOME}/${raw_loc#"${tilde}/"}"
+      ;;
+    /*)
+      ;;
+    *)
+      base_dir="$(cd "$(dirname "${tfvars_file}")" && pwd)"
+      raw_loc="${base_dir}/${raw_loc}"
+      ;;
+  esac
+  printf '%s\n' "${raw_loc%/}"
+}
+
+load_envs_from_json() {
+  local json_file="$1"
+  local key=""
+  local found=false
+  while IFS= read -r key; do
+    if [[ "${key}" == "__ENVS_FOLDERS_FOUND__" ]]; then
+      found=true
+      continue
+    fi
+    append_unique_env "${key}"
+  done < <(parse_json_envs_folders "${json_file}")
+  [[ "${found}" == "true" ]]
+}
+
+load_envs_from_hcl() {
+  local tfvars_file="$1"
+  local key=""
+  local found=false
+  while IFS= read -r key; do
+    if [[ "${key}" == "__ENVS_FOLDERS_FOUND__" ]]; then
+      found=true
+      continue
+    fi
+    append_unique_env "${key}"
+  done < <(parse_hcl_envs_folders "${tfvars_file}")
+  [[ "${found}" == "true" ]]
+}
+
+discover_spoke_envs() {
+  local stage_dir="$1"
+  local repo_root
+  local resman_dir
+  local bootstrap_dir
+  local outputs_dir=""
+  local json_file=""
+  local tfvars_file=""
+  local env_token=""
+
+  ENV_KEYS=()
+  repo_root="$(cd "${SCRIPT_DIR}/.." && pwd)"
+  resman_dir="${repo_root}/fast/stages-aw/1-resman"
+  bootstrap_dir="${repo_root}/fast/stages-aw/0-bootstrap"
+
+  if [[ -n "${RESTORE_ENVS:-}" ]]; then
+    while IFS= read -r env_token; do
+      append_unique_env "${env_token}"
+    done < <(printf '%s\n' "${RESTORE_ENVS}" | tr ',[:space:]' '\n')
+    if [[ ${#ENV_KEYS[@]} -gt 0 ]]; then
+      return 0
+    fi
+  fi
+
+  for json_file in \
+    "${stage_dir}/1-resman.auto.tfvars.json" \
+    "${stage_dir}/terraform.tfvars.json"; do
+    if load_envs_from_json "${json_file}"; then
+      return 0
+    fi
+  done
+
+  for json_file in "${stage_dir}"/*.auto.tfvars.json; do
+    [[ -f "${json_file}" ]] || continue
+    if load_envs_from_json "${json_file}"; then
+      return 0
+    fi
+  done
+
+  for tfvars_file in \
+    "${resman_dir}/terraform.tfvars" \
+    "${bootstrap_dir}/terraform.tfvars"; do
+    outputs_dir=$(parse_hcl_outputs_location "${tfvars_file}")
+    if [[ -n "${outputs_dir}" ]] && load_envs_from_json "${outputs_dir}/tfvars/1-resman.auto.tfvars.json"; then
+      return 0
+    fi
+  done
+
+  if load_envs_from_json "${repo_root}/outputs/tfvars/1-resman.auto.tfvars.json"; then
+    return 0
+  fi
+
+  for json_file in \
+    "${resman_dir}/1-resman.auto.tfvars.json" \
+    "${resman_dir}/terraform.tfvars.json" \
+    "${bootstrap_dir}/1-resman.auto.tfvars.json" \
+    "${bootstrap_dir}/terraform.tfvars.json"; do
+    if load_envs_from_json "${json_file}"; then
+      return 0
+    fi
+  done
+
+  for tfvars_file in \
+    "${stage_dir}/terraform.tfvars" \
+    "${resman_dir}/terraform.tfvars" \
+    "${bootstrap_dir}/terraform.tfvars"; do
+    if load_envs_from_hcl "${tfvars_file}"; then
+      return 0
+    fi
+  done
+
+  ENV_KEYS=("Test" "Int" "Prod")
+}
+
 HOST_PROJECT="${PREFIX}-net-hub-host"
 HOST_PROJECT_MODULE="module.hub-project"
 IS_IL5=false
@@ -82,11 +416,21 @@ else
   exit 0
 fi
 
+discover_spoke_envs "${PWD}"
+if [[ ${#ENV_KEYS[@]} -gt 0 ]]; then
+  log_info "Using spoke environments: ${ENV_KEYS[*]}"
+else
+  log_info "Using spoke environments: (none)"
+fi
+
 # Undelete Projects
 gcloud projects undelete "${HOST_PROJECT}"
-gcloud projects undelete "${PREFIX}"-test-net-host
-gcloud projects undelete "${PREFIX}"-int-net-host
-gcloud projects undelete "${PREFIX}"-prod-net-host
+if [[ ${#ENV_KEYS[@]} -gt 0 ]]; then
+  for env_key in "${ENV_KEYS[@]}"; do
+    env_lower=$(printf '%s' "${env_key}" | tr '[:upper:]' '[:lower:]')
+    gcloud projects undelete "${PREFIX}-${env_lower}-net-host"
+  done
+fi
 
 # Give projects time to be undeleted
 sleep 60
@@ -96,9 +440,12 @@ gcloud billing projects link "${HOST_PROJECT}" --billing-account "${BILLING_ACCO
 
 # Import Projects
 terraform import "${HOST_PROJECT_MODULE}.google_project.project[0]" "${HOST_PROJECT}"
-terraform import 'module.env-spoke-projects["Test"].google_project.project[0]' "${PREFIX}-test-net-host"
-terraform import 'module.env-spoke-projects["Int"].google_project.project[0]' "${PREFIX}-int-net-host"
-terraform import 'module.env-spoke-projects["Prod"].google_project.project[0]' "${PREFIX}-prod-net-host"
+if [[ ${#ENV_KEYS[@]} -gt 0 ]]; then
+  for env_key in "${ENV_KEYS[@]}"; do
+    env_lower=$(printf '%s' "${env_key}" | tr '[:upper:]' '[:lower:]')
+    terraform import "module.env-spoke-projects[\"${env_key}\"].google_project.project[0]" "${PREFIX}-${env_lower}-net-host"
+  done
+fi
 
 # KMS (IL4/IL5 VDSS NGFW stage only)
 if [ "$IS_IL5" = true ]; then

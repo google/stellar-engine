@@ -343,6 +343,14 @@ run "plan_hardened_default_runner" {
       ) &&
       !strcontains(
         module.runner-vm.instance.metadata["startup-script"],
+        "/instance/shutdown-details",
+      ) &&
+      !strcontains(
+        module.runner-vm.instance.metadata["startup-script"],
+        "/instance/shutdown-status",
+      ) &&
+      !strcontains(
+        module.runner-vm.instance.metadata["startup-script"],
         "/instance/attributes/shutdown-status",
       ) &&
       strcontains(
@@ -578,6 +586,14 @@ run "plan_registry_allowlists_services_and_graceful_shutdown" {
         "systemctl restart \"$${WATCHER_UNIT}\"",
       ) &&
       strcontains(
+        module.runner-vm.instance.metadata["startup-script"],
+        "/instance/shutdown-details",
+      ) &&
+      !strcontains(
+        module.runner-vm.instance.metadata["startup-script"],
+        "/instance/shutdown-status",
+      ) &&
+      !strcontains(
         module.runner-vm.instance.metadata["startup-script"],
         "/instance/attributes/shutdown-status",
       )

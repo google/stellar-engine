@@ -237,6 +237,13 @@ variable "enable_apis" {
   nullable    = false
 }
 
+variable "enable_container_scanning" {
+  description = "Enable the Container Scanning API for Artifact Analysis."
+  type        = bool
+  default     = false
+  nullable    = false
+}
+
 variable "enable_ssh_firewall_rule" {
   description = "Create an ingress TCP 22 rule from peered_network_ip_range."
   type        = bool

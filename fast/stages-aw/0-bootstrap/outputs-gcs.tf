@@ -46,3 +46,11 @@ resource "google_storage_bucket_object" "workflows" {
   content      = sensitive(each.value)
   kms_key_name = module.gcs-kms.keys.gcs.id
 }
+
+resource "google_storage_bucket_object" "triggers" {
+  for_each     = local.cicd_triggers
+  bucket       = module.automation-tf-output-gcs.name
+  name         = "workflows/${each.key}-triggers.yaml"
+  content      = sensitive(each.value)
+  kms_key_name = module.gcs-kms.keys.gcs.id
+}

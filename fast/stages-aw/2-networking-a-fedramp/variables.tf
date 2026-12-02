@@ -505,15 +505,24 @@ variable "prefix" {
 }
 
 variable "proxy_subnets" {
-  description = "VPC proxy-only subnet CIDRs keyed by environment. One entry per key of envs_folders is required: every environment spoke gets a proxy-only subnet in regions.primary."
+  description = "VPC proxy-only subnet CIDRs keyed by environment. Every key of envs_folders requires an entry matching either the lowercased or exact key so each environment spoke receives a proxy-only subnet in regions.primary."
   type        = map(string)
   default     = {}
   nullable    = false
   validation {
     condition = alltrue([
-      for k in keys(var.envs_folders) : contains(keys(var.proxy_subnets), k)
+      for k in keys(var.envs_folders) : try(
+        length(trimspace(coalesce(
+          lookup(var.proxy_subnets, lower(k), null),
+          lookup(var.proxy_subnets, k, null)
+        ))) > 0,
+        false
+      )
     ])
-    error_message = "proxy_subnets needs an entry for every key of envs_folders (keys are case-sensitive and match envs_folders, not their lower-cased form): each environment spoke is created with a proxy-only subnet whose CIDR comes from this map."
+    error_message = <<-EOT
+      proxy_subnets needs a non-empty entry for every key of envs_folders
+      matching either the lowercased or exact key.
+    EOT
   }
 }
 
@@ -534,7 +543,7 @@ variable "psa_ranges" {
 }
 
 variable "psc_google_apis" {
-  description = "Private Service Connect endpoints for Google APIs created in the central hub VPC, environment spoke VPCs, and optional centralized egress VPC."
+  description = "Private Service Connect endpoints for Google APIs created in the central hub VPC, environment spoke VPCs, and optional centralized egress VPC. Defaults Service Directory registration to regions.primary when service_directory_registration or its region is unset."
   type = object({
     enabled   = optional(bool, true)
     bundle    = optional(string, "all-apis")

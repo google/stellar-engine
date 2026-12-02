@@ -186,6 +186,7 @@ module "vdss-host-project-iam-deny" {
   depends_on = [
     google_tags_location_tag_binding.ngfw_bootstrap_lockdown,
     google_storage_bucket_iam_binding.binding,
+    google_storage_bucket_object.authcodes,
     google_storage_bucket_object.bootstrap_xml,
     google_storage_bucket_object.config_folders,
     google_storage_bucket_object.content_folders,
