@@ -228,6 +228,12 @@ locals {
       var.iam_deny_guardrails.tags.bucket_lockdown_value
     )
   }
+  _platform_scope_rules_enabled = (
+    var.iam_deny_guardrails.platform_logging_protection ||
+    var.iam_deny_guardrails.platform_siem_pubsub_protection ||
+    var.iam_deny_guardrails.platform_secret_protection ||
+    var.iam_deny_guardrails.platform_sa_impersonation_lockdown
+  )
   _platform_enabled_deny_rules = concat(
     !var.iam_deny_guardrails.platform_logging_protection ? [] : [{
       description = join(" ", [
@@ -362,6 +368,8 @@ resource "google_iam_deny_policy" "platform_baseline_lockdown" {
   depends_on = [
     google_organization_iam_member.deny_admin,
     google_organization_iam_member.deny_reviewer,
+    google_storage_bucket_object.checklist_data,
+    google_storage_bucket_object.checklist_org_iam,
     google_storage_bucket_object.providers,
     google_storage_bucket_object.tfvars,
     google_storage_bucket_object.tfvars_globals,
@@ -374,4 +382,30 @@ resource "google_iam_deny_policy" "platform_baseline_lockdown" {
     module.root-folder-config,
     module.siem-export-pubsub,
   ]
+  lifecycle {
+    precondition {
+      condition = (
+        !local._platform_scope_rules_enabled ||
+        local._bind_scope_platform_tags
+      )
+      error_message = join(" ", [
+        "Platform scope IAM Deny rules require tag creation",
+        "(deploy_org_resources.iam = true and",
+        "iam_deny_guardrails.create_tags = true) or",
+        "iam_deny_guardrails.tags.existing_scope_platform_value_id.",
+      ])
+    }
+    precondition {
+      condition = (
+        !var.iam_deny_guardrails.tfstate_bucket_lockdown ||
+        local._bind_bucket_lockdown_tags
+      )
+      error_message = join(" ", [
+        "State bucket IAM Deny lockdown requires tag creation",
+        "(deploy_org_resources.iam = true and",
+        "iam_deny_guardrails.create_tags = true) or",
+        "iam_deny_guardrails.tags.existing_bucket_lockdown_value_id.",
+      ])
+    }
+  }
 }

@@ -28,6 +28,8 @@ locals {
     "roles/billing.viewer",
     "roles/cloudsupport.admin",
     "roles/compute.osLoginExternalUser",
+    "roles/iam.denyAdmin",
+    "roles/iam.denyReviewer",
     "roles/iam.organizationRoleAdmin",
     "roles/iam.organizationRoleViewer",
     "roles/iam.workforcePoolAdmin",

@@ -328,6 +328,24 @@ run "enclave_only_mode_plans_zero_org_mutations" {
     )
     error_message = "Expected folder_iam_admin_conditional delegated roles to include only the folder-compatible roles Stage 1 binds on the enclave folder."
   }
+
+  assert {
+    condition = (
+      !contains(
+        [for _, v in local._root_folder_iam_bindings_additive : v.role],
+        "roles/accesscontextmanager.policyAdmin"
+      ) &&
+      !contains(
+        [for _, v in local._root_folder_iam_bindings_additive : v.role],
+        "roles/orgpolicy.policyViewer"
+      ) &&
+      alltrue([
+        for _, v in local._root_folder_iam_bindings_additive :
+        !contains(local.org_only_roles, v.role)
+      ])
+    )
+    error_message = "Expected root-folder-config additive IAM bindings to exclude roles/accesscontextmanager.policyAdmin and all org_only_roles."
+  }
 }
 
 run "enclave_only_mode_unknown_folder_plans_cleanly" {

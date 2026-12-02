@@ -20,6 +20,7 @@ import unittest
 
 _REPO_ROOT = pathlib.Path(__file__).resolve().parents[1]
 _BOOTSTRAP_DIR = _REPO_ROOT / "fast/stages-aw/0-bootstrap"
+_RESMAN_DIR = _REPO_ROOT / "fast/stages-aw/1-resman"
 
 # Verified against https://cloud.google.com/iam/docs/deny-permissions-support.
 _VERIFIED_STAGE0_DENY_PERMISSIONS = frozenset(
@@ -135,6 +136,15 @@ def _extract_list_permissions(tf_text: str, local_name: str) -> list[str]:
     return _PERM_RE.findall(match.group(1))
 
 
+def _extract_role_list(tf_text: str, local_name: str) -> list[str]:
+    match = re.search(
+        rf"{re.escape(local_name)}\s*=\s*\[([\s\S]*?)\]",
+        tf_text,
+    )
+    assert match is not None, f"local {local_name} not found"
+    return re.findall(r'"(roles/[a-zA-Z0-9_.]+)"', match.group(1))
+
+
 class TestBootstrapPlatformIamDeny(unittest.TestCase):
     def test_variable_defaults_are_safe_and_opt_in(self):
         block = _extract_variable_block("iam_deny_guardrails")
@@ -210,6 +220,16 @@ class TestBootstrapPlatformIamDeny(unittest.TestCase):
     def test_deny_admin_and_reviewer_bound_strictly_at_org_scope(self):
         for tf_path in sorted(_BOOTSTRAP_DIR.glob("*.tf")):
             text = tf_path.read_text(encoding="utf-8")
+            if tf_path.name == "organization.tf":
+                # Strip the org_only_roles exclusion list before checking for
+                # bindings so roles/iam.denyAdmin and roles/iam.denyReviewer
+                # cannot appear anywhere else in organization.tf.
+                text = re.sub(
+                    r"org_only_roles\s*=\s*\[[\s\S]*?\]",
+                    "",
+                    text,
+                    count=1,
+                )
             for role in ("roles/iam.denyAdmin", "roles/iam.denyReviewer"):
                 if role not in text:
                     continue
@@ -236,6 +256,32 @@ class TestBootstrapPlatformIamDeny(unittest.TestCase):
             iam_deny_tf,
         )
         self.assertIn("var.deploy_org_resources.iam", iam_deny_tf)
+
+    def test_stage0_and_stage1_org_only_roles_are_synchronized(self):
+        stage0_roles = _extract_role_list(
+            (_BOOTSTRAP_DIR / "organization.tf").read_text(encoding="utf-8"),
+            "org_only_roles",
+        )
+        stage1_roles = _extract_role_list(
+            (_RESMAN_DIR / "organization-iam.tf").read_text(encoding="utf-8"),
+            "org_only_roles",
+        )
+        self.assertEqual(
+            set(stage0_roles),
+            set(stage1_roles),
+            "Stage 0 and Stage 1 org_only_roles must stay synchronized.",
+        )
+        required = {
+            "roles/accesscontextmanager.policyAdmin",
+            "roles/compute.osLoginExternalUser",
+            "roles/iam.denyAdmin",
+            "roles/iam.denyReviewer",
+            "roles/orgpolicy.policyViewer",
+        }
+        self.assertTrue(
+            required.issubset(set(stage0_roles)),
+            f"Missing required org-only roles: {required - set(stage0_roles)}",
+        )
 
     def test_exception_principals_and_denial_conditions_follow_invariants(self):
         iam_deny_tf = (_BOOTSTRAP_DIR / "iam-deny.tf").read_text(
@@ -284,6 +330,24 @@ class TestBootstrapPlatformIamDeny(unittest.TestCase):
         self.assertIn("module.monitoring-project[0].number", tags_tf)
         self.assertIn("module.billing-export-project[0].number", tags_tf)
         self.assertIn("replace_triggered_by = [", tags_tf)
+
+    def test_checklist_bucket_lockdown_tag_is_conditional(self):
+        tags_tf = (_BOOTSTRAP_DIR / "tags.tf").read_text(encoding="utf-8")
+        self.assertRegex(
+            tags_tf,
+            r"!local\.uses_checklist \? \{\} : \{\s*checklist = \{\s*"
+            r"id\s*=\s*module\.automation-tf-checklist-gcs\[0\]\.bucket\.id",
+        )
+        self.assertIn("module.automation-tf-checklist-gcs,", tags_tf)
+        iam_deny_tf = (_BOOTSTRAP_DIR / "iam-deny.tf").read_text(
+            encoding="utf-8"
+        )
+        self.assertIn(
+            "google_storage_bucket_object.checklist_data,", iam_deny_tf
+        )
+        self.assertIn(
+            "google_storage_bucket_object.checklist_org_iam,", iam_deny_tf
+        )
 
     def test_readme_and_outputs_preserve_contracts(self):
         readme = (_BOOTSTRAP_DIR / "README.md").read_text(encoding="utf-8")
