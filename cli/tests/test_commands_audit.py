@@ -23,7 +23,7 @@ import conftest
 from stellar_engine import cli
 from stellar_engine import paths
 from stellar_engine.audit import live as audit_live
-from stellar_engine.commands import posture
+from stellar_engine.commands import audit as audit_cmd
 from stellar_engine.gcp import api
 from stellar_engine.gcp import live
 
@@ -42,7 +42,7 @@ def isolated_gcloud(monkeypatch):
         "CLOUDSDK_CORE_PROJECT",
     ):
         monkeypatch.delenv(var, raising=False)
-    monkeypatch.setattr(posture, "_read_gcloud_config", lambda: {})
+    monkeypatch.setattr(audit_cmd, "_read_gcloud_config", lambda: {})
 
 
 @pytest.fixture
@@ -305,7 +305,7 @@ def test_audit_uses_env_answers_and_gcloud_quota_project(
     fake_audit.clean()
     _write_answers(isolated_home, prefix="abc", region="us-west1")
     monkeypatch.setattr(
-        posture,
+        audit_cmd,
         "_read_gcloud_config",
         lambda: {"billing": {"quota_project": "quota-prj-1"}},
     )
@@ -329,7 +329,7 @@ def test_audit_auto_discovers_current_env_unless_org_differs(
     )
     paths.Home(isolated_home).set_current("abc")
     monkeypatch.setattr(
-        posture,
+        audit_cmd,
         "_read_gcloud_config",
         lambda: {"core": {"project": "core-prj-1"}},
     )

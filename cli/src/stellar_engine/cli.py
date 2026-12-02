@@ -25,10 +25,10 @@ from typing import Annotated
 import typer
 
 import stellar_engine
+from stellar_engine.commands import audit as audit_cmd
 from stellar_engine.commands import env as env_cmd
 from stellar_engine.commands import imports as imports_cmd
 from stellar_engine.commands import init as init_cmd
-from stellar_engine.commands import posture as posture_cmd
 from stellar_engine.commands import preflight as preflight_cmd
 from stellar_engine.commands import render as render_cmd
 
@@ -77,5 +77,5 @@ env_app.command("use")(env_cmd.env_use)
 env_app.command("show")(env_cmd.env_show)
 imports_app.command("scan")(imports_cmd.imports_scan)
 app.command()(render_cmd.render)
-app.command()(posture_cmd.audit)
+app.command()(audit_cmd.audit)
 app.command()(preflight_cmd.preflight)
