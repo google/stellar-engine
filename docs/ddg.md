@@ -49,7 +49,7 @@ service account.
 > This guide describes a fresh deployment of Stages 0 through 3 plus the
 > optional Stage 4 tenant factory. Before re-applying any stage on an existing
 > deployment, review the v8.0.0 breaking changes in
-> [UPGRADING-8.md](../UPGRADING-8.md) and [CHANGELOG.md](../CHANGELOG.md). For example, Stage 3 keys that omit
+> [upgrade-v8.md](upgrades/upgrade-v8.md) and [CHANGELOG.md](../CHANGELOG.md). For example, Stage 3 keys that omit
 > `locations` now default to `regions.primary`, and Stage 2b now honors
 > `kms_protection_level` for the VDSS key.
 
@@ -456,11 +456,11 @@ envs_folders = {
 }
 ```
 
-- Copy the tfvars files from GCS
+- Copy the provider and tfvars files from GCS using service account impersonation (or copy them directly from your local `outputs_location`, such as `~/fast-config`). After Stage 0 Pass 2 drops `bootstrap_user_admin` and evicts legacy bucket object ACLs (and because `roles/owner` grants no `storage.objects.*` permissions), plain `gcloud storage cp` against `gs://${FAST_PREFIX}-prod-iac-core-outputs-0` returns HTTP 403 (`storage.objects.get` denied):
 ```bash
-gcloud storage cp gs://${FAST_PREFIX}-prod-iac-core-outputs-0/providers/1-resman-providers.tf ./ && \
-gcloud storage cp gs://${FAST_PREFIX}-prod-iac-core-outputs-0/tfvars/0-globals.auto.tfvars.json ./ && \
-gcloud storage cp gs://${FAST_PREFIX}-prod-iac-core-outputs-0/tfvars/0-bootstrap.auto.tfvars.json ./
+gcloud storage cp --impersonate-service-account=${FAST_PREFIX}-prod-resman-0@${FAST_PREFIX}-prod-iac-core-0.iam.gserviceaccount.com gs://${FAST_PREFIX}-prod-iac-core-outputs-0/providers/1-resman-providers.tf ./ && \
+gcloud storage cp --impersonate-service-account=${FAST_PREFIX}-prod-resman-0@${FAST_PREFIX}-prod-iac-core-0.iam.gserviceaccount.com gs://${FAST_PREFIX}-prod-iac-core-outputs-0/tfvars/0-globals.auto.tfvars.json ./ && \
+gcloud storage cp --impersonate-service-account=${FAST_PREFIX}-prod-resman-0@${FAST_PREFIX}-prod-iac-core-0.iam.gserviceaccount.com gs://${FAST_PREFIX}-prod-iac-core-outputs-0/tfvars/0-bootstrap.auto.tfvars.json ./
 ```
 - Run `terraform init`
 - Run `terraform apply`
@@ -495,12 +495,12 @@ To do this, define the `billing_override` variable in **fast/stages-aw/2-network
   - Select the **Billing Account User** (`roles/billing.user`) role.
   - Click **Save**.
 - Change directory into **fast/stages-aw/2-networking-a-fedramp**
-- Copy the provider and global tfvars files from the GCS buckets:
+- Copy the provider and global tfvars files from the GCS bucket using service account impersonation (or copy them from local `outputs_location`):
 ```bash
-gcloud storage cp gs://${FAST_PREFIX}-prod-iac-core-outputs-0/providers/2-networking-providers.tf ./ && \
-gcloud storage cp gs://${FAST_PREFIX}-prod-iac-core-outputs-0/tfvars/0-globals.auto.tfvars.json ./ && \
-gcloud storage cp gs://${FAST_PREFIX}-prod-iac-core-outputs-0/tfvars/0-bootstrap.auto.tfvars.json ./ && \
-gcloud storage cp gs://${FAST_PREFIX}-prod-iac-core-outputs-0/tfvars/1-resman.auto.tfvars.json ./
+gcloud storage cp --impersonate-service-account=${FAST_PREFIX}-prod-resman-net-0@${FAST_PREFIX}-prod-iac-core-0.iam.gserviceaccount.com gs://${FAST_PREFIX}-prod-iac-core-outputs-0/providers/2-networking-providers.tf ./ && \
+gcloud storage cp --impersonate-service-account=${FAST_PREFIX}-prod-resman-net-0@${FAST_PREFIX}-prod-iac-core-0.iam.gserviceaccount.com gs://${FAST_PREFIX}-prod-iac-core-outputs-0/tfvars/0-globals.auto.tfvars.json ./ && \
+gcloud storage cp --impersonate-service-account=${FAST_PREFIX}-prod-resman-net-0@${FAST_PREFIX}-prod-iac-core-0.iam.gserviceaccount.com gs://${FAST_PREFIX}-prod-iac-core-outputs-0/tfvars/0-bootstrap.auto.tfvars.json ./ && \
+gcloud storage cp --impersonate-service-account=${FAST_PREFIX}-prod-resman-net-0@${FAST_PREFIX}-prod-iac-core-0.iam.gserviceaccount.com gs://${FAST_PREFIX}-prod-iac-core-outputs-0/tfvars/1-resman.auto.tfvars.json ./
 ```
 - Copy the sample `terraform.tfvars` file and configure your network settings:
   - `cp terraform.tfvars.sample terraform.tfvars`
@@ -550,12 +550,12 @@ To do this, define the `billing_override` variable in **fast/stages-aw/2-network
   - Select the **Billing Account User** (`roles/billing.user`) role.
   - Click **Save**.
 - Change directory into **fast/stages-aw/2-networking-b-il5-ngfw**
-- Copy the provider and global tfvars files from the GCS buckets:
+- Copy the provider and global tfvars files from the GCS bucket using service account impersonation (or copy them from local `outputs_location`):
 ```bash
-gcloud storage cp gs://${FAST_PREFIX}-prod-iac-core-outputs-0/providers/2-networking-providers.tf ./ && \
-gcloud storage cp gs://${FAST_PREFIX}-prod-iac-core-outputs-0/tfvars/0-globals.auto.tfvars.json ./ && \
-gcloud storage cp gs://${FAST_PREFIX}-prod-iac-core-outputs-0/tfvars/0-bootstrap.auto.tfvars.json ./ && \
-gcloud storage cp gs://${FAST_PREFIX}-prod-iac-core-outputs-0/tfvars/1-resman.auto.tfvars.json ./
+gcloud storage cp --impersonate-service-account=${FAST_PREFIX}-prod-resman-net-0@${FAST_PREFIX}-prod-iac-core-0.iam.gserviceaccount.com gs://${FAST_PREFIX}-prod-iac-core-outputs-0/providers/2-networking-providers.tf ./ && \
+gcloud storage cp --impersonate-service-account=${FAST_PREFIX}-prod-resman-net-0@${FAST_PREFIX}-prod-iac-core-0.iam.gserviceaccount.com gs://${FAST_PREFIX}-prod-iac-core-outputs-0/tfvars/0-globals.auto.tfvars.json ./ && \
+gcloud storage cp --impersonate-service-account=${FAST_PREFIX}-prod-resman-net-0@${FAST_PREFIX}-prod-iac-core-0.iam.gserviceaccount.com gs://${FAST_PREFIX}-prod-iac-core-outputs-0/tfvars/0-bootstrap.auto.tfvars.json ./ && \
+gcloud storage cp --impersonate-service-account=${FAST_PREFIX}-prod-resman-net-0@${FAST_PREFIX}-prod-iac-core-0.iam.gserviceaccount.com gs://${FAST_PREFIX}-prod-iac-core-outputs-0/tfvars/1-resman.auto.tfvars.json ./
 ```
 - Copy the sample `terraform.tfvars` file and configure your network settings:
   - `cp terraform.tfvars.sample terraform.tfvars`
@@ -642,12 +642,12 @@ To do this, define the `billing_override` variable in **fast/stages-aw/3-securit
   - Select the **Billing Account User** (`roles/billing.user`) role.
   - Click **Save**.
 - Change directory into **fast/stages-aw/3-security**
-- Copy the **terraform.tfvars** files from the GCS buckets
+- Copy the provider and **terraform.tfvars** files from the GCS bucket using service account impersonation (or copy them from local `outputs_location`):
 ```bash
-gcloud storage cp gs://${FAST_PREFIX}-prod-iac-core-outputs-0/providers/3-security-providers.tf ./ && \
-gcloud storage cp gs://${FAST_PREFIX}-prod-iac-core-outputs-0/tfvars/0-globals.auto.tfvars.json ./ && \
-gcloud storage cp gs://${FAST_PREFIX}-prod-iac-core-outputs-0/tfvars/0-bootstrap.auto.tfvars.json ./ && \
-gcloud storage cp gs://${FAST_PREFIX}-prod-iac-core-outputs-0/tfvars/1-resman.auto.tfvars.json ./
+gcloud storage cp --impersonate-service-account=${FAST_PREFIX}-security-0@${FAST_PREFIX}-prod-iac-core-0.iam.gserviceaccount.com gs://${FAST_PREFIX}-prod-iac-core-outputs-0/providers/3-security-providers.tf ./ && \
+gcloud storage cp --impersonate-service-account=${FAST_PREFIX}-security-0@${FAST_PREFIX}-prod-iac-core-0.iam.gserviceaccount.com gs://${FAST_PREFIX}-prod-iac-core-outputs-0/tfvars/0-globals.auto.tfvars.json ./ && \
+gcloud storage cp --impersonate-service-account=${FAST_PREFIX}-security-0@${FAST_PREFIX}-prod-iac-core-0.iam.gserviceaccount.com gs://${FAST_PREFIX}-prod-iac-core-outputs-0/tfvars/0-bootstrap.auto.tfvars.json ./ && \
+gcloud storage cp --impersonate-service-account=${FAST_PREFIX}-security-0@${FAST_PREFIX}-prod-iac-core-0.iam.gserviceaccount.com gs://${FAST_PREFIX}-prod-iac-core-outputs-0/tfvars/1-resman.auto.tfvars.json ./
 ```
 - Copy the sample `terraform.tfvars` file and configure centralized KMS keys:
   - `cp terraform.tfvars.sample terraform.tfvars`
@@ -700,15 +700,18 @@ end-to-end onboarding checklist.
   `./sa_lockdown.sh --enable --sa <name>` from `fast/stages-aw/3-security`.
 - Change directory into **fast/stages-aw/4-tenant-factory**
 - Copy the upstream stage outputs described in
-  [Curated stage outputs](../fast/stages-aw/4-tenant-factory/README.md#4-curated-stage-outputs).
-  `0-globals.auto.tfvars.json` supplies the required `prefix` and the
-  `billing_account` that the default `billing_linkage_mode = "managed"`
-  requires:
+  [Curated stage outputs](../fast/stages-aw/4-tenant-factory/README.md#4-curated-stage-outputs)
+  using service account impersonation (or copy them from local
+  `outputs_location`; if `resman-0` is disabled after Stage 3 lockdown, pass
+  `--impersonate-service-account` as an enabled service account with outputs
+  bucket read access). `0-globals.auto.tfvars.json` supplies the required
+  `prefix` and the `billing_account` that the default
+  `billing_linkage_mode = "managed"` requires:
 ```bash
-gcloud storage cp gs://${FAST_PREFIX}-prod-iac-core-outputs-0/tfvars/0-globals.auto.tfvars.json ./ && \
-gcloud storage cp gs://${FAST_PREFIX}-prod-iac-core-outputs-0/tfvars/0-bootstrap.auto.tfvars.json ./ && \
-gcloud storage cp gs://${FAST_PREFIX}-prod-iac-core-outputs-0/tfvars/1-resman.auto.tfvars.json ./ && \
-gcloud storage cp gs://${FAST_PREFIX}-prod-iac-core-outputs-0/tfvars/2-networking.auto.tfvars.json ./
+gcloud storage cp --impersonate-service-account=${FAST_PREFIX}-prod-resman-0@${FAST_PREFIX}-prod-iac-core-0.iam.gserviceaccount.com gs://${FAST_PREFIX}-prod-iac-core-outputs-0/tfvars/0-globals.auto.tfvars.json ./ && \
+gcloud storage cp --impersonate-service-account=${FAST_PREFIX}-prod-resman-0@${FAST_PREFIX}-prod-iac-core-0.iam.gserviceaccount.com gs://${FAST_PREFIX}-prod-iac-core-outputs-0/tfvars/0-bootstrap.auto.tfvars.json ./ && \
+gcloud storage cp --impersonate-service-account=${FAST_PREFIX}-prod-resman-0@${FAST_PREFIX}-prod-iac-core-0.iam.gserviceaccount.com gs://${FAST_PREFIX}-prod-iac-core-outputs-0/tfvars/1-resman.auto.tfvars.json ./ && \
+gcloud storage cp --impersonate-service-account=${FAST_PREFIX}-prod-resman-0@${FAST_PREFIX}-prod-iac-core-0.iam.gserviceaccount.com gs://${FAST_PREFIX}-prod-iac-core-outputs-0/tfvars/2-networking.auto.tfvars.json ./
 ```
   - Setting `read_stage_outputs_from_gcs = true` with `automation.outputs_bucket`
     replaces only the `1-resman.auto.tfvars.json` copy; Stage 4 still needs the
@@ -769,8 +772,8 @@ Perform the following steps when adding or removing lightweight Stage 1 tenants 
 - Change directory into appropriate network folder for your Stellar Engine deployment:
   - fast/stages-aw/2-networking-a-fedramp
   - fast/stages-aw/2-networking-b-il5-ngfw
-- Copy the `1-resman` tfvars file from the GCS bucket:
-  - `gcloud storage cp gs://${FAST_PREFIX}-prod-iac-core-outputs-0/tfvars/1-resman.auto.tfvars.json ./`
+- Copy the `1-resman` tfvars file from the GCS bucket (or local `outputs_location`):
+  - `gcloud storage cp --impersonate-service-account=${FAST_PREFIX}-prod-resman-net-0@${FAST_PREFIX}-prod-iac-core-0.iam.gserviceaccount.com gs://${FAST_PREFIX}-prod-iac-core-outputs-0/tfvars/1-resman.auto.tfvars.json ./`
 - Update `subnets.<env>[*].tenant` (and add or remove spoke subnets as needed) in Stage 2 `terraform.tfvars` so `tenant` matches the Stage 1 `tenants` keys and `allow_admin_principals` grants `roles/compute.networkUser` to each tenant's `admin_principal` on its spoke subnet(s)
 - Run terraform init
 - Run terraform apply
@@ -778,9 +781,9 @@ Perform the following steps when adding or removing lightweight Stage 1 tenants 
 
 #### Disable FAST Stages Service Accounts
 - Change directory into fast/stages-aw/3-security
-- Copy the refreshed `1-resman` tfvars file from the GCS bucket so the script
+- Copy the refreshed `1-resman` tfvars file from the GCS bucket (or local `outputs_location`) so the script
   sees the `tenant-core-*` accounts of any new tenants:
-  - `gcloud storage cp gs://${FAST_PREFIX}-prod-iac-core-outputs-0/tfvars/1-resman.auto.tfvars.json ./`
+  - `gcloud storage cp --impersonate-service-account=${FAST_PREFIX}-security-0@${FAST_PREFIX}-prod-iac-core-0.iam.gserviceaccount.com gs://${FAST_PREFIX}-prod-iac-core-outputs-0/tfvars/1-resman.auto.tfvars.json ./`
 - If Stage 3 manages a VPC Service Controls perimeter with resource discovery,
   run `terraform apply` in this stage to refresh the perimeter membership with
   the new tenant projects
@@ -805,6 +808,7 @@ If you encounter `403 Forbidden` or `Permission 'iam.serviceAccounts.getAccessTo
 1. Clear any stale shell impersonation variables. If `GOOGLE_IMPERSONATE_SERVICE_ACCOUNT` or `CLOUDSDK_AUTH_IMPERSONATE_SERVICE_ACCOUNT` was exported while debugging a previous stage, it overrides the provider block in the current stage. From the stage directory, run `../../stage-links.sh gs://${FAST_PREFIX}-prod-iac-core-outputs-0` (or pass your local `outputs_location` folder, such as `~/fast-config`). The script prints the copy commands for the stage files and warns when an exported impersonation variable does not match the stage service account. Then run `unset GOOGLE_IMPERSONATE_SERVICE_ACCOUNT CLOUDSDK_AUTH_IMPERSONATE_SERVICE_ACCOUNT` so Terraform uses the stage's `*-providers.tf` configuration.
 2. Verify that `./sa_lockdown.sh --enable` has been executed in `fast/stages-aw/3-security` if the deployment service accounts were previously disabled.
 3. Confirm that your active `gcloud auth list` identity is a member of the organization admins or devops group granted `roles/iam.serviceAccountTokenCreator` on the target stage service account.
+4. For `HTTP 403` (`storage.objects.get` denied) on `gcloud storage cp` against `gs://${FAST_PREFIX}-prod-iac-core-outputs-0`, note that Stage 0 Pass 2 drops `bootstrap_user_admin`, legacy object ACLs are closed, and `roles/owner` grants no `storage.objects.*` permissions. Pass `--impersonate-service-account=<stage-sa>` (using the stage automation service account above, including on commands printed by `stage-links.sh`) or copy directly from local `outputs_location`.
 
 ### Known Issues in v8.0.0
 

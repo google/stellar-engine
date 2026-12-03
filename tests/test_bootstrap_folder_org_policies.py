@@ -24,7 +24,7 @@ _REPO_ROOT = pathlib.Path(__file__).resolve().parents[1]
 _BOOTSTRAP_DIR = _REPO_ROOT / "fast/stages-aw/0-bootstrap"
 _ORG_TF = _BOOTSTRAP_DIR / "organization.tf"
 _AW_POLICIES_DIR = _BOOTSTRAP_DIR / "data/assured-workloads"
-_UPGRADING_MD = _REPO_ROOT / "UPGRADING-7.md"
+_UPGRADING_MD = _REPO_ROOT / "docs/upgrades/upgrade-v7.md"
 _PLACEHOLDER_RE = re.compile(r"\$\{[^}]+\}")
 _AW_IL5_POLICIES = (
     "compute.disableGlobalCloudArmorPolicy",

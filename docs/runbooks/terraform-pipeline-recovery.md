@@ -91,7 +91,7 @@ Execute these steps to converge infrastructure cleanly through CI/CD:
 
 ### 5.2 State surgery guardrails
 
-Follow the state hygiene rules in [UPGRADING-7.md](../../UPGRADING-7.md) during every recovery:
+Follow the state hygiene rules in [UPGRADING.md](../../UPGRADING.md) during every recovery:
 
 * Never run imperative `terraform state mv`, `terraform state rm`, `terraform import`, or `terraform destroy` on production state without peer approval and a logged state-bucket generation.
 * Prefer declarative `moved`, `removed` (with `lifecycle { destroy = false }`), and `import` blocks in Git so CI reviews and logs every state move.
@@ -142,5 +142,5 @@ Use these guides for adjacent auth, compliance, and incident workflows:
 
 * Follow [Tenant engineering and onboarding guide](../tenant-guide.md) for keyless auth, proxy CA setup, and Stage 4 onboarding.
 * Follow [Assured Workloads Day-2 operations](../assured-workloads-operations.md) for compliance violation triage and regional updates API checks.
-* Review [UPGRADING-7.md](../../UPGRADING-7.md) for declarative state migration rules and stage order.
+* Review [UPGRADING.md](../../UPGRADING.md) for declarative state migration rules and stage order.
 * Run [IR-IAM-001](compromised-iam-credentials.md) or [IR-VPC-001](vpc-service-controls-violation.md) if an auth or perimeter block points to unauthorized activity.
