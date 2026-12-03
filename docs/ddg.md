@@ -164,6 +164,7 @@ permissions.**
   - Service Account Admin (roles/iam.serviceAccountAdmin)
   - Service Account Token Creator (roles/iam.serviceAccountTokenCreator)
   - Tag Admin (roles/resourcemanager.tagAdmin)
+  - Tag User (roles/resourcemanager.tagUser)
 
 - Navigate to the [Super Admin](https://admin.google.com/ac/roles) roles
   section in Google Workspace to ensure that the deploying user is a Super
