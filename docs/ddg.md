@@ -666,9 +666,9 @@ gcloud storage cp --impersonate-service-account=${FAST_PREFIX}-security-0@${FAST
 - Optionally delete the temporary initial bootstrap project after Stage 3 lockdown (and any validation checks) succeeds (do not delete `<prefix>-prod-iac-core-0`):
   - `./delete_gcp_project.sh --project-id=<bootstrap-project-id>`
   - Generated Stage 0 through Stage 3 `*-providers.tf` files use `<prefix>-prod-iac-core-0` as the Terraform billing and quota project, so deleting the temporary bootstrap project does not affect Day-2 runs.
-- Optionally collect Day-2 posture evidence with the read-only `stellar audit` command, which reports Assured Workloads violations, effective `gcp.restrictServiceUsage` gaps, IAM Deny rules, VPC Service Controls drift, and CI/CD identity findings, as [Audit Day-2 posture](../cli/README.md#64-audit-day-2-posture) describes:
+- Optionally try the new, read-only `stellar audit` command to gather supplementary Day-2 posture evidence (such as Assured Workloads violations, effective `gcp.restrictServiceUsage` gaps, IAM Deny rules, VPC Service Controls drift, and CI/CD identity findings), as [Audit Day-2 posture](../cli/README.md#64-audit-day-2-posture) describes. Because this command is a new feature, its checks are not exhaustive and may not report all configuration or compliance issues; treat its output as supplemental to manual review and existing compliance checks rather than a complete audit:
   - `uv run --project cli stellar audit --org <organization_id> --folder <assured_workloads_folder_id> --project ${FAST_PREFIX}-prod-iac-core-0 --aw-location <region> --output ~/audit-evidence`
-  - Use the numeric folder ID from the Stage 0 `assured_workload` output (`folders/<id>`). The command exits with status `0` when it finds nothing, `1` when it has findings, and `2` when a read fails.
+  - Use the numeric folder ID from the Stage 0 `assured_workload` output (`folders/<id>`). The command exits with status `0` when its implemented checks find no issues, `1` when it reports findings, and `2` when a read fails.
 
 **Congratulations, you have successfully deployed Stellar Engine\! For further
 securing of the environment, please see the** [**Stellar Engine Security Best
