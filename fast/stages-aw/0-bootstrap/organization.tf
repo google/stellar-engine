@@ -235,7 +235,9 @@ module "organization-logging" {
 
 resource "google_assured_workloads_workload" "primary" {
   count = (
-    var.assured_workloads.regime != "COMPLIANCE_REGIME_UNSPECIFIED" ? 1 : 0
+    var.assured_workloads.existing_folder_id == null &&
+    var.assured_workloads.regime != "COMPLIANCE_REGIME_UNSPECIFIED"
+    ? 1 : 0
   )
   compliance_regime            = var.assured_workloads.regime
   display_name                 = local.enclave_display_name
@@ -268,7 +270,9 @@ resource "google_assured_workloads_workload" "primary" {
 
 module "no-compliance-folder" {
   count = (
-    var.assured_workloads.regime == "COMPLIANCE_REGIME_UNSPECIFIED" ? 1 : 0
+    var.assured_workloads.existing_folder_id == null &&
+    var.assured_workloads.regime == "COMPLIANCE_REGIME_UNSPECIFIED"
+    ? 1 : 0
   )
   source     = "../../../modules/folder"
   parent     = local._no_compliance_folder_parent
@@ -287,15 +291,19 @@ locals {
     ? "StellarEngine-${var.prefix}"
     : "StellarEngine-${local.prefix}"
   )
-  assured_workload_folder = var.assured_workloads.regime != "COMPLIANCE_REGIME_UNSPECIFIED" ? (
-    try(
-      format("folders/%s", one([
-        for r in google_assured_workloads_workload.primary[0].resources :
-        r.resource_id if r.resource_type == "CONSUMER_FOLDER"
-      ])),
-      "folders/${google_assured_workloads_workload.primary[0].resources[0].resource_id}"
-    )
-  ) : try(module.no-compliance-folder[0].folder.id, null)
+  assured_workload_folder = var.assured_workloads.existing_folder_id != null ? (
+    var.assured_workloads.existing_folder_id
+    ) : (
+    var.assured_workloads.regime != "COMPLIANCE_REGIME_UNSPECIFIED" ? (
+      try(
+        format("folders/%s", one([
+          for r in google_assured_workloads_workload.primary[0].resources :
+          r.resource_id if r.resource_type == "CONSUMER_FOLDER"
+        ])),
+        "folders/${google_assured_workloads_workload.primary[0].resources[0].resource_id}"
+      )
+    ) : try(module.no-compliance-folder[0].folder.id, null)
+  )
   # Assured Workloads creates and monitors these baseline list and boolean
   # policies on enclave folders. Exclude them on root-folder-config so
   # folder-mode applies do not collide with or overwrite them.
