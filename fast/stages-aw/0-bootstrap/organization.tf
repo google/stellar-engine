@@ -317,9 +317,20 @@ locals {
       "storage.publicAccessPrevention",
     ]
   )
+  deploy_org_policy_custom_constraints = coalesce(
+    var.deploy_org_resources.org_policy_custom_constraints,
+    var.deploy_org_resources.org_policies
+  )
+  enforce_folder_custom_constraints = (
+    local.deploy_org_policy_custom_constraints ||
+    var.org_policies_config.enforce_custom_constraints_on_folder
+  )
   _root_folder_org_policies = {
     for k, v in local.org_policies : k => v
-    if !startswith(trimprefix(k, "dry_run:"), "custom.") &&
+    if(
+      local.enforce_folder_custom_constraints ||
+      !startswith(trimprefix(k, "dry_run:"), "custom.")
+    ) &&
     !contains(local.org_only_policies, trimprefix(k, "dry_run:")) &&
     !contains(local.aw_managed_policies, trimprefix(k, "dry_run:"))
   }
@@ -559,7 +570,7 @@ module "organization" {
       : var.factories_config.org_policy
     )
     org_policy_custom_constraints = (
-      var.deploy_org_resources.org_policies
+      local.deploy_org_policy_custom_constraints
       ? "./data/custom-constraint-policies/"
       : null
     )
@@ -623,4 +634,5 @@ module "root-folder-config" {
     ? null
     : local._root_folder_org_policies
   )
+  depends_on = [module.organization]
 }

@@ -121,7 +121,8 @@ class TestBootstrapFolderOrgPolicies(unittest.TestCase):
             self.text,
             r"_root_folder_org_policies\s*=\s*\{\s*"
             r"for\s+k,\s*v\s+in\s+local\.org_policies\s*:\s*k\s*=>\s*v\s+"
-            r'if\s*!startswith\(trimprefix\(k,\s*"dry_run:"\),\s*"custom\."\)\s*&&\s*'
+            r"if\s*\(\s*local\.enforce_folder_custom_constraints\s*\|\|\s*"
+            r'!startswith\(trimprefix\(k,\s*"dry_run:"\),\s*"custom\."\)\s*\)\s*&&\s*'
             r'!contains\(local\.org_only_policies,\s*trimprefix\(k,\s*"dry_run:"\)\)\s*&&\s*'
             r'!contains\(local\.aw_managed_policies,\s*trimprefix\(k,\s*"dry_run:"\)\)\s*'
             r"\}",
