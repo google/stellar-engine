@@ -296,26 +296,34 @@ locals {
       "folders/${google_assured_workloads_workload.primary[0].resources[0].resource_id}"
     )
   ) : try(module.no-compliance-folder[0].folder.id, null)
-  # Assured Workloads creates and monitors these baseline list and boolean
-  # policies on enclave folders. Exclude them on root-folder-config so
+  # Assured Workloads creates and monitors regime-specific baseline list and
+  # boolean policies on enclave folders. Load the selected regime's file under
+  # data/assured-workloads/<regime>.yaml (falling back to _default.yaml) so
   # folder-mode applies do not collide with or overwrite them.
+  _aw_regime_key = trimprefix(
+    lower(var.assured_workloads.regime),
+    "data_boundary_for_"
+  )
+  _aw_regime_file = format(
+    "%s/data/assured-workloads/%s.yaml",
+    path.module,
+    local._aw_regime_key
+  )
   aw_managed_policies = (
     var.assured_workloads.regime == "COMPLIANCE_REGIME_UNSPECIFIED"
     ? []
-    : [
-      "compute.disableGlobalCloudArmorPolicy",
-      "compute.disableGlobalLoadBalancing",
-      "compute.setNewProjectDefaultToZonalDNSOnly",
-      "compute.skipDefaultNetworkCreation",
-      "gcp.resourceLocations",
-      "gcp.restrictCmekCryptoKeyProjects",
-      "gcp.restrictNonCmekServices",
-      "gcp.restrictServiceUsage",
-      "gcp.restrictTLSVersion",
-      "iam.automaticIamGrantsForDefaultServiceAccounts",
-      "iam.disableServiceAccountKeyCreation",
-      "storage.publicAccessPrevention",
-    ]
+    : coalesce(
+      try(
+        yamldecode(file(
+          can(regex("^[a-z0-9][a-z0-9_]*$", local._aw_regime_key)) &&
+          fileexists(local._aw_regime_file)
+          ? local._aw_regime_file
+          : "${path.module}/data/assured-workloads/_default.yaml"
+        )).managed_policies,
+        []
+      ),
+      []
+    )
   )
   deploy_org_policy_custom_constraints = coalesce(
     var.deploy_org_resources.org_policy_custom_constraints,
