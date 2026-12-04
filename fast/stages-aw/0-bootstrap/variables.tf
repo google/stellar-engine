@@ -33,6 +33,12 @@ variable "assured_workloads" {
   }
   validation {
     condition = (
+      can(regex("^[A-Z][A-Z0-9_]*$", var.assured_workloads.regime))
+    )
+    error_message = "assured_workloads.regime must be an uppercase Assured Workloads compliance regime identifier."
+  }
+  validation {
+    condition = (
       var.assured_workloads.provisioned_resources_parent == "" ||
       can(regex(
         "^folders/[0-9]+$",

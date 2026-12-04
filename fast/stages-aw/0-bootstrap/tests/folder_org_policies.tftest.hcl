@@ -12,7 +12,19 @@
 # See the License for the specific language governing permissions and
 # limitations under the License.
 
-mock_provider "google" {}
+mock_provider "google" {
+  mock_resource "google_assured_workloads_workload" {
+    defaults = {
+      display_name = "StellarEngine-test"
+      resources = [
+        {
+          resource_id   = 111111111111
+          resource_type = "CONSUMER_FOLDER"
+        }
+      ]
+    }
+  }
+}
 
 mock_provider "google-beta" {}
 
@@ -57,20 +69,6 @@ run "il5_folder_mode_excludes_aw_managed_baseline_policies" {
     time        = time
   }
 
-  override_resource {
-    target          = google_assured_workloads_workload.primary
-    override_during = plan
-    values = {
-      display_name = "StellarEngine-test"
-      resources = [
-        {
-          resource_id   = 111111111111
-          resource_type = "CONSUMER_FOLDER"
-        }
-      ]
-    }
-  }
-
   variables {
     assured_workloads = {
       regime   = "IL5"
@@ -79,8 +77,21 @@ run "il5_folder_mode_excludes_aw_managed_baseline_policies" {
   }
 
   assert {
-    condition     = length(local.aw_managed_policies) == 12
-    error_message = "IL5 must populate all 12 AW-managed baseline policies."
+    condition = toset(local.aw_managed_policies) == toset([
+      "compute.disableGlobalCloudArmorPolicy",
+      "compute.disableGlobalLoadBalancing",
+      "compute.setNewProjectDefaultToZonalDNSOnly",
+      "compute.skipDefaultNetworkCreation",
+      "gcp.resourceLocations",
+      "gcp.restrictCmekCryptoKeyProjects",
+      "gcp.restrictNonCmekServices",
+      "gcp.restrictServiceUsage",
+      "gcp.restrictTLSVersion",
+      "iam.automaticIamGrantsForDefaultServiceAccounts",
+      "iam.disableServiceAccountKeyCreation",
+      "storage.publicAccessPrevention",
+    ])
+    error_message = "IL5 must populate the exact 12 AW-managed baseline policies."
   }
 
   assert {
@@ -98,13 +109,107 @@ run "il5_folder_mode_excludes_aw_managed_baseline_policies" {
   }
 
   assert {
-    condition     = !contains(local.aw_managed_policies, "compute.requireOsLogin")
-    error_message = "IL5 must not add compute.requireOsLogin to local.aw_managed_policies (compute_policy.yaml omits it for IL4/IL5)."
+    condition     = contains(keys(local._root_folder_org_policies), "storage.uniformBucketLevelAccess")
+    error_message = "IL5 folder mode must keep non-AW-managed folder policies."
+  }
+}
+
+run "il4_folder_mode_excludes_il4_aw_managed_policies" {
+  command = plan
+
+  providers = {
+    google      = google
+    google-beta = google-beta
+    local       = local
+    null        = null
+    time        = time
+  }
+
+  variables {
+    assured_workloads = {
+      regime   = "IL4"
+      location = "us-east4"
+    }
   }
 
   assert {
-    condition     = contains(keys(local._root_folder_org_policies), "storage.uniformBucketLevelAccess")
-    error_message = "IL5 folder mode must keep non-AW-managed folder policies."
+    condition = toset(local.aw_managed_policies) == toset([
+      "compute.disableGlobalCloudArmorPolicy",
+      "compute.disableGlobalLoadBalancing",
+      "gcp.resourceLocations",
+      "gcp.restrictServiceUsage",
+      "gcp.restrictTLSVersion",
+    ])
+    error_message = "IL4 must populate the exact 5 AW-managed policies."
+  }
+
+  assert {
+    condition = alltrue([
+      for c in local.aw_managed_policies : contains(keys(local.org_policies), c)
+    ])
+    error_message = "IL4 test inputs must include all 5 AW-managed policies in local.org_policies."
+  }
+
+  assert {
+    condition = alltrue([
+      for c in local.aw_managed_policies : !contains(keys(local._root_folder_org_policies), c)
+    ])
+    error_message = "IL4 folder mode must exclude every constraint in local.aw_managed_policies."
+  }
+
+  assert {
+    condition     = contains(keys(local._root_folder_org_policies), "storage.publicAccessPrevention")
+    error_message = "IL4 folder mode must keep IL5-only AW policies like storage.publicAccessPrevention."
+  }
+}
+
+run "il2_folder_mode_excludes_il2_aw_managed_policies" {
+  command = plan
+
+  providers = {
+    google      = google
+    google-beta = google-beta
+    local       = local
+    null        = null
+    time        = time
+  }
+
+  variables {
+    assured_workloads = {
+      regime   = "IL2"
+      location = "us-east4"
+    }
+  }
+
+  assert {
+    condition = toset(local.aw_managed_policies) == toset([
+      "compute.disableGlobalCloudArmorPolicy",
+      "compute.disableGlobalLoadBalancing",
+      "compute.requireOsLogin",
+      "gcp.resourceLocations",
+      "gcp.restrictServiceUsage",
+      "gcp.restrictTLSVersion",
+    ])
+    error_message = "IL2 must populate the exact 6 AW-managed policies."
+  }
+
+  assert {
+    condition = alltrue([
+      for c in local.aw_managed_policies : contains(keys(local.org_policies), c)
+    ])
+    error_message = "IL2 test inputs must include all 6 AW-managed policies in local.org_policies."
+  }
+
+  assert {
+    condition = alltrue([
+      for c in local.aw_managed_policies : !contains(keys(local._root_folder_org_policies), c)
+    ])
+    error_message = "IL2 folder mode must exclude every constraint in local.aw_managed_policies."
+  }
+
+  assert {
+    condition     = contains(keys(local._root_folder_org_policies), "storage.publicAccessPrevention")
+    error_message = "IL2 folder mode must keep IL5-only AW policies like storage.publicAccessPrevention."
   }
 }
 
@@ -127,8 +232,15 @@ run "fedramp_high_folder_mode_excludes_require_os_login" {
   }
 
   assert {
-    condition     = length(local.aw_managed_policies) == 6
-    error_message = "FedRAMP High must populate all 6 AW-managed policies."
+    condition = toset(local.aw_managed_policies) == toset([
+      "compute.disableGlobalCloudArmorPolicy",
+      "compute.disableGlobalLoadBalancing",
+      "compute.requireOsLogin",
+      "gcp.resourceLocations",
+      "gcp.restrictServiceUsage",
+      "gcp.restrictTLSVersion",
+    ])
+    error_message = "FedRAMP High must populate the exact 6 AW-managed policies."
   }
 
   assert {
@@ -143,11 +255,6 @@ run "fedramp_high_folder_mode_excludes_require_os_login" {
       for c in local.aw_managed_policies : !contains(keys(local._root_folder_org_policies), c)
     ])
     error_message = "FedRAMP High folder mode must exclude every constraint in local.aw_managed_policies."
-  }
-
-  assert {
-    condition     = contains(local.aw_managed_policies, "compute.requireOsLogin")
-    error_message = "FedRAMP High must include compute.requireOsLogin in local.aw_managed_policies."
   }
 
   assert {
@@ -180,8 +287,20 @@ run "fedramp_moderate_folder_mode_excludes_require_os_login" {
   }
 
   assert {
-    condition     = length(local.aw_managed_policies) == 4
-    error_message = "FedRAMP Moderate must populate all 4 AW-managed policies."
+    condition = toset(local.aw_managed_policies) == toset([
+      "compute.requireOsLogin",
+      "gcp.resourceLocations",
+      "gcp.restrictServiceUsage",
+      "gcp.restrictTLSVersion",
+    ])
+    error_message = "FedRAMP Moderate must populate the exact 4 AW-managed policies."
+  }
+
+  assert {
+    condition = alltrue([
+      for c in local.aw_managed_policies : contains(keys(local.org_policies), c)
+    ])
+    error_message = "FedRAMP Moderate test inputs must include all 4 AW-managed policies in local.org_policies."
   }
 
   assert {
@@ -192,16 +311,6 @@ run "fedramp_moderate_folder_mode_excludes_require_os_login" {
   }
 
   assert {
-    condition     = contains(local.aw_managed_policies, "compute.requireOsLogin")
-    error_message = "FedRAMP Moderate must include compute.requireOsLogin in local.aw_managed_policies."
-  }
-
-  assert {
-    condition     = !contains(local.aw_managed_policies, "compute.disableGlobalLoadBalancing")
-    error_message = "FedRAMP Moderate must not list compute.disableGlobalLoadBalancing in local.aw_managed_policies."
-  }
-
-  assert {
     condition     = contains(keys(local._root_folder_org_policies), "iam.disableServiceAccountKeyCreation")
     error_message = "FedRAMP Moderate folder mode must keep iam.disableServiceAccountKeyCreation."
   }
@@ -209,6 +318,85 @@ run "fedramp_moderate_folder_mode_excludes_require_os_login" {
   assert {
     condition     = contains(keys(local._root_folder_org_policies), "storage.publicAccessPrevention")
     error_message = "FedRAMP Moderate folder mode must keep storage.publicAccessPrevention."
+  }
+}
+
+run "data_boundary_for_il5_normalizes_to_il5_policies" {
+  command = plan
+
+  providers = {
+    google      = google
+    google-beta = google-beta
+    local       = local
+    null        = null
+    time        = time
+  }
+
+  variables {
+    assured_workloads = {
+      regime   = "DATA_BOUNDARY_FOR_IL5"
+      location = "us-east4"
+    }
+  }
+
+  assert {
+    condition = toset(local.aw_managed_policies) == toset([
+      "compute.disableGlobalCloudArmorPolicy",
+      "compute.disableGlobalLoadBalancing",
+      "compute.setNewProjectDefaultToZonalDNSOnly",
+      "compute.skipDefaultNetworkCreation",
+      "gcp.resourceLocations",
+      "gcp.restrictCmekCryptoKeyProjects",
+      "gcp.restrictNonCmekServices",
+      "gcp.restrictServiceUsage",
+      "gcp.restrictTLSVersion",
+      "iam.automaticIamGrantsForDefaultServiceAccounts",
+      "iam.disableServiceAccountKeyCreation",
+      "storage.publicAccessPrevention",
+    ])
+    error_message = "DATA_BOUNDARY_FOR_IL5 must normalize to the exact 12 IL5 AW-managed policies."
+  }
+
+  assert {
+    condition = alltrue([
+      for c in local.aw_managed_policies : !contains(keys(local._root_folder_org_policies), c)
+    ])
+    error_message = "DATA_BOUNDARY_FOR_IL5 folder mode must exclude every IL5 AW-managed policy."
+  }
+}
+
+run "unlisted_regime_falls_back_to_default_policies" {
+  command = plan
+
+  providers = {
+    google      = google
+    google-beta = google-beta
+    local       = local
+    null        = null
+    time        = time
+  }
+
+  variables {
+    assured_workloads = {
+      regime   = "US_REGIONAL_ACCESS"
+      location = "us-east4"
+    }
+  }
+
+  assert {
+    condition = toset(local.aw_managed_policies) == toset([
+      "gcp.resourceLocations",
+      "gcp.restrictServiceUsage",
+      "gcp.restrictTLSVersion",
+    ])
+    error_message = "Unlisted regimes must fall back to the exact 3 policies in _default.yaml."
+  }
+
+  assert {
+    condition = alltrue([
+      for c in local.aw_managed_policies : !contains(keys(local._root_folder_org_policies), c)
+    ])
+    error_message = "Unlisted regime folder mode must exclude every constraint in _default.yaml."
   }
 }
 
@@ -237,11 +425,45 @@ run "unspecified_regime_folder_mode_keeps_baseline_policies" {
 
   assert {
     condition = alltrue([
-      for c in concat(
-        yamldecode(file("./data/assured-workloads/il5.yaml")).managed_policies,
-        ["compute.requireOsLogin"]
-      ) : contains(keys(local._root_folder_org_policies), c)
+      for c in [
+        "compute.disableGlobalCloudArmorPolicy",
+        "compute.disableGlobalLoadBalancing",
+        "compute.requireOsLogin",
+        "compute.setNewProjectDefaultToZonalDNSOnly",
+        "compute.skipDefaultNetworkCreation",
+        "gcp.resourceLocations",
+        "gcp.restrictCmekCryptoKeyProjects",
+        "gcp.restrictNonCmekServices",
+        "gcp.restrictServiceUsage",
+        "gcp.restrictTLSVersion",
+        "iam.automaticIamGrantsForDefaultServiceAccounts",
+        "iam.disableServiceAccountKeyCreation",
+        "storage.publicAccessPrevention",
+      ] : contains(keys(local._root_folder_org_policies), c)
     ])
     error_message = "Non-AW folder mode must retain all baseline policies and compute.requireOsLogin."
   }
+}
+
+run "invalid_regime_rejected_by_validation" {
+  command = plan
+
+  providers = {
+    google      = google
+    google-beta = google-beta
+    local       = local
+    null        = null
+    time        = time
+  }
+
+  variables {
+    assured_workloads = {
+      regime   = "../_default"
+      location = "us-east4"
+    }
+  }
+
+  expect_failures = [
+    var.assured_workloads,
+  ]
 }

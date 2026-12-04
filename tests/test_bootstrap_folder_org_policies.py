@@ -26,7 +26,7 @@ _ORG_TF = _BOOTSTRAP_DIR / "organization.tf"
 _AW_POLICIES_DIR = _BOOTSTRAP_DIR / "data/assured-workloads"
 _UPGRADING_MD = _REPO_ROOT / "UPGRADING-7.md"
 _PLACEHOLDER_RE = re.compile(r"\$\{[^}]+\}")
-_AW_MANAGED_POLICIES = (
+_AW_IL5_POLICIES = (
     "compute.disableGlobalCloudArmorPolicy",
     "compute.disableGlobalLoadBalancing",
     "compute.setNewProjectDefaultToZonalDNSOnly",
@@ -72,7 +72,7 @@ _AW_REGIME_EXPECTED = {
     "fedramp_moderate": _AW_FEDRAMP_MODERATE_POLICIES,
     "il2": _AW_FEDRAMP_HIGH_POLICIES,
     "il4": _AW_IL4_POLICIES,
-    "il5": _AW_MANAGED_POLICIES,
+    "il5": _AW_IL5_POLICIES,
 }
 
 
@@ -166,20 +166,29 @@ class TestBootstrapFolderOrgPolicies(unittest.TestCase):
     def test_aw_managed_policies_protect_enclave_baseline_constraints(self):
         self.assertRegex(
             self.text,
-            r'_aw_regime_file\s*=\s*"\$\{path\.module\}/'
-            r"data/assured-workloads/"
-            r'\$\{lower\(var\.assured_workloads\.regime\)\}\.yaml"',
+            r"_aw_regime_key\s*=\s*trimprefix\(\s*"
+            r"lower\(var\.assured_workloads\.regime\),\s*"
+            r'"data_boundary_for_"\s*\)',
+        )
+        self.assertRegex(
+            self.text,
+            r"_aw_regime_file\s*=\s*format\(\s*"
+            r'"%s/data/assured-workloads/%s\.yaml",\s*'
+            r"path\.module,\s*"
+            r"local\._aw_regime_key\s*\)",
         )
         self.assertRegex(
             self.text,
             r"aw_managed_policies\s*=\s*\(\s*"
             r"var\.assured_workloads\.regime\s*==\s*"
             r'"COMPLIANCE_REGIME_UNSPECIFIED"\s*'
-            r"\?\s*\[\s*\]\s*:\s*yamldecode\(file\(\s*"
+            r"\?\s*\[\s*\]\s*:\s*coalesce\(\s*try\(\s*yamldecode\(file\(\s*"
+            r'can\(regex\("\^\[a-z0-9\]\[a-z0-9_\]\*\$",\s*'
+            r"local\._aw_regime_key\)\)\s*&&\s*"
             r"fileexists\(local\._aw_regime_file\)\s*"
             r"\?\s*local\._aw_regime_file\s*"
             r':\s*"\$\{path\.module\}/data/assured-workloads/_default\.yaml"\s*'
-            r"\)\)\.managed_policies\s*\)",
+            r"\)\)\.managed_policies,\s*\[\s*\]\s*\),\s*\[\s*\]\s*\)\s*\)",
         )
         found_files = {p.stem for p in _AW_POLICIES_DIR.glob("*.yaml")}
         self.assertEqual(found_files, set(_AW_REGIME_EXPECTED))
@@ -190,10 +199,15 @@ class TestBootstrapFolderOrgPolicies(unittest.TestCase):
                 self.assertIsInstance(data, dict)
                 constraints = data.get("managed_policies")
                 self.assertIsInstance(constraints, list)
+                self.assertEqual(len(constraints), len(set(constraints)))
+                self.assertFalse(
+                    any(c.startswith("constraints/") for c in constraints)
+                )
                 self.assertEqual(constraints, sorted(constraints))
                 self.assertEqual(tuple(constraints), expected)
 
     def test_upgrading_guide_excludes_aw_managed_policies_from_imports(self):
+        # Verifies the historical v7.x upgrade guide's 12-constraint IL5 list.
         upgrading = _UPGRADING_MD.read_text(encoding="utf-8")
         match = re.search(
             r"^- In `0-bootstrap` when "
@@ -204,7 +218,7 @@ class TestBootstrapFolderOrgPolicies(unittest.TestCase):
         )
         self.assertIsNotNone(match)
         section = match.group(0)
-        for constraint in _AW_MANAGED_POLICIES:
+        for constraint in _AW_IL5_POLICIES:
             with self.subTest(constraint=constraint):
                 self.assertIn(f"`{constraint}`", section)
         self.assertIn("Do not import those 12 constraints", section)
@@ -217,7 +231,7 @@ class TestBootstrapFolderOrgPolicies(unittest.TestCase):
         )
         self.assertEqual(imported, ["compute.requireOsLogin"])
         for constraint in imported:
-            self.assertNotIn(constraint, _AW_MANAGED_POLICIES)
+            self.assertNotIn(constraint, _AW_IL5_POLICIES)
 
     def test_root_folder_config_omits_scalar_context_condition_vars(self):
         self.assertNotIn("condition_vars", self.root_folder)

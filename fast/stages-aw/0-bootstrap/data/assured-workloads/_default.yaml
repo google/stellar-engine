@@ -16,6 +16,9 @@
 # Default fallback list of universal organization policy constraints
 # pre-created and monitored by Assured Workloads on enclave folders when no
 # regime-specific file exists under data/assured-workloads/<regime>.yaml.
+# Unlisted regimes may pre-create additional Stage 0 constraints; check
+# `gcloud org-policies list --folder=<id>` and add a regime YAML before
+# running folder-mode applies.
 managed_policies:
   - gcp.resourceLocations
   - gcp.restrictServiceUsage

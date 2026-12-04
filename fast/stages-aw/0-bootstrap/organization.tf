@@ -300,15 +300,30 @@ locals {
   # boolean policies on enclave folders. Load the selected regime's file under
   # data/assured-workloads/<regime>.yaml (falling back to _default.yaml) so
   # folder-mode applies do not collide with or overwrite them.
-  _aw_regime_file = "${path.module}/data/assured-workloads/${lower(var.assured_workloads.regime)}.yaml"
+  _aw_regime_key = trimprefix(
+    lower(var.assured_workloads.regime),
+    "data_boundary_for_"
+  )
+  _aw_regime_file = format(
+    "%s/data/assured-workloads/%s.yaml",
+    path.module,
+    local._aw_regime_key
+  )
   aw_managed_policies = (
     var.assured_workloads.regime == "COMPLIANCE_REGIME_UNSPECIFIED"
     ? []
-    : yamldecode(file(
-      fileexists(local._aw_regime_file)
-      ? local._aw_regime_file
-      : "${path.module}/data/assured-workloads/_default.yaml"
-    )).managed_policies
+    : coalesce(
+      try(
+        yamldecode(file(
+          can(regex("^[a-z0-9][a-z0-9_]*$", local._aw_regime_key)) &&
+          fileexists(local._aw_regime_file)
+          ? local._aw_regime_file
+          : "${path.module}/data/assured-workloads/_default.yaml"
+        )).managed_policies,
+        []
+      ),
+      []
+    )
   )
   _root_folder_org_policies = {
     for k, v in local.org_policies : k => v
