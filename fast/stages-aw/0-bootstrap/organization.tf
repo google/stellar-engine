@@ -291,18 +291,25 @@ locals {
     ? "StellarEngine-${var.prefix}"
     : "StellarEngine-${local.prefix}"
   )
-  assured_workload_folder = var.assured_workloads.existing_folder_id != null ? (
-    var.assured_workloads.existing_folder_id
-    ) : (
-    var.assured_workloads.regime != "COMPLIANCE_REGIME_UNSPECIFIED" ? (
-      try(
+  _aw_workload_resources = (
+    length(google_assured_workloads_workload.primary) > 0
+    ? google_assured_workloads_workload.primary[0].resources
+    : []
+  )
+  assured_workload_folder = (
+    var.assured_workloads.existing_folder_id != null
+    ? var.assured_workloads.existing_folder_id
+    : (
+      var.assured_workloads.regime != "COMPLIANCE_REGIME_UNSPECIFIED"
+      ? try(
         format("folders/%s", one([
-          for r in google_assured_workloads_workload.primary[0].resources :
+          for r in local._aw_workload_resources :
           r.resource_id if r.resource_type == "CONSUMER_FOLDER"
         ])),
-        "folders/${google_assured_workloads_workload.primary[0].resources[0].resource_id}"
+        "folders/${local._aw_workload_resources[0].resource_id}"
       )
-    ) : try(module.no-compliance-folder[0].folder.id, null)
+      : try(module.no-compliance-folder[0].folder.id, null)
+    )
   )
   # Assured Workloads creates and monitors regime-specific baseline list and
   # boolean policies on enclave folders. Load the selected regime's file under

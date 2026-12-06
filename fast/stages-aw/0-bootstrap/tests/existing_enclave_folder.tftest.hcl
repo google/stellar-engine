@@ -111,13 +111,31 @@ run "existing_folder_id_skips_aw_workload_creation" {
   }
 
   assert {
-    condition     = !contains(keys(local.tfvars.assured_workloads), "existing_folder_id")
+    condition = (
+      toset(keys(local.tfvars.assured_workloads)) ==
+      toset(["folder", "location", "regime"])
+    )
     error_message = "Expected tfvars assured_workloads contract to keep only regime, location, and folder."
   }
 
   assert {
     condition     = local.folder_name == "StellarEngine-acme"
     error_message = "Expected budgets local.folder_name to fall back to enclave_display_name."
+  }
+
+  assert {
+    condition     = module.root-folder-config[0].folder == null
+    error_message = "Expected root-folder-config to set folder_create = false and leave folder resource null."
+  }
+
+  assert {
+    condition     = output.assured_workload == "folders/999999999999"
+    error_message = "Expected assured_workload output to export existing_folder_id."
+  }
+
+  assert {
+    condition     = google_folder_iam_audit_config.folder[0].folder == "folders/999999999999"
+    error_message = "Expected folder audit config to attach to existing_folder_id."
   }
 }
 
@@ -250,4 +268,154 @@ run "omitted_existing_folder_id_preserves_workload_creation" {
     condition     = local.assured_workload_folder == "folders/222222222222"
     error_message = "Expected local.assured_workload_folder to derive from the created AW workload."
   }
+}
+
+run "existing_folder_id_org_scoped_mode" {
+  command = plan
+
+  providers = {
+    google      = google
+    google-beta = google-beta
+    local       = local
+    null        = null
+    time        = time
+  }
+
+  variables {
+    assured_workloads = {
+      regime             = "IL5"
+      location           = "US-EAST4"
+      existing_folder_id = "folders/777777777777"
+    }
+  }
+
+  assert {
+    condition     = length(google_assured_workloads_workload.primary) == 0
+    error_message = "Expected existing_folder_id to skip creating google_assured_workloads_workload.primary in org-scoped mode."
+  }
+
+  assert {
+    condition     = length(module.no-compliance-folder) == 0
+    error_message = "Expected existing_folder_id to skip creating module.no-compliance-folder in org-scoped mode."
+  }
+
+  assert {
+    condition     = length(module.root-folder-config) == 0
+    error_message = "Expected default org-scoped mode to skip creating module.root-folder-config."
+  }
+
+  assert {
+    condition     = length(google_folder_iam_audit_config.folder) == 0
+    error_message = "Expected default org-scoped mode to skip creating google_folder_iam_audit_config.folder."
+  }
+
+  assert {
+    condition     = local.assured_workload_folder == "folders/777777777777"
+    error_message = "Expected local.assured_workload_folder to use existing_folder_id in org-scoped mode."
+  }
+
+  assert {
+    condition     = output.assured_workload == "folders/777777777777"
+    error_message = "Expected assured_workload output to export existing_folder_id in org-scoped mode."
+  }
+
+  assert {
+    condition     = local.tfvars.assured_workloads.folder == "folders/777777777777"
+    error_message = "Expected tfvars assured_workloads.folder to export existing_folder_id in org-scoped mode."
+  }
+
+  assert {
+    condition     = local.tfvars.assured_workloads.location == "us-east4"
+    error_message = "Expected tfvars assured_workloads.location to normalize to lowercase in org-scoped mode."
+  }
+
+  assert {
+    condition = (
+      toset(keys(local.tfvars.assured_workloads)) ==
+      toset(["folder", "location", "regime"])
+    )
+    error_message = "Expected tfvars assured_workloads contract to keep only regime, location, and folder in org-scoped mode."
+  }
+}
+
+run "existing_folder_id_unspecified_non_prod_budget" {
+  command = plan
+
+  providers = {
+    google      = google
+    google-beta = google-beta
+    local       = local
+    null        = null
+    time        = time
+  }
+
+  variables {
+    env = "dev"
+    assured_workloads = {
+      regime             = "COMPLIANCE_REGIME_UNSPECIFIED"
+      location           = "us-east4"
+      existing_folder_id = "folders/888888888888"
+    }
+    billing_budget_amount = {
+      amount = 5000
+    }
+    deploy_org_resources = {
+      audit_config            = false
+      custom_roles            = false
+      iam                     = false
+      logging_settings        = false
+      logging_sinks           = false
+      org_policies            = false
+      workforce_identity_pool = false
+    }
+  }
+
+  assert {
+    condition     = length(google_assured_workloads_workload.primary) == 0 && length(module.no-compliance-folder) == 0
+    error_message = "Expected existing_folder_id to skip both AW workload and no-compliance-folder under non-prod env."
+  }
+
+  assert {
+    condition     = local.assured_workload_folder == "folders/888888888888"
+    error_message = "Expected local.assured_workload_folder to match existing_folder_id under non-prod env."
+  }
+
+  assert {
+    condition     = local.enclave_display_name == "StellarEngine-acme-dev"
+    error_message = "Expected enclave_display_name to include non-prod env suffix."
+  }
+
+  assert {
+    condition     = local.folder_name == "StellarEngine-acme-dev"
+    error_message = "Expected budgets local.folder_name to fall back to non-prod enclave_display_name."
+  }
+
+  assert {
+    condition     = length(module.billing-account-budget) == 1
+    error_message = "Expected billing budget module to be enabled when billing_budget_amount is set."
+  }
+}
+
+run "empty_existing_folder_id_rejected" {
+  command = plan
+
+  providers = {
+    google      = google
+    google-beta = google-beta
+    local       = local
+    null        = null
+    time        = time
+  }
+
+  variables {
+    assured_workloads = {
+      regime             = "IL5"
+      location           = "us-east4"
+      existing_folder_id = ""
+    }
+  }
+
+  expect_failures = [
+    var.assured_workloads,
+  ]
 }

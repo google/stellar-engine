@@ -20,7 +20,7 @@ variable "alert_email" {
 }
 
 variable "assured_workloads" {
-  description = "Configuration for Assured Workloads. Set `existing_folder_id` (format `folders/<id>`) to adopt a pre-created enclave folder instead of creating a new Assured Workloads workload or folder."
+  description = "Configuration for Assured Workloads. Set `existing_folder_id` in `folders/<id>` format to adopt a pre-created enclave folder instead of creating a workload or folder. Before setting `existing_folder_id` on an existing deployment, release `google_assured_workloads_workload.primary[0]` or `module.no-compliance-folder[0]` from state using `moved` and `removed` blocks with `destroy = false`. Match `regime` to the adopted folder's compliance posture when `deploy_org_resources.org_policies` is `false`, and expect authoritative folder IAM and audit config management when `deploy_org_resources.iam` or `audit_config` is `false`."
   type = object({
     regime                       = string
     location                     = string
@@ -58,6 +58,7 @@ variable "assured_workloads" {
   validation {
     condition = (
       var.assured_workloads.existing_folder_id == null ||
+      var.assured_workloads.existing_folder_id == "" ||
       var.assured_workloads.provisioned_resources_parent == ""
     )
     error_message = "assured_workloads.existing_folder_id and assured_workloads.provisioned_resources_parent cannot both be set."
