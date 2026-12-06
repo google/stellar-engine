@@ -130,7 +130,15 @@ locals {
       ? local.custom_roles
       : null
     )
-    deploy_org_resources = var.deploy_org_resources
+    deploy_org_resources = {
+      audit_config            = var.deploy_org_resources.audit_config
+      custom_roles            = var.deploy_org_resources.custom_roles
+      iam                     = var.deploy_org_resources.iam
+      logging_settings        = var.deploy_org_resources.logging_settings
+      logging_sinks           = var.deploy_org_resources.logging_sinks
+      org_policies            = var.deploy_org_resources.org_policies
+      workforce_identity_pool = var.deploy_org_resources.workforce_identity_pool
+    }
     logging = {
       project_id     = module.log-export-project.project_id
       project_number = module.log-export-project.number

@@ -192,15 +192,16 @@ variable "custom_roles" {
 }
 
 variable "deploy_org_resources" {
-  description = "Selective control for deploying organization-level resources."
+  description = "Selective control for deploying organization-level resources. `org_policy_custom_constraints` defaults to `org_policies` when unset, allowing org-level custom constraint definitions to be managed independently from org-level policy enforcement."
   type = object({
-    audit_config            = optional(bool, true)
-    custom_roles            = optional(bool, true)
-    iam                     = optional(bool, true)
-    logging_settings        = optional(bool, true)
-    logging_sinks           = optional(bool, true)
-    org_policies            = optional(bool, true)
-    workforce_identity_pool = optional(bool, true)
+    audit_config                  = optional(bool, true)
+    custom_roles                  = optional(bool, true)
+    iam                           = optional(bool, true)
+    logging_settings              = optional(bool, true)
+    logging_sinks                 = optional(bool, true)
+    org_policies                  = optional(bool, true)
+    org_policy_custom_constraints = optional(bool)
+    workforce_identity_pool       = optional(bool, true)
   })
   nullable = false
   default  = {}
@@ -645,8 +646,9 @@ variable "org_policies_config" {
       allowed_policy_member_domains = optional(list(string), [])
       allowed_vpc_peering_producers = optional(list(string), ["under:folders/832634261155"])
     }), {})
-    import_defaults = optional(bool, false)
-    tag_name        = optional(string, "org-policies")
+    enforce_custom_constraints_on_folder = optional(bool, false)
+    import_defaults                      = optional(bool, false)
+    tag_name                             = optional(string, "org-policies")
     tag_values = optional(map(object({
       description = optional(string, "Managed by the Terraform organization module.")
       iam         = optional(map(list(string)), {})
