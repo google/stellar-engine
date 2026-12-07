@@ -181,3 +181,53 @@ run "network_folder_storage_viewer_falls_back_when_custom_roles_null" {
     error_message = "Expected branch-network-r-sa folder roles to fall back to roles/storage.objectViewer plus roles/iam.securityReviewer when custom_roles is null."
   }
 }
+
+run "tenant_self_iac_buckets_keep_resman_teardown_grant_outside_bucket_iam" {
+  command = plan
+
+  providers = {
+    google              = google
+    google-beta         = google-beta
+    google.billing      = google.billing
+    google-beta.billing = google-beta.billing
+  }
+
+  assert {
+    condition = (
+      local._tenant_self_iac_bucket_names["Prod-app"] == [
+        module.tenant-self-iac-gcs-outputs["Prod-app"].name,
+        module.tenant-self-iac-gcs-states["Prod-app"].name,
+      ]
+    )
+    error_message = "Expected the teardown condition bucket names to match the tenant IaC bucket module names."
+  }
+
+  assert {
+    condition = (
+      google_project_iam_custom_role.tenant_self_iac_bucket_teardown["Prod-app"].project == module.tenant-self-iac-projects["Prod-app"].project_id &&
+      toset(google_project_iam_custom_role.tenant_self_iac_bucket_teardown["Prod-app"].permissions) == toset([
+        "storage.buckets.delete",
+        "storage.buckets.get",
+        "storage.buckets.getIamPolicy",
+        "storage.buckets.setIamPolicy",
+        "storage.objects.delete",
+        "storage.objects.list",
+      ])
+    )
+    error_message = "Expected the tenant IaC teardown role to hold only bucket teardown permissions and no storage.objects.get."
+  }
+
+  assert {
+    condition = (
+      google_project_iam_member.tenant_self_iac_bucket_teardown["Prod-app"].project == module.tenant-self-iac-projects["Prod-app"].project_id &&
+      google_project_iam_member.tenant_self_iac_bucket_teardown["Prod-app"].member == "serviceAccount:resman@test-automation.iam.gserviceaccount.com" &&
+      google_project_iam_member.tenant_self_iac_bucket_teardown["Prod-app"].condition[0].expression == join(" || ", [
+        "resource.name == 'projects/_/buckets/test-prod-app-iac-outputs-0'",
+        "resource.name.startsWith('projects/_/buckets/test-prod-app-iac-outputs-0/')",
+        "resource.name == 'projects/_/buckets/test-prod-app-iac-0'",
+        "resource.name.startsWith('projects/_/buckets/test-prod-app-iac-0/')",
+      ])
+    )
+    error_message = "Expected resman to get the teardown role on the tenant IaC project, scoped to the outputs and state buckets."
+  }
+}
