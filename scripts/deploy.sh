@@ -729,7 +729,7 @@ EOF
       # No local state file OR empty local state file = already migrated
       log_info "Detected existing remote state backend configuration"
       state_migrated=true
-    elif [[ -f ".terraform/terraform.tfstate" ]] && grep -q "backend.*gcs" .terraform/terraform.tfstate 2>/dev/null; then
+    elif [[ "$(terraform_backend_type .)" == "gcs" ]]; then
       # Local state exists but .terraform cache shows remote backend = already migrated, local state is stale
       log_info "Detected remote backend in use (local state is stale)"
       state_migrated=true
@@ -835,6 +835,12 @@ EOF
         fi
     done
 
+    # Only the applies below, which run on local state before the migration,
+    # may pass bootstrap_user. Stop if Terraform already uses a remote backend.
+    if ! bootstrap_user_allowed .; then
+      exit 1
+    fi
+
     # Terraform Apply #1
     if handle_prompt_if "Would you like to run the first terraform apply with the bootstrap user?"; then
     bootstrap_user=$(gcloud config list --format 'value(core.account)')
@@ -875,7 +881,7 @@ EOF
     fi
   fi
 
-  # Terraform Apply #2
+  # Terraform Apply #2 (still on local state)
   cmd=("terraform apply -auto-approve -var bootstrap_user=$(gcloud config list --format 'value(core.account)')")
   handle_prompt "Would you like to run the second terraform apply with the bootstrap user?" "${cmd[@]}" || true
 
@@ -941,9 +947,14 @@ EOF
   # Import Organization Polcies
   handle_prompt "Would you like to import recommended org policies?" "${SCRIPT_DIR}/../fast/stages-aw/0-bootstrap/import.sh ${ORGANIZATION_ID}" || true
 
-  # Terraform Apply #3 (after state migration, ensuring bootstrap user access)
-  cmd=("terraform apply -auto-approve -var bootstrap_user=$(gcloud config list --format 'value(core.account)')")
-  if ! handle_prompt "Would you like to run the final terraform apply (ensuring user access)?" "${cmd[@]}"; then
+  # Terraform Apply #3 (after state migration). Never pass bootstrap_user here:
+  # while it is set, Stage 0 sets its organization policies to null and its
+  # essential contacts to {}, so this apply would destroy every organization
+  # policy in the migrated state, including the ones import.sh just adopted.
+  log_info "The final apply runs without bootstrap_user. It applies the organization policies and essential contacts, and removes your individual grants of the roles Stage 0 manages (for example roles/resourcemanager.organizationAdmin)."
+  log_info "Operator access continues through membership in the gcp-organization-admins group and the prerequisite organization roles/owner and roles/iam.serviceAccountTokenCreator grants, which Stage 0 does not manage."
+  cmd=("terraform apply -auto-approve")
+  if ! handle_prompt "Would you like to run the final terraform apply (without bootstrap_user)?" "${cmd[@]}"; then
     true
   fi
 fi

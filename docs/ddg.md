@@ -380,6 +380,13 @@ alert_email       = "<alert_email>"
 - Apply Terraform one more time before moving on to the next stage via
   `terraform apply`
   - Type `yes` when prompted
+  - **Note:** Do not pass `bootstrap_user` to this or any later Stage 0
+    apply. While it is set, Stage 0 sets its organization policies to null
+    and its essential contacts to `{}`, so an apply with it against the
+    migrated state destroys every organization policy in that state,
+    including the ones `import.sh` just imported. This apply also removes
+    your individual grants of the roles Stage 0 manages; keep them through
+    membership in the `gcp-organization-admins` group.
 
 ## Stage 1 - Resource Management
 
