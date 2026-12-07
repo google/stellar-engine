@@ -67,7 +67,9 @@ service account.
   account IDs keep a literal `prod` (such as `<prefix>-prod-resman-net-0` and
   `<prefix>-prod-resman-sec-0r`) and change only their
   `@<prefix>-<env>-iac-core-0.iam.gserviceaccount.com` domain, and Stage 0
-  names the Assured Workloads folder `StellarEngine-<prefix>-<env>`.
+  names the Assured Workloads folder `StellarEngine-<prefix>-<env>` (unless
+  you adopt a pre-created folder via `assured_workloads.existing_folder_id`,
+  which keeps the adopted folder's existing name).
 
 ### Deployment Times
 
@@ -94,6 +96,7 @@ To make using this deployment guide easier, the variables described below need t
 | **Tenant Name**          | `tenants` (Stage 1)          | The name for the first tenant that will be deployed via this document. **Full project names must be globally unique and the tenant-name must use a maximum of 6 characters**.                                                                                                               |
 | **KMS Protection Level** | `kms_protection_level`       | Optional Cloud KMS protection level for the keys the FAST stages create (`0-bootstrap`, `1-resman`, the `2-networking-b-il5-ngfw` VDSS key, and `3-security` keys that set no `version_template`). Leave it unset (`null`) for the regime-aware default: `"SOFTWARE"` for `FEDRAMP_MODERATE` and `"HSM"` for every other regime, including FedRAMP High, IL4, and IL5. Set `"HSM"` or `"SOFTWARE"` explicitly to override. |
 | **Environment (optional)** | `env`                      | Optional short environment identifier (1 to 6 lowercase characters, default `prod`) that Stage 0 combines with `prefix` as `<prefix>-<env>` for globally unique names. Leave it unset for a single enclave; see [Multi-enclave single-organization topology](multi-enclave.md) before changing it. |
+| **Existing Enclave Folder (optional)** | `assured_workloads.existing_folder_id` | Optional pre-created Assured Workloads or non-compliance folder ID in `folders/<id>` format. When set, Stage 0 adopts that folder instead of creating a new workload or folder; mutually exclusive with `assured_workloads.provisioned_resources_parent`. |
 
 
 ## Prerequisites
@@ -181,7 +184,7 @@ permissions.**
   in [IAM and Admin](https://console.cloud.google.com/iam-admin/iam) rather than
   on an individual project.
   - Access Transparency Admin (roles/axt.admin)
-  - Assured Workloads Administrator (roles/assuredworkloads.admin)
+  - Assured Workloads Administrator (roles/assuredworkloads.admin) (not required at the organization level when adopting a pre-created enclave folder via `assured_workloads.existing_folder_id`)
   - Billing Account Administrator (roles/billing.admin) on the organization or
     on the billing account
   - Logging Admin (roles/logging.admin)
@@ -256,7 +259,12 @@ state.
   - `cp providers.tf.tmp 0-bootstrap-providers.tf`
 - If your billing account belongs to a different organization, set `is_org_level = false` in `billing_account` (and ensure your deploying user holds `roles/billing.admin` on that billing account).
 - If Stage 0 must not manage billing IAM (for example, a shared billing account), set `no_iam = true` in `billing_account` and grant `roles/billing.user` (`Billing Account User`) on the billing account instead of `roles/billing.admin`.
-- If deploying into a shared organization without organization-level policy administration permissions, set `deploy_org_resources = { org_policies = false }` in `terraform.tfvars`. Stage 0 attaches the remaining baseline policies to the Assured Workloads folder (`module.root-folder-config[0]`) and skips organization-only custom constraints (`custom.kmsRotation`, `custom.kmsRotationRequired`, `custom.restrictFirewallRanges`), the organization-only `resourcemanager.accessBoundaries` policy (`org_only_policies`), and, for every regime other than `COMPLIANCE_REGIME_UNSPECIFIED`, the 12 baseline policies that Assured Workloads manages on the enclave folder (`aw_managed_policies`). To define those custom constraints at the organization level (requiring organization-level policy admin permissions) and enforce them only on the enclave folder while keeping organization-wide policy enforcement disabled, set `deploy_org_resources.org_policy_custom_constraints = true`. When those custom constraints already exist at the organization level and this deployment should not manage their definitions, leave `org_policy_custom_constraints` unset (or `false`) and set `org_policies_config.enforce_custom_constraints_on_folder = true` instead.
+- If deploying into a shared organization without organization-level policy administration permissions, set `deploy_org_resources = { org_policies = false }` in `terraform.tfvars`. Stage 0 attaches the remaining baseline policies to the Assured Workloads folder (`module.root-folder-config[0]`) and skips organization-only custom constraints (`custom.kmsRotation`, `custom.kmsRotationRequired`, `custom.restrictFirewallRanges`), the organization-only `resourcemanager.accessBoundaries` policy (`org_only_policies`), and, for every regime other than `COMPLIANCE_REGIME_UNSPECIFIED`, the regime-specific baseline policies that Assured Workloads manages on the enclave folder (`aw_managed_policies`), loaded from `fast/stages-aw/0-bootstrap/data/assured-workloads/<regime>.yaml` (stripping any `DATA_BOUNDARY_FOR_` prefix across `il5.yaml`, `il4.yaml`, `fedramp_high.yaml`, `il2.yaml`, and `fedramp_moderate.yaml`, with `_default.yaml` as the fallback for unlisted regimes). To define those custom constraints at the organization level (requiring organization-level policy admin permissions) and enforce them only on the enclave folder while keeping organization-wide policy enforcement disabled, set `deploy_org_resources.org_policy_custom_constraints = true`. When those custom constraints already exist at the organization level and this deployment should not manage their definitions, leave `org_policy_custom_constraints` unset (or `false`) and set `org_policies_config.enforce_custom_constraints_on_folder = true` instead.
+- To adopt a pre-created Assured Workloads or non-compliance enclave folder created out of band, set `assured_workloads.existing_folder_id` in `folders/<id>` format (`^folders/[0-9]+$`). Stage 0 skips creating `google_assured_workloads_workload.primary` and `module.no-compliance-folder` (so organization-level `roles/assuredworkloads.admin` and `roles/assuredworkloads.reader` are unnecessary), falls back `budgets.tf` `local.folder_name` to `local.enclave_display_name`, and keeps the unchanged three-key `{ regime, location, folder }` contract in `0-bootstrap.auto.tfvars.json`. Keep these constraints in mind:
+  - `assured_workloads.existing_folder_id` is mutually exclusive with `assured_workloads.provisioned_resources_parent`.
+  - Match `assured_workloads.regime` to the adopted folder's actual compliance posture when `deploy_org_resources.org_policies = false`, because `local.aw_managed_policies` keys strictly off `var.assured_workloads.regime` without querying the Assured Workloads API.
+  - When `deploy_org_resources.iam = false`, `module.root-folder-config[0]` manages authoritative folder IAM bindings on the adopted folder (declare pre-existing direct bindings on managed roles in `var.groups`, `var.iam`, or `var.iam_by_principals` to avoid overwriting them); when `deploy_org_resources.audit_config = false`, `google_folder_iam_audit_config.folder[0]` replaces any pre-existing `allServices` audit log configuration on the adopted folder.
+  - Never set `existing_folder_id` on an existing Stage 0 deployment whose state already manages `google_assured_workloads_workload.primary[0]` or `module.no-compliance-folder[0].google_folder.folder[0]` without first releasing that resource using `moved` and `removed` blocks with `lifecycle { destroy = false }`.
 - Optionally configure CI/CD repositories in `cicd_repositories` (commented examples are in `terraform.tfvars.sample`). Supported `type` values are `github`, `gitlab`, and `ssm` (Secure Source Manager). Secure Source Manager replaced Cloud Source Repositories in v8.0.0, so `sourcerepo` is rejected, and `ssm` is rejected for the `IL4` and `IL5` regimes; see the [Stage 0 README](../fast/stages-aw/0-bootstrap/README.md) for the generated workflow files and `ssm_config`.
 - Optional guardrails stay off by default and change nothing unless you enable them:
   - Platform Secure Tags and IAM Deny guardrails (`iam_deny_guardrails`), described in [Platform tags and IAM Deny guardrails](../fast/stages-aw/0-bootstrap/README.md#platform-tags-and-iam-deny-guardrails). Stages 1, 2b, 3, and 4 expose their own opt-in `iam_deny_guardrails` variable, documented in each stage README. Before you set `iam_deny_guardrails.enabled = true` in Stage 0:
@@ -328,6 +336,8 @@ fast_features = {
 assured_workloads = {
   regime   = "<compliance_regime>" # "IL4, IL5, FEDRAMP_HIGH, etc... if you wish to not use assured_workloads, set this value to COMPLIANCE_REGIME_UNSPECIFIED"
   location = "<region>"            # Uses the same region as other resources for consistency - change to match your regions.primary if different
+  # Optional: adopt a pre-created enclave folder instead of creating a workload/folder (mutually exclusive with provisioned_resources_parent)
+  # existing_folder_id = "folders/<folder_id>"
 }
 bootstrap_project = "<bootstrap_project_id>"
 alert_email       = "<alert_email>"
@@ -348,7 +358,7 @@ alert_email       = "<alert_email>"
     `Request is disallowed by organization's constraints/gcp.restrictServiceUsage constraint ... attempting to use service 'bigquery.googleapis.com'`.
     - If you see this error, go to the [Assured Workloads
     ](https://console.cloud.google.com/compliance/assuredworkloads) page
-    - Click the `StellarEngine-<prefix>` folder (and Networking folder, if applicable)
+    - Click the `StellarEngine-<prefix>` folder (or your pre-created enclave folder when using `assured_workloads.existing_folder_id`, plus the Networking folder if applicable)
     - Click “Review Available Updates”
     - Go to “Allowed Services”
     - Click “Allow services” to bring in the BigQuery family of APIs.
@@ -586,16 +596,27 @@ Secret Manager service.
 CMEK enforcement comes from two layers of the `gcp.restrictNonCmekServices`
 organization policy:
 
-- Assured Workloads manages `gcp.restrictNonCmekServices` on the enclave folder
-  as part of its regime baseline (one of the `aw_managed_policies` in Stage 0),
-  so in IL5 newly created resources of the CMEK-required services, such as
-  Compute Engine, Google Kubernetes Engine, Cloud Storage, and Cloud SQL, must
-  use a customer-managed key. Review the effective list with
+- On `IL5` (and `DATA_BOUNDARY_FOR_IL5`), Assured Workloads manages both
+  `gcp.restrictNonCmekServices` and `gcp.restrictCmekCryptoKeyProjects` on the
+  enclave folder as part of its regime baseline (`data/assured-workloads/il5.yaml`
+  in Stage 0), so newly created resources of the CMEK-required services, such
+  as Compute Engine, Google Kubernetes Engine, Cloud Storage, and Cloud SQL,
+  must use a customer-managed key. On all other regimes, Assured Workloads does
+  not manage those two constraints, so folder-scoped deployments
+  (`deploy_org_resources.org_policies = false`) enforce the
+  `cloudkms_policy.yaml` rules through `module.root-folder-config[0]`. Review
+  the effective list with
   `gcloud org-policies describe gcp.restrictNonCmekServices --effective --folder=<assured_workloads_folder_id>`.
-- Stage 0 also sets `gcp.restrictNonCmekServices` to deny
+- Stage 0 sets `gcp.restrictNonCmekServices` to deny
   `documentai.googleapis.com` in
-  `fast/stages-aw/0-bootstrap/data/org-policies/cloudkms_policy.yaml`.
-- `gcp.restrictCmekCryptoKeyProjects` (commented out by default in `fast/stages-aw/0-bootstrap/data/org-policies/cloudkms_policy.yaml`): uncomment and list allowed CMEK key projects if you want to restrict which projects may host CMEK keys.
+  `fast/stages-aw/0-bootstrap/data/org-policies/cloudkms_policy.yaml` (attached
+  at the organization in org mode, or on the enclave folder via
+  `module.root-folder-config[0]` in folder mode for non-`IL5` regimes).
+- `gcp.restrictCmekCryptoKeyProjects` (commented out by default in
+  `fast/stages-aw/0-bootstrap/data/org-policies/cloudkms_policy.yaml`):
+  uncomment and list allowed CMEK key projects if you want Stage 0 to restrict
+  which projects may host CMEK keys (managed by Assured Workloads rather than
+  `module.root-folder-config[0]` in `IL5` folder mode).
 
 In this step, `<prefix>-prod-sec-core-0` and `<prefix>-dev-sec-core-0` projects are created to host centralized Cloud KMS keyrings and keys, optional Secret Manager secrets, and CIS log metric alerts and monitoring policies. A restricted admin role (can grant decrypt permissions to
 other services) is granted to the KMS restricted admins. KMS key rings in
