@@ -307,6 +307,7 @@ promptUser() {
 }
 
 destroy_networking() {
+  local bp="${BOOTSTRAP_PREFIX:-${PREFIX}-prod}"
   missing_files=()
   [[ ! -f "0-globals.auto.tfvars.json" ]] && missing_files+=("0-globals.auto.tfvars.json")
   [[ ! -f "2-networking-providers.tf" ]] && missing_files+=("2-networking-providers.tf")
@@ -314,10 +315,10 @@ destroy_networking() {
   if [[ ${#missing_files[@]} -gt 0 ]]; then
       log_warn "The following config files are missing: ${missing_files[*]}"
       if promptUser "Attempt to pull from GCS?"; then
-          gcloud storage cp "gs://${PREFIX}-prod-iac-core-outputs-0/providers/2-networking-providers.tf" ./ 2>/dev/null || log_warn "Failed to pull providers"
-          gcloud storage cp "gs://${PREFIX}-prod-iac-core-outputs-0/tfvars/0-globals.auto.tfvars.json" ./ 2>/dev/null || log_warn "Failed to pull globals"
-          gcloud storage cp "gs://${PREFIX}-prod-iac-core-outputs-0/tfvars/0-bootstrap.auto.tfvars.json" ./ 2>/dev/null || log_warn "Failed to pull bootstrap vars"
-          gcloud storage cp "gs://${PREFIX}-prod-iac-core-outputs-0/tfvars/1-resman.auto.tfvars.json" ./ 2>/dev/null || log_warn "Failed to pull resman vars"
+          gcloud storage cp "gs://${bp}-iac-core-outputs-0/providers/2-networking-providers.tf" ./ 2>/dev/null || log_warn "Failed to pull providers"
+          gcloud storage cp "gs://${bp}-iac-core-outputs-0/tfvars/0-globals.auto.tfvars.json" ./ 2>/dev/null || log_warn "Failed to pull globals"
+          gcloud storage cp "gs://${bp}-iac-core-outputs-0/tfvars/0-bootstrap.auto.tfvars.json" ./ 2>/dev/null || log_warn "Failed to pull bootstrap vars"
+          gcloud storage cp "gs://${bp}-iac-core-outputs-0/tfvars/1-resman.auto.tfvars.json" ./ 2>/dev/null || log_warn "Failed to pull resman vars"
       fi
   fi
 
@@ -416,12 +417,13 @@ if [ ! -f "$SCRIPT_DIR"/config.env ]; then
     if promptUser "Would you like to pull config.env from a previous deployment (requires knowing the prefix)?"; then
         read -r -p "Enter the prefix of the deployment: " INPUT_PREFIX
         if [[ -n "$INPUT_PREFIX" ]]; then
+            local_env="${ENCLAVE_ENV:-${ENV:-prod}}"
             # Try to find the bucket
-            if gcloud storage ls "gs://${INPUT_PREFIX}-prod-iac-core-outputs-0/config.env" &>/dev/null; then
-                gcloud storage cp "gs://${INPUT_PREFIX}-prod-iac-core-outputs-0/config.env" "$SCRIPT_DIR/"
+            if gcloud storage ls "gs://${INPUT_PREFIX}-${local_env}-iac-core-outputs-0/config.env" &>/dev/null; then
+                gcloud storage cp "gs://${INPUT_PREFIX}-${local_env}-iac-core-outputs-0/config.env" "$SCRIPT_DIR/"
                 log_info "Successfully pulled config.env"
             else
-                log_error "Could not find config.env in gs://${INPUT_PREFIX}-prod-iac-core-outputs-0/"
+                log_error "Could not find config.env in gs://${INPUT_PREFIX}-${local_env}-iac-core-outputs-0/"
             fi
         fi
     fi
@@ -500,6 +502,13 @@ else
     fi
 fi
 
+# Discover Stage 0 enclave/folder-mode settings (env, deploy_org_resources,
+# existing_folder_id) so destroy guards org-level mutations in enclave mode.
+if declare -f load_bootstrap_enclave_settings >/dev/null 2>&1; then
+    load_bootstrap_enclave_settings "${SCRIPT_DIR}/../fast/stages-aw/0-bootstrap"
+fi
+BOOTSTRAP_PREFIX="${BOOTSTRAP_PREFIX:-${PREFIX}-prod}"
+
 # Load previous state if available
 state_file="${SCRIPT_DIR}/state/last_operation_${PREFIX}.env"
 
@@ -522,7 +531,7 @@ log_info "Performing safety checks..."
 # Check for state files with mismatched prefixes
 mismatched_states=$(find . \
   \( -name ".git" -o -name ".terraform" -o -name ".venv" -o -name "venv" -o -name "node_modules" -o -name "__pycache__" \) -prune -o \
-  -name "terraform.tfstate" -type f -exec grep -q "prod-iac-core" {} \; -exec grep -L "${PREFIX}-prod-iac-core" {} \; 2>/dev/null || echo "")
+  -name "terraform.tfstate" -type f -exec grep -q -- "-iac-core-" {} \; -exec grep -L "${BOOTSTRAP_PREFIX}-iac-core" {} \; 2>/dev/null || echo "")
 if [[ -n "$mismatched_states" ]]; then
     log_warn "WARNING: Found terraform state files that do NOT match current prefix '${PREFIX}':"
     echo "$mismatched_states"
@@ -834,6 +843,138 @@ find_aw_workload_for_project() {
   return 1
 }
 
+# Guard organization-level custom constraint deletion during destroy when
+# running in enclave/folder mode.
+disable_org_policies_for_destroy() {
+  if [[ "${DEPLOY_ORG_POLICY_CUSTOM_CONSTRAINTS:-true}" != "true" ]]; then
+    log_info "Skipping organization custom constraint deletion (deploy_org_resources.org_policy_custom_constraints = false)"
+    return 0
+  fi
+
+  if promptUser "Would you like to disable org policies to allow for deletion?"; then
+    safe_delete "custom-constraint" "custom.kmsRotation${PREFIX}" --organization="${ORGANIZATION_ID}" || log_warn "Custom constraint may not exist or already deleted"
+    log_info "Waiting 60 seconds for policy changes..."; sleep 60
+  fi
+}
+
+# Guard organization-level custom constraint cleanup during Stage 0 destroy.
+cleanup_org_custom_constraints_after_destroy() {
+  if [[ "${DEPLOY_ORG_POLICY_CUSTOM_CONSTRAINTS:-true}" != "true" ]]; then
+    log_info "Skipping organization custom constraint cleanup (deploy_org_resources.org_policy_custom_constraints = false)"
+    return 0
+  fi
+
+  log_info "Checking for remaining custom constraints..."
+  local constraints
+  constraints=$(gcloud org-policies list-custom-constraints --organization="${ORGANIZATION_ID}" --format="value(name)" 2>/dev/null | grep "custom.*${PREFIX}" || echo "")
+
+  if [[ -n "$constraints" ]]; then
+    local formatted_constraints
+    formatted_constraints=$(echo "$constraints" | tr '\n' ' ')
+    log_warn "Found remaining custom constraints: $formatted_constraints"
+    if promptUser "Would you like to delete these custom constraints?"; then
+      local constraint
+      for constraint in $constraints; do
+        log_info "Deleting custom constraint: $constraint"
+        gcloud org-policies delete-custom-constraint "$constraint" --organization="${ORGANIZATION_ID}" --quiet
+      done
+    fi
+  else
+    log_info "No custom constraints found with prefix ${PREFIX}"
+  fi
+}
+
+# Restore bootstrap IAM permissions before Stage 0 destroy, honoring
+# deploy_org_resources.iam so folder-mode enclaves never mutate org IAM.
+restore_destroy_iam_permissions() {
+  local setiam_script="${SCRIPT_DIR}/../fast/stages-aw/0-bootstrap/setIAM.sh"
+  local iam_output=""
+  local current_user=""
+  local required_roles=()
+  local missing_roles=()
+  local role=""
+
+  if [[ ! -f "$setiam_script" ]]; then
+    log_error "setIAM.sh script not found at ${setiam_script}"
+    log_error "Cannot proceed without proper permissions"
+    exit 1
+  fi
+
+  if [[ "${DEPLOY_ORG_IAM:-true}" == "true" ]]; then
+    log_info "Restoring IAM permissions for destroy operations..."
+    iam_output=$("$setiam_script" "${DEPLOYER_EMAIL_ADDRESS}" "${ORGANIZATION_ID}" 2>&1)
+    echo "$iam_output"
+
+    if echo "$iam_output" | grep -q "No new roles to add"; then
+      log_info "No new roles added, skipping propagation wait."
+    else
+      log_info "IAM permissions updated successfully"
+      log_info "Waiting 120 seconds for IAM propagation..."; sleep 120
+    fi
+
+    log_info "Verifying critical permissions..."
+    current_user=$(gcloud config list --format 'value(core.account)')
+    required_roles=(
+      "roles/resourcemanager.projectDeleter"
+      "roles/resourcemanager.organizationAdmin"
+      "roles/owner"
+      "roles/assuredworkloads.admin"
+    )
+
+    for role in "${required_roles[@]}"; do
+      if ! gcloud organizations get-iam-policy "${ORGANIZATION_ID}" \
+        --flatten="bindings[].members" \
+        --filter="bindings.role:$role AND bindings.members:user:$current_user" \
+        --format="value(bindings.role)" 2>/dev/null | grep -q "$role"; then
+        missing_roles+=("$role")
+      fi
+    done
+  elif [[ -n "${TARGET_ENCLAVE_FOLDER_ID:-}" ]]; then
+    local target_folder_num="${TARGET_ENCLAVE_FOLDER_ID#folders/}"
+    log_info "Restoring folder-scoped IAM permissions on ${TARGET_ENCLAVE_FOLDER_ID} for destroy operations..."
+    iam_output=$("$setiam_script" --folder "${TARGET_ENCLAVE_FOLDER_ID}" "${DEPLOYER_EMAIL_ADDRESS}" 2>&1)
+    echo "$iam_output"
+
+    if echo "$iam_output" | grep -q "No new roles to add"; then
+      log_info "No new roles added, skipping propagation wait."
+    else
+      log_info "Folder IAM permissions updated successfully"
+      log_info "Waiting 120 seconds for IAM propagation..."; sleep 120
+    fi
+
+    log_info "Verifying critical folder-scoped permissions on ${TARGET_ENCLAVE_FOLDER_ID}..."
+    current_user=$(gcloud config list --format 'value(core.account)')
+    required_roles=(
+      "roles/resourcemanager.projectDeleter"
+      "roles/resourcemanager.folderAdmin"
+      "roles/owner"
+    )
+
+    for role in "${required_roles[@]}"; do
+      if ! gcloud resource-manager folders get-iam-policy "${target_folder_num}" \
+        --flatten="bindings[].members" \
+        --filter="bindings.role:$role AND bindings.members:user:$current_user" \
+        --format="value(bindings.role)" 2>/dev/null | grep -q "$role"; then
+        missing_roles+=("$role")
+      fi
+    done
+  else
+    log_info "Skipping organization-level setIAM.sh (deploy_org_resources.iam = false). Ensure folder destroy roles are granted on the enclave folder."
+    return 0
+  fi
+
+  if [[ ${#missing_roles[@]} -gt 0 ]]; then
+    log_error "Missing critical permissions for destroy operations:"
+    printf '%s\n' "${missing_roles[@]}"
+    log_error "The destroy operation will likely fail without these permissions"
+    if ! promptUser "Do you want to continue anyway?"; then
+      exit 1
+    fi
+  else
+    log_info "All critical permissions verified successfully"
+  fi
+}
+
 
 ########### Stage 3 - Security ############
 echo -e "\n#######################################################"
@@ -850,13 +991,13 @@ fi
 if [[ "${skip_stage_3:-}" != "true" ]] && promptUser "Stage 3 - Security"; then
   cd "${SCRIPT_DIR}"/../fast/stages-aw/3-security || exit
 
-  if promptUser "Would you like to set your default project to ${PREFIX}-prod-iac-core-0?"; then
-    if gcloud config set project "${PREFIX}-prod-iac-core-0"; then
-      log_info "Default project set to ${PREFIX}-prod-iac-core-0"
+  if promptUser "Would you like to set your default project to ${BOOTSTRAP_PREFIX}-iac-core-0?"; then
+    if gcloud config set project "${BOOTSTRAP_PREFIX}-iac-core-0"; then
+      log_info "Default project set to ${BOOTSTRAP_PREFIX}-iac-core-0"
 
       # Set the quota project to match to avoid quota issues
       log_info "Setting Application Default Credentials quota project to match..."
-      if gcloud auth application-default set-quota-project "${PREFIX}-prod-iac-core-0" 2>/dev/null; then
+      if gcloud auth application-default set-quota-project "${BOOTSTRAP_PREFIX}-iac-core-0" 2>/dev/null; then
         log_info "Quota project updated successfully"
       else
         log_warn "Could not update quota project - you may encounter quota issues"
@@ -866,12 +1007,7 @@ if [[ "${skip_stage_3:-}" != "true" ]] && promptUser "Stage 3 - Security"; then
     fi
   fi
 
-  if promptUser "Would you like to disable org policies to allow for deletion?"; then
-    # Use safe deletion for custom constraint
-    safe_delete "custom-constraint" "custom.kmsRotation${PREFIX}" --organization="${ORGANIZATION_ID}" || log_warn "Custom constraint may not exist or already deleted"
-
-    log_info "Waiting 60 seconds for policy changes..."; sleep 60
-  fi
+  disable_org_policies_for_destroy
 
   # Pull config if missing
   missing_files=()
@@ -881,10 +1017,10 @@ if [[ "${skip_stage_3:-}" != "true" ]] && promptUser "Stage 3 - Security"; then
   if [[ ${#missing_files[@]} -gt 0 ]]; then
       log_warn "The following config files are missing: ${missing_files[*]}"
       if promptUser "Attempt to pull from GCS?"; then
-          gcloud storage cp "gs://${PREFIX}-prod-iac-core-outputs-0/providers/3-security-providers.tf" ./ 2>/dev/null || log_warn "Failed to pull providers"
-          gcloud storage cp "gs://${PREFIX}-prod-iac-core-outputs-0/tfvars/0-globals.auto.tfvars.json" ./ 2>/dev/null || log_warn "Failed to pull globals"
-          gcloud storage cp "gs://${PREFIX}-prod-iac-core-outputs-0/tfvars/0-bootstrap.auto.tfvars.json" ./ 2>/dev/null || log_warn "Failed to pull bootstrap vars"
-          gcloud storage cp "gs://${PREFIX}-prod-iac-core-outputs-0/tfvars/1-resman.auto.tfvars.json" ./ 2>/dev/null || log_warn "Failed to pull resman vars"
+          gcloud storage cp "gs://${BOOTSTRAP_PREFIX}-iac-core-outputs-0/providers/3-security-providers.tf" ./ 2>/dev/null || log_warn "Failed to pull providers"
+          gcloud storage cp "gs://${BOOTSTRAP_PREFIX}-iac-core-outputs-0/tfvars/0-globals.auto.tfvars.json" ./ 2>/dev/null || log_warn "Failed to pull globals"
+          gcloud storage cp "gs://${BOOTSTRAP_PREFIX}-iac-core-outputs-0/tfvars/0-bootstrap.auto.tfvars.json" ./ 2>/dev/null || log_warn "Failed to pull bootstrap vars"
+          gcloud storage cp "gs://${BOOTSTRAP_PREFIX}-iac-core-outputs-0/tfvars/1-resman.auto.tfvars.json" ./ 2>/dev/null || log_warn "Failed to pull resman vars"
       fi
   fi
 
@@ -942,9 +1078,9 @@ if [[ "${skip_stage_3:-}" != "true" ]] && promptUser "Stage 3 - Security"; then
     fi
   fi
 
-  if promptUser "Would you like to remove billing account admin permissions for ${PREFIX}-security-0@${PREFIX}-prod-iac-core-0.iam.gserviceaccount.com?"; then
+  if promptUser "Would you like to remove billing account admin permissions for ${PREFIX}-security-0@${BOOTSTRAP_PREFIX}-iac-core-0.iam.gserviceaccount.com?"; then
     if ! gcloud_safe billing accounts remove-iam-policy-binding "${BILLING_ACCOUNT}" \
-      --member="serviceAccount:${PREFIX}-security-0@${PREFIX}-prod-iac-core-0.iam.gserviceaccount.com" \
+      --member="serviceAccount:${PREFIX}-security-0@${BOOTSTRAP_PREFIX}-iac-core-0.iam.gserviceaccount.com" \
       --role=roles/billing.admin; then
       log_warn "Failed to remove billing permissions, but continuing"
     fi
@@ -987,8 +1123,8 @@ if [[ "${skip_stage_2:-}" != "true" ]] && promptUser "Stage 2 - Networking"; the
     destroy_networking
   fi
   
-  if promptUser "Would you like to remove billing account admin permissions for the ${PREFIX}-prod-resman-net-0@${PREFIX}-prod-iac-core-0.iam.gserviceaccount.com?"; then
-    if ! gcloud billing accounts remove-iam-policy-binding "${BILLING_ACCOUNT}" --member=serviceAccount:"${PREFIX}"-prod-resman-net-0@"${PREFIX}"-prod-iac-core-0.iam.gserviceaccount.com --role=roles/billing.admin; then
+  if promptUser "Would you like to remove billing account admin permissions for the ${PREFIX}-prod-resman-net-0@${BOOTSTRAP_PREFIX}-iac-core-0.iam.gserviceaccount.com?"; then
+    if ! gcloud billing accounts remove-iam-policy-binding "${BILLING_ACCOUNT}" --member=serviceAccount:"${PREFIX}"-prod-resman-net-0@"${BOOTSTRAP_PREFIX}"-iac-core-0.iam.gserviceaccount.com --role=roles/billing.admin; then
         log_warn "Failed to remove billing permissions (likely already removed), continuing..."
     fi
   fi
@@ -1020,9 +1156,9 @@ if [[ "${skip_stage_1:-}" != "true" ]] && promptUser "Stage 1 - Resource Manager
   if [[ ${#missing_files[@]} -gt 0 ]]; then
       log_warn "The following config files are missing: ${missing_files[*]}"
       if promptUser "Attempt to pull from GCS?"; then
-          gcloud storage cp "gs://${PREFIX}-prod-iac-core-outputs-0/providers/1-resman-providers.tf" ./ 2>/dev/null || log_warn "Failed to pull providers"
-          gcloud storage cp "gs://${PREFIX}-prod-iac-core-outputs-0/tfvars/0-globals.auto.tfvars.json" ./ 2>/dev/null || log_warn "Failed to pull globals"
-          gcloud storage cp "gs://${PREFIX}-prod-iac-core-outputs-0/tfvars/0-bootstrap.auto.tfvars.json" ./ 2>/dev/null || log_warn "Failed to pull bootstrap vars"
+          gcloud storage cp "gs://${BOOTSTRAP_PREFIX}-iac-core-outputs-0/providers/1-resman-providers.tf" ./ 2>/dev/null || log_warn "Failed to pull providers"
+          gcloud storage cp "gs://${BOOTSTRAP_PREFIX}-iac-core-outputs-0/tfvars/0-globals.auto.tfvars.json" ./ 2>/dev/null || log_warn "Failed to pull globals"
+          gcloud storage cp "gs://${BOOTSTRAP_PREFIX}-iac-core-outputs-0/tfvars/0-bootstrap.auto.tfvars.json" ./ 2>/dev/null || log_warn "Failed to pull bootstrap vars"
       fi
   fi
 
@@ -1117,9 +1253,9 @@ if [[ "${skip_stage_1:-}" != "true" ]] && promptUser "Stage 1 - Resource Manager
     fi
 
     # Remove resman billing permissions
-    if promptUser "Would you like to remove billing account admin permissions for ${PREFIX}-prod-resman-0@${PREFIX}-prod-iac-core-0.iam.gserviceaccount.com?"; then
+    if promptUser "Would you like to remove billing account admin permissions for ${BOOTSTRAP_PREFIX}-resman-0@${BOOTSTRAP_PREFIX}-iac-core-0.iam.gserviceaccount.com?"; then
       if ! gcloud_safe billing accounts remove-iam-policy-binding "${BILLING_ACCOUNT}" \
-        --member="serviceAccount:${PREFIX}-prod-resman-0@${PREFIX}-prod-iac-core-0.iam.gserviceaccount.com" \
+        --member="serviceAccount:${BOOTSTRAP_PREFIX}-resman-0@${BOOTSTRAP_PREFIX}-iac-core-0.iam.gserviceaccount.com" \
         --role=roles/billing.admin; then
         log_warn "Failed to remove resman billing permissions, but continuing"
       fi
@@ -1153,12 +1289,17 @@ if promptUser "Stage 0 - Bootstrap"; then
   if [[ ${#missing_files[@]} -gt 0 ]]; then
       log_warn "The following config files are missing: ${missing_files[*]}"
       if promptUser "Attempt to pull from GCS?"; then
-          gcloud storage cp "gs://${PREFIX}-prod-iac-core-outputs-0/providers/0-bootstrap-providers.tf" ./ 2>/dev/null || log_warn "Failed to pull providers"
-          gcloud storage cp "gs://${PREFIX}-prod-iac-core-outputs-0/tfvars/0-globals.auto.tfvars.json" ./ 2>/dev/null || log_warn "Failed to pull globals"
+          gcloud storage cp "gs://${BOOTSTRAP_PREFIX}-iac-core-outputs-0/providers/0-bootstrap-providers.tf" ./ 2>/dev/null || log_warn "Failed to pull providers"
+          gcloud storage cp "gs://${BOOTSTRAP_PREFIX}-iac-core-outputs-0/tfvars/0-globals.auto.tfvars.json" ./ 2>/dev/null || log_warn "Failed to pull globals"
           # Bootstrap might not have its own auto.tfvars in outputs, usually it uses terraform.tfvars or 0-bootstrap.auto.tfvars.json
           # But let's try to pull what we can
-          gcloud storage cp "gs://${PREFIX}-prod-iac-core-outputs-0/tfvars/0-bootstrap.auto.tfvars.json" ./ 2>/dev/null || log_warn "Failed to pull bootstrap vars"
+          gcloud storage cp "gs://${BOOTSTRAP_PREFIX}-iac-core-outputs-0/tfvars/0-bootstrap.auto.tfvars.json" ./ 2>/dev/null || log_warn "Failed to pull bootstrap vars"
       fi
+  fi
+
+  if declare -f load_bootstrap_enclave_settings >/dev/null 2>&1; then
+      load_bootstrap_enclave_settings "${SCRIPT_DIR}/../fast/stages-aw/0-bootstrap"
+      BOOTSTRAP_PREFIX="${BOOTSTRAP_PREFIX:-${PREFIX}-prod}"
   fi
 
   # Smart Backend Detection
@@ -1249,58 +1390,9 @@ if promptUser "Stage 0 - Bootstrap"; then
       fi
   fi
 
-  # CRITICAL: Always restore permissions before any destroy operations (no prompt)
-  log_info "Restoring IAM permissions for destroy operations..."
-  if [[ -f "${SCRIPT_DIR}/../fast/stages-aw/0-bootstrap/setIAM.sh" ]]; then
-    iam_output=$("${SCRIPT_DIR}/../fast/stages-aw/0-bootstrap/setIAM.sh" "${DEPLOYER_EMAIL_ADDRESS}" "${ORGANIZATION_ID}" 2>&1)
-    echo "$iam_output"
-    
-    if echo "$iam_output" | grep -q "No new roles to add"; then
-      log_info "No new roles added, skipping propagation wait."
-    else
-      log_info "IAM permissions updated successfully"
-      log_info "Waiting 120 seconds for IAM propagation..."; sleep 120
-    fi
-
-      # Verify critical permissions are in place
-      log_info "Verifying critical permissions..."
-      current_user=$(gcloud config list --format 'value(core.account)')
-      required_roles=(
-        "roles/resourcemanager.projectDeleter"
-        "roles/resourcemanager.organizationAdmin"
-        "roles/owner"
-        "roles/assuredworkloads.admin"
-      )
-
-      missing_roles=()
-      for role in "${required_roles[@]}"; do
-        if ! gcloud organizations get-iam-policy "${ORGANIZATION_ID}" \
-          --flatten="bindings[].members" \
-          --filter="bindings.role:$role AND bindings.members:user:$current_user" \
-          --format="value(bindings.role)" 2>/dev/null | grep -q "$role"; then
-          missing_roles+=("$role")
-        fi
-      done
-
-      if [[ ${#missing_roles[@]} -gt 0 ]]; then
-        log_error "Missing critical permissions for destroy operations:"
-        printf '%s\n' "${missing_roles[@]}"
-        log_error "The destroy operation will likely fail without these permissions"
-        if ! promptUser "Do you want to continue anyway?"; then
-          exit 1
-        fi
-      else
-        log_info "All critical permissions verified successfully"
-      fi
-    else
-      log_error "Failed to restore IAM permissions"
-      exit 1
-    fi
-  else
-    log_error "setIAM.sh script not found at ${SCRIPT_DIR}/../fast/stages-aw/0-bootstrap/setIAM.sh"
-    log_error "Cannot proceed without proper permissions"
-    exit 1
-  fi
+  # CRITICAL: Restore permissions before any destroy operations (scoped to
+  # organization or enclave folder based on deploy_org_resources.iam).
+  restore_destroy_iam_permissions
 
   if promptUser "Would you like to run terraform destroy?"; then
     # Check if we have sufficient permissions for project deletion
@@ -1368,15 +1460,15 @@ EOF
     log_info "Checking for remaining Stage 0 buckets..."
     # List of Stage 0 buckets
     stage0_buckets=(
-        "gs://${PREFIX}-prod-iac-core-outputs-0"
-        "gs://${PREFIX}-prod-iac-core-bootstrap-0"
-        "gs://${PREFIX}-prod-iac-core-resman-0"
-        "gs://${PREFIX}-prod-audit-logs-0-logs"
+        "gs://${BOOTSTRAP_PREFIX}-iac-core-outputs-0"
+        "gs://${BOOTSTRAP_PREFIX}-iac-core-bootstrap-0"
+        "gs://${BOOTSTRAP_PREFIX}-iac-core-resman-0"
+        "gs://${BOOTSTRAP_PREFIX}-audit-logs-0-logs"
     )
     
     buckets_deleted=false
     for bucket in "${stage0_buckets[@]}"; do
-        if gcloud storage buckets describe "$bucket" --project="${PREFIX}-prod-iac-core-0" >/dev/null 2>&1; then
+        if gcloud storage buckets describe "$bucket" --project="${BOOTSTRAP_PREFIX}-iac-core-0" >/dev/null 2>&1; then
             log_warn "Found remaining bucket: $bucket"
             if promptUser "Would you like to force delete this bucket?"; then
                 log_info "Removing bucket: $bucket"
@@ -1426,11 +1518,13 @@ EOF
 
     # Manual Folder Deletion (Fallback)
     # If terraform failed or state was lost, the top-level folder might still exist.
-    # We attempt to find and delete it.
-    log_info "Checking for remaining top-level folder..."
-    # Assuming folder display name format "StellarEngine-${PREFIX}" or similar
-    # We list folders in the org and filter by display name containing PREFIX
-    if [[ -n "${ORGANIZATION_ID}" && -n "${PREFIX}" ]]; then
+    # Never delete an enclave folder that was pre-created out of band.
+    if [[ -n "${EXISTING_ENCLAVE_FOLDER_ID:-}" ]]; then
+        log_info "Preserving pre-created enclave folder ${EXISTING_ENCLAVE_FOLDER_ID}; skipping manual top-level folder deletion."
+    elif [[ -n "${ORGANIZATION_ID}" && -n "${PREFIX}" ]]; then
+        log_info "Checking for remaining top-level folder..."
+        # Assuming folder display name format "StellarEngine-${PREFIX}" or similar
+        # We list folders in the org and filter by display name containing PREFIX
         folder_id=$(gcloud resource-manager folders list --organization="${ORGANIZATION_ID}" --filter="displayName:StellarEngine-${PREFIX} OR displayName:${PREFIX}-bootstrap" --format="value(name)" 2>/dev/null | head -n 1)
         
         if [[ -n "$folder_id" ]]; then
@@ -1447,6 +1541,11 @@ EOF
 
         # Function to handle Assured Workloads deletion automatically
         handle_assured_workloads_deletion() {
+          if [[ -n "${EXISTING_ENCLAVE_FOLDER_ID:-}" ]]; then
+            log_info "Preserving pre-created enclave folder ${EXISTING_ENCLAVE_FOLDER_ID}; skipping Assured Workloads workload deletion."
+            return 0
+          fi
+
           local current_account
           current_account=$(gcloud config list --format 'value(core.account)')
           log_info "Current account: $current_account"
@@ -1454,7 +1553,7 @@ EOF
           # Check if user already has Assured Workloads admin role
           if gcloud organizations get-iam-policy "${ORGANIZATION_ID}" --flatten="bindings[].members" --format="table(bindings.role,bindings.members)" | grep -q "roles/assuredworkloads.admin.*$current_account"; then
             log_info "User already has Assured Workloads admin role"
-          else
+          elif [[ "${DEPLOY_ORG_IAM:-true}" == "true" ]]; then
             log_info "Granting Assured Workloads admin role to $current_account"
             if ! gcloud_safe organizations add-iam-policy-binding "${ORGANIZATION_ID}" \
               --member="user:$current_account" \
@@ -1466,6 +1565,8 @@ EOF
             # Wait for IAM propagation
             log_info "Waiting for IAM propagation..."
             log_info "Waiting 90 seconds for IAM policy changes..."; sleep 90
+          else
+            log_warn "Skipping organization IAM grant for roles/assuredworkloads.admin (deploy_org_resources.iam = false)."
           fi
 
           # List and delete enclave-scoped Assured Workloads across configured locations
@@ -1702,16 +1803,22 @@ EOF
   log_info "Will check regions: ${AW_REGIONS[*]}"
   echo
 
-    # Ensure Assured Workloads admin permissions
-    if ! gcloud organizations get-iam-policy "${ORGANIZATION_ID}" --flatten="bindings[].members" --format="table(bindings.role,bindings.members)" | grep -q "roles/assuredworkloads.admin.*$current_account"; then
-      log_info "Granting Assured Workloads admin role to $current_account"
-      if gcloud_safe organizations add-iam-policy-binding "${ORGANIZATION_ID}" \
-        --member="user:$current_account" \
-        --role="roles/assuredworkloads.admin"; then
-        log_info "Successfully granted Assured Workloads admin role"
-        sleep 30  # Wait for IAM propagation
+    # Ensure Assured Workloads admin permissions (only in org-managed AW mode)
+    if [[ -n "${EXISTING_ENCLAVE_FOLDER_ID:-}" ]]; then
+      log_info "Preserving pre-created enclave folder ${EXISTING_ENCLAVE_FOLDER_ID}; skipping organization roles/assuredworkloads.admin check."
+    elif ! gcloud organizations get-iam-policy "${ORGANIZATION_ID}" --flatten="bindings[].members" --format="table(bindings.role,bindings.members)" | grep -q "roles/assuredworkloads.admin.*$current_account"; then
+      if [[ "${DEPLOY_ORG_IAM:-true}" == "true" ]]; then
+        log_info "Granting Assured Workloads admin role to $current_account"
+        if gcloud_safe organizations add-iam-policy-binding "${ORGANIZATION_ID}" \
+          --member="user:$current_account" \
+          --role="roles/assuredworkloads.admin"; then
+          log_info "Successfully granted Assured Workloads admin role"
+          sleep 30  # Wait for IAM propagation
+        else
+          log_warn "Failed to grant Assured Workloads admin role - may encounter issues later"
+        fi
       else
-        log_warn "Failed to grant Assured Workloads admin role - may encounter issues later"
+        log_warn "Skipping organization IAM grant for roles/assuredworkloads.admin (deploy_org_resources.iam = false)."
       fi
     else
       log_info "User already has Assured Workloads admin role"
@@ -1722,6 +1829,9 @@ EOF
   total_workloads_deleted=0
   total_workloads_retained=0
 
+  if [[ -n "${EXISTING_ENCLAVE_FOLDER_ID:-}" ]]; then
+    log_info "Preserving pre-created enclave folder ${EXISTING_ENCLAVE_FOLDER_ID}; skipping Assured Workloads workload deletion."
+  else
   for region in "${AW_REGIONS[@]}"; do
     log_info "Checking region: $region..."
     workloads=$(gcloud assured workloads list \
@@ -1950,24 +2060,11 @@ EOF
   else
     log_warn "$remaining_count workload(s) remain (likely 30-day folder retention)"
   fi
+  fi
   echo
 
   # Custom Constraint Cleanup
-  log_info "Checking for remaining custom constraints..."
-  constraints=$(gcloud org-policies list-custom-constraints --organization="${ORGANIZATION_ID}" --format="value(name)" 2>/dev/null | grep "custom.*${PREFIX}" || echo "")
-
-  if [[ -n "$constraints" ]]; then
-      formatted_constraints=$(echo "$constraints" | tr '\n' ' ')
-      log_warn "Found remaining custom constraints: $formatted_constraints"
-      if promptUser "Would you like to delete these custom constraints?"; then
-          for constraint in $constraints; do
-              log_info "Deleting custom constraint: $constraint"
-              gcloud org-policies delete-custom-constraint "$constraint" --organization="${ORGANIZATION_ID}" --quiet
-          done
-      fi
-  else
-      log_info "No custom constraints found with prefix ${PREFIX}"
-  fi
+  cleanup_org_custom_constraints_after_destroy
   echo
 
   # Remove Assured Workloads folders from terraform state since they can't be deleted (30-day retention)
@@ -1982,7 +2079,7 @@ EOF
   # Clean up any latent storage buckets that terraform couldn't delete
   if promptUser "Would you like to delete any remaining latent storage buckets?"; then
     log_info "Checking for latent storage buckets..."
-    latent_buckets=$(gcloud storage buckets list --format="value(name)" 2>/dev/null | grep -E "^${PREFIX}-prod-iac-core-(resman|outputs|bootstrap)-" | sed 's|^|gs://|' | tr '\n' ' ' || echo "")
+    latent_buckets=$(gcloud storage buckets list --format="value(name)" 2>/dev/null | grep -E "^${BOOTSTRAP_PREFIX}-iac-core-(resman|outputs|bootstrap)-" | sed 's|^|gs://|' | tr '\n' ' ' || echo "")
 
     if [[ -n "$latent_buckets" ]]; then
       log_info "Found latent buckets: $latent_buckets"
@@ -2004,7 +2101,7 @@ EOF
   fi
 
   # CRITICAL: Delete the automation project (often requires special handling)
-  automation_project="${PREFIX}-prod-iac-core-0"
+  automation_project="${BOOTSTRAP_PREFIX}-iac-core-0"
   if promptUser "Would you like to delete the automation project (${automation_project})?"; then
     log_info "Checking if automation project ${automation_project} exists..."
 
@@ -2065,8 +2162,7 @@ EOF
   fi
 
   if promptUser "Did you receive any errors deleting projects or Assured Workloads resources?"; then
-    "${SCRIPT_DIR}"/../fast/stages-aw/0-bootstrap/setIAM.sh "${DEPLOYER_EMAIL_ADDRESS}" "${ORGANIZATION_ID}"
-    sleep 60
+    restore_destroy_iam_permissions
     release_project_metadata_from_state
     terraform destroy -auto-approve
   fi
@@ -2106,6 +2202,7 @@ EOF
     fi
   fi
   mark_stage_complete "STAGE_0"
+fi
 
 ########### Final Cleanup - Orphaned Resources ############
 echo -e "\n#######################################################"
@@ -2201,24 +2298,32 @@ if promptUser "Would you like to check for and clean up any orphaned resources?"
               if [[ -n "$containing_workload" ]]; then
                 log_info "Found workload containing project: $containing_workload"
 
-                # Grant Assured Workloads admin if needed
-                current_account=$(gcloud config list --format 'value(core.account)')
-                if ! gcloud organizations get-iam-policy "${ORGANIZATION_ID}" --flatten="bindings[].members" --format="table(bindings.role,bindings.members)" | grep -q "roles/assuredworkloads.admin.*$current_account"; then
-                  log_info "Granting Assured Workloads admin role to $current_account"
-                  gcloud_safe organizations add-iam-policy-binding "${ORGANIZATION_ID}" \
-                    --member="user:$current_account" \
-                    --role="roles/assuredworkloads.admin"
-                  sleep 30
-                fi
-
-                # Try to delete the entire workload (which should delete projects)
-                log_info "Attempting to delete workload $containing_workload (which will delete project $project)"
-                if gcloud_safe assured workloads delete "$containing_workload" --location="${containing_location}"; then
-                  log_info "Successfully deleted workload and project via Assured Workloads"
-                  invalidate_aw_workload_inventory
+                if [[ -n "${EXISTING_ENCLAVE_FOLDER_ID:-}" ]]; then
+                  log_warn "Preserving pre-created enclave folder ${EXISTING_ENCLAVE_FOLDER_ID}; skipping Assured Workloads workload deletion for $containing_workload"
                 else
-                  log_error "Failed to delete workload automatically"
-                  log_error "Go to: https://console.cloud.google.com/assuredworkloads and delete the workload manually"
+                  # Grant Assured Workloads admin if needed and org IAM mutations are allowed
+                  current_account=$(gcloud config list --format 'value(core.account)')
+                  if ! gcloud organizations get-iam-policy "${ORGANIZATION_ID}" --flatten="bindings[].members" --format="table(bindings.role,bindings.members)" | grep -q "roles/assuredworkloads.admin.*$current_account"; then
+                    if [[ "${DEPLOY_ORG_IAM:-true}" == "true" ]]; then
+                      log_info "Granting Assured Workloads admin role to $current_account"
+                      gcloud_safe organizations add-iam-policy-binding "${ORGANIZATION_ID}" \
+                        --member="user:$current_account" \
+                        --role="roles/assuredworkloads.admin"
+                      sleep 30
+                    else
+                      log_warn "Skipping organization IAM grant for roles/assuredworkloads.admin (deploy_org_resources.iam = false)."
+                    fi
+                  fi
+
+                  # Try to delete the entire workload (which should delete projects)
+                  log_info "Attempting to delete workload $containing_workload (which will delete project $project)"
+                  if gcloud_safe assured workloads delete "$containing_workload" --location="${containing_location}"; then
+                    log_info "Successfully deleted workload and project via Assured Workloads"
+                    invalidate_aw_workload_inventory
+                  else
+                    log_error "Failed to delete workload automatically"
+                    log_error "Go to: https://console.cloud.google.com/assuredworkloads and delete the workload manually"
+                  fi
                 fi
               else
                 log_error "Could not identify specific workload containing project $project"
@@ -2247,7 +2352,9 @@ if promptUser "Would you like to check for and clean up any orphaned resources?"
   fi
 
   if [[ -n "${AW_FOLDER_ID:-}" ]]; then
-    if promptUser "Would you like to delete the main Assured Workloads folder ${AW_FOLDER_ID}?"; then
+    if [[ -n "${EXISTING_ENCLAVE_FOLDER_ID:-}" ]]; then
+      log_info "Preserving pre-created enclave folder ${EXISTING_ENCLAVE_FOLDER_ID}; skipping deletion of ${AW_FOLDER_ID}."
+    elif promptUser "Would you like to delete the main Assured Workloads folder ${AW_FOLDER_ID}?"; then
       if ! gcloud_safe resource-manager folders delete "${AW_FOLDER_ID}"; then
         log_warn "Failed to delete main folder - it may still contain resources or be managed by Assured Workloads"
       fi
