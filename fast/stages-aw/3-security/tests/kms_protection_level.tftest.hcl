@@ -234,3 +234,184 @@ run "explicit_locations_and_empty_list_override_primary_region" {
     error_message = "Expected only explicit_multi in us-central1."
   }
 }
+
+run "post_quantum_software_keys_beside_hsm_default" {
+  command = plan
+
+  providers = {
+    google              = google
+    google.billing      = google.billing
+    google-beta         = google-beta
+    google-beta.billing = google-beta.billing
+    local               = local
+    time                = time
+  }
+
+  variables {
+    kms_protection_level = "HSM"
+    kms_keys = {
+      default = {
+        locations = ["us-east4"]
+      }
+      symmetric_algorithm_only = {
+        locations = ["us-east4"]
+        version_template = {
+          algorithm = "GOOGLE_SYMMETRIC_ENCRYPTION"
+        }
+      }
+      pq_kem = {
+        locations = ["us-east4"]
+        purpose   = "KEY_ENCAPSULATION"
+        version_template = {
+          algorithm        = "ML_KEM_768"
+          protection_level = "SOFTWARE"
+        }
+      }
+      pq_sign = {
+        locations = ["us-east4"]
+        purpose   = "ASYMMETRIC_SIGN"
+        version_template = {
+          algorithm        = "PQ_SIGN_ML_DSA_65"
+          protection_level = "SOFTWARE"
+        }
+      }
+      mac = {
+        locations = ["us-east4"]
+        purpose   = "MAC"
+        version_template = {
+          algorithm = "HMAC_SHA256"
+        }
+      }
+      raw = {
+        locations = ["us-east4"]
+        purpose   = "RAW_ENCRYPT_DECRYPT"
+        version_template = {
+          algorithm = "AES_256_GCM"
+        }
+      }
+    }
+  }
+
+  assert {
+    condition = (
+      module.prod-sec-kms["us-east4"].keys["default"].version_template[0].protection_level == "HSM" &&
+      module.prod-sec-kms["us-east4"].keys["default"].version_template[0].algorithm == "GOOGLE_SYMMETRIC_ENCRYPTION" &&
+      module.prod-sec-kms["us-east4"].keys["default"].purpose == "ENCRYPT_DECRYPT" &&
+      module.prod-sec-kms["us-east4"].keys["default"].rotation_period == "7776000s"
+    )
+    error_message = "Expected a key without version_template to keep the HSM symmetric default and the 90-day rotation period."
+  }
+
+  assert {
+    condition = (
+      module.prod-sec-kms["us-east4"].keys["symmetric_algorithm_only"].version_template[0].protection_level == "HSM" &&
+      module.prod-sec-kms["us-east4"].keys["symmetric_algorithm_only"].rotation_period == "7776000s"
+    )
+    error_message = "Expected a version_template without protection_level to default to HSM."
+  }
+
+  assert {
+    condition = (
+      module.prod-sec-kms["us-east4"].keys["pq_kem"].purpose == "KEY_ENCAPSULATION" &&
+      module.prod-sec-kms["us-east4"].keys["pq_kem"].version_template[0].algorithm == "ML_KEM_768" &&
+      module.prod-sec-kms["us-east4"].keys["pq_kem"].version_template[0].protection_level == "SOFTWARE" &&
+      module.prod-sec-kms["us-east4"].keys["pq_kem"].rotation_period == null
+    )
+    error_message = "Expected the ML-KEM-768 key to plan at SOFTWARE with no rotation period."
+  }
+
+  assert {
+    condition = (
+      module.dev-sec-kms["us-east4"].keys["pq_kem"].version_template[0].protection_level == "SOFTWARE" &&
+      module.dev-sec-kms["us-east4"].keys["default"].version_template[0].protection_level == "HSM"
+    )
+    error_message = "Expected dev keys to match prod protection levels."
+  }
+
+  assert {
+    condition = (
+      module.prod-sec-kms["us-east4"].keys["pq_sign"].purpose == "ASYMMETRIC_SIGN" &&
+      module.prod-sec-kms["us-east4"].keys["pq_sign"].version_template[0].algorithm == "PQ_SIGN_ML_DSA_65" &&
+      module.prod-sec-kms["us-east4"].keys["pq_sign"].version_template[0].protection_level == "SOFTWARE" &&
+      module.prod-sec-kms["us-east4"].keys["pq_sign"].rotation_period == null
+    )
+    error_message = "Expected the ML-DSA-65 key to plan at SOFTWARE with no rotation period."
+  }
+
+  assert {
+    condition = (
+      module.prod-sec-kms["us-east4"].keys["mac"].purpose == "MAC" &&
+      module.prod-sec-kms["us-east4"].keys["mac"].version_template[0].algorithm == "HMAC_SHA256" &&
+      module.prod-sec-kms["us-east4"].keys["mac"].rotation_period == null
+    )
+    error_message = "Expected the HMAC_SHA256 MAC key to plan with no rotation period."
+  }
+
+  assert {
+    condition = (
+      module.prod-sec-kms["us-east4"].keys["raw"].purpose == "RAW_ENCRYPT_DECRYPT" &&
+      module.prod-sec-kms["us-east4"].keys["raw"].version_template[0].algorithm == "AES_256_GCM" &&
+      module.prod-sec-kms["us-east4"].keys["raw"].rotation_period == null
+    )
+    error_message = "Expected the AES_256_GCM RAW_ENCRYPT_DECRYPT key to plan with no rotation period."
+  }
+}
+
+run "non_symmetric_purpose_requires_version_template" {
+  command = plan
+
+  providers = {
+    google              = google
+    google.billing      = google.billing
+    google-beta         = google-beta
+    google-beta.billing = google-beta.billing
+    local               = local
+    time                = time
+  }
+
+  variables {
+    kms_protection_level = "HSM"
+    kms_keys = {
+      pq_kem = {
+        locations = ["us-east4"]
+        purpose   = "KEY_ENCAPSULATION"
+      }
+    }
+  }
+
+  expect_failures = [
+    var.kms_keys,
+  ]
+}
+
+run "non_symmetric_purpose_rejects_rotation_period" {
+  command = plan
+
+  providers = {
+    google              = google
+    google.billing      = google.billing
+    google-beta         = google-beta
+    google-beta.billing = google-beta.billing
+    local               = local
+    time                = time
+  }
+
+  variables {
+    kms_protection_level = "HSM"
+    kms_keys = {
+      pq_sign = {
+        locations       = ["us-east4"]
+        purpose         = "ASYMMETRIC_SIGN"
+        rotation_period = "7776000s"
+        version_template = {
+          algorithm        = "PQ_SIGN_ML_DSA_65"
+          protection_level = "SOFTWARE"
+        }
+      }
+    }
+  }
+
+  expect_failures = [
+    var.kms_keys,
+  ]
+}

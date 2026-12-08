@@ -20,7 +20,7 @@ variable "advertise_dns_forwarding_range" {
 }
 
 variable "cipher_suite" {
-  description = "Default IKEv2 Phase 1 and Phase 2 cipher suite for VPN tunnels."
+  description = "Default IKEv2 Phase 1 and Phase 2 cipher suite for VPN tunnels. The default uses CNSA 1.0 encryption, PRF and key-exchange algorithms, and its classical Group-20 ECDH is not quantum-resistant."
   type = object({
     phase1 = optional(object({
       dh         = optional(list(string))

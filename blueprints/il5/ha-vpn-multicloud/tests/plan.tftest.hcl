@@ -156,7 +156,7 @@ run "plan_multicloud_aws_and_azure_cnsa_and_dns" {
       tolist(local.normalized_cipher_suites["aws"].phase1.dh) == tolist(["Group-20"]) &&
       local.normalized_cipher_suites["aws"].phase1.integrity == null
     )
-    error_message = "Expected CNSA IKEv2 Phase 1 AEAD cipher suite on AWS tunnels."
+    error_message = "Expected CNSA 1.0 IKEv2 Phase 1 AEAD cipher suite on AWS tunnels."
   }
 
   assert {
@@ -165,7 +165,7 @@ run "plan_multicloud_aws_and_azure_cnsa_and_dns" {
       tolist(local.normalized_cipher_suites["aws"].phase2.pfs) == tolist(["Group-20"]) &&
       local.normalized_cipher_suites["aws"].phase2.integrity == null
     )
-    error_message = "Expected CNSA IKEv2 Phase 2 AEAD cipher suite on AWS tunnels."
+    error_message = "Expected CNSA 1.0 IKEv2 Phase 2 AEAD cipher suite on AWS tunnels."
   }
 
   assert {
@@ -173,7 +173,7 @@ run "plan_multicloud_aws_and_azure_cnsa_and_dns" {
       tolist(local.normalized_cipher_suites["azure"].phase1.encryption) == tolist(["AES-GCM-16-256"]) &&
       tolist(local.normalized_cipher_suites["azure"].phase2.pfs) == tolist(["Group-20"])
     )
-    error_message = "Expected CNSA IKEv2 cipher suite on Azure tunnels."
+    error_message = "Expected CNSA 1.0 IKEv2 cipher suite on Azure tunnels."
   }
 
   assert {
@@ -221,7 +221,7 @@ run "apply_mock_verifies_tunnel_ciphers_secret_wiring_and_outputs" {
       tolist(module.vpn-ha["aws"].tunnels["tun-0"].cipher_suite[0].phase2[0].pfs) == tolist(["Group-20"]) &&
       module.vpn-ha["aws"].tunnels["tun-0"].cipher_suite[0].phase2[0].integrity == null
     )
-    error_message = "Expected CNSA IKEv2 AEAD cipher_suite propagated into google_compute_vpn_tunnel resources."
+    error_message = "Expected CNSA 1.0 IKEv2 AEAD cipher_suite propagated into google_compute_vpn_tunnel resources."
   }
 
   assert {
@@ -229,7 +229,7 @@ run "apply_mock_verifies_tunnel_ciphers_secret_wiring_and_outputs" {
       tolist(module.vpn-ha["azure"].tunnels["tun-0"].cipher_suite[0].phase1[0].encryption) == tolist(["AES-GCM-16-256"]) &&
       tolist(module.vpn-ha["azure"].tunnels["tun-0"].cipher_suite[0].phase2[0].pfs) == tolist(["Group-20"])
     )
-    error_message = "Expected CNSA IKEv2 cipher_suite propagated into Azure tunnel resources."
+    error_message = "Expected CNSA 1.0 IKEv2 cipher_suite propagated into Azure tunnel resources."
   }
 
   assert {

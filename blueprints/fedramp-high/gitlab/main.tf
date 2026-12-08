@@ -370,7 +370,9 @@ resource "google_compute_region_ssl_policy" "default" {
   name            = "${trim(substr(var.lb_name, 0, 52), "-")}-ssl-policy"
   profile         = "RESTRICTED"
   min_tls_version = "TLS_1_2"
-  depends_on      = [google_project_service.compute_api]
+  # Allow the hybrid X25519MLKEM768 key exchange with TLS 1.3 clients.
+  post_quantum_key_exchange = "ENABLED"
+  depends_on                = [google_project_service.compute_api]
 }
 
 module "application-lb" {

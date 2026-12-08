@@ -78,6 +78,7 @@ run "il5_folder_mode_excludes_aw_managed_baseline_policies" {
 
   assert {
     condition = toset(local.aw_managed_policies) == toset([
+      "cloudkms.allowedProtectionLevels",
       "compute.disableGlobalCloudArmorPolicy",
       "compute.disableGlobalLoadBalancing",
       "compute.setNewProjectDefaultToZonalDNSOnly",
@@ -91,14 +92,14 @@ run "il5_folder_mode_excludes_aw_managed_baseline_policies" {
       "iam.disableServiceAccountKeyCreation",
       "storage.publicAccessPrevention",
     ])
-    error_message = "IL5 must populate the exact 12 AW-managed baseline policies."
+    error_message = "IL5 must populate the exact 13 AW-managed baseline policies."
   }
 
   assert {
     condition = alltrue([
       for c in local.aw_managed_policies : contains(keys(local.org_policies), c)
     ])
-    error_message = "Test inputs must include all 12 AW-managed policies in local.org_policies."
+    error_message = "Test inputs must include all 13 AW-managed policies in local.org_policies."
   }
 
   assert {
@@ -134,20 +135,21 @@ run "il4_folder_mode_excludes_il4_aw_managed_policies" {
 
   assert {
     condition = toset(local.aw_managed_policies) == toset([
+      "cloudkms.allowedProtectionLevels",
       "compute.disableGlobalCloudArmorPolicy",
       "compute.disableGlobalLoadBalancing",
       "gcp.resourceLocations",
       "gcp.restrictServiceUsage",
       "gcp.restrictTLSVersion",
     ])
-    error_message = "IL4 must populate the exact 5 AW-managed policies."
+    error_message = "IL4 must populate the exact 6 AW-managed policies."
   }
 
   assert {
     condition = alltrue([
       for c in local.aw_managed_policies : contains(keys(local.org_policies), c)
     ])
-    error_message = "IL4 test inputs must include all 5 AW-managed policies in local.org_policies."
+    error_message = "IL4 test inputs must include all 6 AW-managed policies in local.org_policies."
   }
 
   assert {
@@ -341,6 +343,7 @@ run "data_boundary_for_il5_normalizes_to_il5_policies" {
 
   assert {
     condition = toset(local.aw_managed_policies) == toset([
+      "cloudkms.allowedProtectionLevels",
       "compute.disableGlobalCloudArmorPolicy",
       "compute.disableGlobalLoadBalancing",
       "compute.setNewProjectDefaultToZonalDNSOnly",
@@ -354,7 +357,7 @@ run "data_boundary_for_il5_normalizes_to_il5_policies" {
       "iam.disableServiceAccountKeyCreation",
       "storage.publicAccessPrevention",
     ])
-    error_message = "DATA_BOUNDARY_FOR_IL5 must normalize to the exact 12 IL5 AW-managed policies."
+    error_message = "DATA_BOUNDARY_FOR_IL5 must normalize to the exact 13 IL5 AW-managed policies."
   }
 
   assert {
@@ -426,6 +429,7 @@ run "unspecified_regime_folder_mode_keeps_baseline_policies" {
   assert {
     condition = alltrue([
       for c in [
+        "cloudkms.allowedProtectionLevels",
         "compute.disableGlobalCloudArmorPolicy",
         "compute.disableGlobalLoadBalancing",
         "compute.requireOsLogin",
@@ -465,5 +469,120 @@ run "invalid_regime_rejected_by_validation" {
 
   expect_failures = [
     var.assured_workloads,
+  ]
+}
+
+run "compute_data_managed_pack_keeps_kms_pqc_tag_condition" {
+  command = plan
+
+  providers = {
+    google      = google
+    google-beta = google-beta
+    local       = local
+    null        = null
+    time        = time
+  }
+
+  variables {
+    assured_workloads = {
+      regime   = "COMPLIANCE_REGIME_UNSPECIFIED"
+      location = "us-east4"
+    }
+    factories_config = {
+      org_policy = "./tests/fixtures/org-policy-packs/compute-data-managed"
+    }
+  }
+
+  assert {
+    condition = file("./tests/fixtures/org-policy-packs/compute-data-managed/managed_policy.yaml") == replace(
+      file("../../assets/org-policy-packs/compute-data-managed/managed_policy.yaml"),
+      "<ORGANIZATION_ID>",
+      tostring(var.organization.id)
+    )
+    error_message = "The fixture must equal the pack with <ORGANIZATION_ID> replaced by the test organization ID."
+  }
+
+  assert {
+    condition = (
+      local._root_folder_org_policies["cloudkms.allowedProtectionLevels"].rules[0].allow.values == ["is:SOFTWARE"] &&
+      local._root_folder_org_policies["cloudkms.allowedProtectionLevels"].rules[0].condition.expression == "resource.matchTag('123456789012/pqc-kms', 'software-keys')"
+    )
+    error_message = "The pack must allow is:SOFTWARE only under the pqc-kms/software-keys tag condition."
+  }
+
+  assert {
+    condition = (
+      local._root_folder_org_policies["cloudkms.allowedProtectionLevels"].rules[1].allow.values == ["is:HSM"] &&
+      local._root_folder_org_policies["cloudkms.allowedProtectionLevels"].rules[1].condition == null
+    )
+    error_message = "The pack must keep an unconditional is:HSM rule."
+  }
+
+  assert {
+    condition     = length(local._org_policy_placeholder_keys) == 0
+    error_message = "A pack with its placeholder replaced must pass the placeholder guard."
+  }
+}
+
+run "compute_data_managed_pack_kms_skipped_on_il5" {
+  command = plan
+
+  providers = {
+    google      = google
+    google-beta = google-beta
+    local       = local
+    null        = null
+    time        = time
+  }
+
+  variables {
+    assured_workloads = {
+      regime   = "IL5"
+      location = "us-east4"
+    }
+    factories_config = {
+      org_policy = "./tests/fixtures/org-policy-packs/compute-data-managed"
+    }
+  }
+
+  assert {
+    condition     = contains(keys(local.org_policies), "cloudkms.allowedProtectionLevels")
+    error_message = "The pack must load cloudkms.allowedProtectionLevels into local.org_policies."
+  }
+
+  assert {
+    condition     = !contains(keys(local._root_folder_org_policies), "cloudkms.allowedProtectionLevels")
+    error_message = "IL5 folder mode must not overwrite the Assured Workloads cloudkms.allowedProtectionLevels policy."
+  }
+
+  assert {
+    condition     = contains(keys(local._root_folder_org_policies), "compute.managed.vmCanIpForward")
+    error_message = "IL5 folder mode must keep the other pack policies."
+  }
+}
+
+run "unreplaced_pack_placeholder_rejected" {
+  command = plan
+
+  providers = {
+    google      = google
+    google-beta = google-beta
+    local       = local
+    null        = null
+    time        = time
+  }
+
+  variables {
+    assured_workloads = {
+      regime   = "COMPLIANCE_REGIME_UNSPECIFIED"
+      location = "us-east4"
+    }
+    factories_config = {
+      org_policy = "../../assets/org-policy-packs/compute-data-managed"
+    }
+  }
+
+  expect_failures = [
+    terraform_data.org_policy_placeholder_validation,
   ]
 }

@@ -85,3 +85,45 @@ run "plan_without_default_emails" {
     error_message = "Expected no default group binding when group_email is null."
   }
 }
+
+run "plan_post_quantum_kem_key_grants" {
+  command = plan
+
+  variables {
+    email       = null
+    group_email = null
+    existing_kms_keys = {
+      "test-key" = {
+        iam_members = {
+          "roles/cloudkms.decapsulator" = [
+            "serviceAccount:app@test-core-project.iam.gserviceaccount.com",
+          ]
+          "roles/cloudkms.publicKeyViewer" = [
+            "group:kem-senders@example.com",
+          ]
+        }
+      }
+    }
+  }
+
+  assert {
+    condition = (
+      google_kms_crypto_key_iam_member.existing_keys["test-key/roles/cloudkms.decapsulator/serviceAccount:app@test-core-project.iam.gserviceaccount.com"].crypto_key_id
+      == "projects/test-core-project/locations/us-east4/keyRings/test-kr/cryptoKeys/test-key"
+    )
+    error_message = "Expected the decapsulator grant on the existing key encapsulation key."
+  }
+
+  assert {
+    condition = (
+      google_kms_crypto_key_iam_member.existing_keys["test-key/roles/cloudkms.publicKeyViewer/group:kem-senders@example.com"].member
+      == "group:kem-senders@example.com"
+    )
+    error_message = "Expected the public key viewer grant for encapsulating senders."
+  }
+
+  assert {
+    condition     = length(google_kms_crypto_key_iam_member.default_encrypter_decrypter) == 0
+    error_message = "Expected no encrypter/decrypter grant on the key encapsulation key when email is null."
+  }
+}

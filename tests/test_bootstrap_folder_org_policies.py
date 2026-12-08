@@ -66,13 +66,16 @@ _AW_IL4_POLICIES = (
     "gcp.restrictServiceUsage",
     "gcp.restrictTLSVersion",
 )
+# Assured Workloads sets cloudkms.allowedProtectionLevels on IL4 and IL5
+# folders; it is not part of the historical v7.x upgrade guide list above.
+_AW_KMS_PROTECTION_LEVELS = "cloudkms.allowedProtectionLevels"
 _AW_REGIME_EXPECTED = {
     "_default": _AW_DEFAULT_POLICIES,
     "fedramp_high": _AW_FEDRAMP_HIGH_POLICIES,
     "fedramp_moderate": _AW_FEDRAMP_MODERATE_POLICIES,
     "il2": _AW_FEDRAMP_HIGH_POLICIES,
-    "il4": _AW_IL4_POLICIES,
-    "il5": _AW_IL5_POLICIES,
+    "il4": (_AW_KMS_PROTECTION_LEVELS, *_AW_IL4_POLICIES),
+    "il5": (_AW_KMS_PROTECTION_LEVELS, *_AW_IL5_POLICIES),
 }
 
 

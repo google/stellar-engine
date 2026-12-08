@@ -116,6 +116,9 @@ _INTERNAL_DOMAIN_RE = re.compile(
     re.IGNORECASE,
 )
 _TICKET_ID_RE = re.compile(r"\b([A-Z]{2,6})-\d{4,}\b")
+_KMS_PQC_SOFTWARE_CONDITION_RE = re.compile(
+    r"^resource\.matchTag\('<ORGANIZATION_ID>/pqc-kms', 'software-keys'\)$"
+)
 
 
 def is_dry_run_eligible(constraint_name):
@@ -272,6 +275,59 @@ def _lint_restrict_service_usage_rule(rule, raw_key, rel_path):
                     f"{rel_path}: {raw_key} includes service {service!r} not "
                     "governed by gcp.restrictServiceUsage"
                 )
+    return errors
+
+
+def lint_hsm_only_kms_protection_levels(spec, rel_path):
+    """Checks an HSM-only cloudkms.allowedProtectionLevels policy.
+
+    Unconditional rules may allow only is:HSM. The single conditional rule may
+    allow only is:SOFTWARE and only where the pqc-kms/software-keys tag is
+    bound, because Cloud KMS offers post-quantum algorithms only at SOFTWARE
+    protection level.
+    """
+    errors = []
+    rules = spec.get("rules") if isinstance(spec, dict) else None
+    if not isinstance(rules, list) or not rules:
+        return [f"{rel_path}: cloudkms.allowedProtectionLevels has no rules"]
+    conditional = []
+    unconditional = []
+    for rule in rules:
+        if not isinstance(rule, dict):
+            errors.append(f"{rel_path}: non-mapping rule {rule!r}")
+            continue
+        if "deny" in rule or "enforce" in rule:
+            errors.append(f"{rel_path}: only allow rules are supported")
+        allow = rule.get("allow")
+        if not isinstance(allow, dict) or "all" in allow:
+            errors.append(f"{rel_path}: rule must allow explicit values")
+            continue
+        if "condition" in rule:
+            conditional.append(rule)
+        else:
+            unconditional.append(rule)
+    if [r["allow"].get("values") for r in unconditional] != [["is:HSM"]]:
+        errors.append(
+            f"{rel_path}: exactly one unconditional rule must allow only is:HSM"
+        )
+    if len(conditional) > 1:
+        errors.append(f"{rel_path}: at most one conditional rule is allowed")
+    for rule in conditional:
+        if rule["allow"].get("values") != ["is:SOFTWARE"]:
+            errors.append(
+                f"{rel_path}: conditional rule must allow only is:SOFTWARE"
+            )
+        condition = rule.get("condition")
+        expression = (
+            condition.get("expression") if isinstance(condition, dict) else None
+        )
+        if not isinstance(
+            expression, str
+        ) or not _KMS_PQC_SOFTWARE_CONDITION_RE.match(expression):
+            errors.append(
+                f"{rel_path}: conditional rule must match only the "
+                f"pqc-kms/software-keys tag, got {expression!r}"
+            )
     return errors
 
 
@@ -684,6 +740,28 @@ class TestOrgPolicyPackLint(unittest.TestCase):
             {"allowAnyGKEPath": False, "allowPaths": []},
         )
 
+    def test_compute_data_managed_kms_pqc_exception_is_tag_scoped(self):
+        managed_path = _PACKS_DIR / "compute-data-managed/managed_policy.yaml"
+        data = yaml.safe_load(managed_path.read_text(encoding="utf-8"))
+        rel = managed_path.relative_to(_REPO_ROOT)
+        self.assertEqual(
+            lint_org_policy_mapping(data, rel, self.org_policies_schema), []
+        )
+        spec = data["cloudkms.allowedProtectionLevels"]
+        self.assertEqual(lint_hsm_only_kms_protection_levels(spec, rel), [])
+        self.assertNotIn("inherit_from_parent", spec)
+        self.assertEqual(
+            [r for r in spec["rules"] if "condition" not in r],
+            [{"allow": {"values": ["is:HSM"]}}],
+        )
+        conditional = [r for r in spec["rules"] if "condition" in r]
+        self.assertEqual(len(conditional), 1)
+        self.assertEqual(conditional[0]["allow"], {"values": ["is:SOFTWARE"]})
+        self.assertEqual(
+            conditional[0]["condition"]["expression"],
+            "resource.matchTag('<ORGANIZATION_ID>/pqc-kms', 'software-keys')",
+        )
+
 
 class TestOrgPolicyLintRejectsDefects(unittest.TestCase):
     """Negative unit tests ensuring lint helpers catch policy defects."""
@@ -797,6 +875,72 @@ class TestOrgPolicyLintRejectsDefects(unittest.TestCase):
         self.assertTrue(any("invalid resource_type" in e for e in errors))
         self.assertTrue(any("unsupported method_types" in e for e in errors))
         self.assertTrue(any("Terraform template syntax" in e for e in errors))
+
+    def test_rejects_unscoped_kms_software_protection_level(self):
+        tag_condition = {
+            "expression": (
+                "resource.matchTag('<ORGANIZATION_ID>/pqc-kms', "
+                "'software-keys')"
+            )
+        }
+        hsm_rule = {"allow": {"values": ["is:HSM"]}}
+        cases = {
+            "org-wide software": {
+                "rules": [{"allow": {"values": ["is:HSM", "is:SOFTWARE"]}}]
+            },
+            "unconditional software rule": {
+                "rules": [hsm_rule, {"allow": {"values": ["is:SOFTWARE"]}}]
+            },
+            "allow all": {"rules": [{"allow": {"all": True}}]},
+            "conditional external": {
+                "rules": [
+                    {
+                        "allow": {"values": ["is:EXTERNAL"]},
+                        "condition": tag_condition,
+                    },
+                    hsm_rule,
+                ]
+            },
+            "always-true condition": {
+                "rules": [
+                    {
+                        "allow": {"values": ["is:SOFTWARE"]},
+                        "condition": {"expression": "true"},
+                    },
+                    hsm_rule,
+                ]
+            },
+            "widened tag condition": {
+                "rules": [
+                    {
+                        "allow": {"values": ["is:SOFTWARE"]},
+                        "condition": {
+                            "expression": (
+                                tag_condition["expression"]
+                                + " || resource.hasTagKey("
+                                "'<ORGANIZATION_ID>/env')"
+                            )
+                        },
+                    },
+                    hsm_rule,
+                ]
+            },
+            "missing hsm rule": {
+                "rules": [
+                    {
+                        "allow": {"values": ["is:SOFTWARE"]},
+                        "condition": tag_condition,
+                    }
+                ]
+            },
+        }
+        for name, spec in cases.items():
+            with self.subTest(name=name):
+                self.assertNotEqual(
+                    lint_hsm_only_kms_protection_levels(spec, "sample.yaml"),
+                    [],
+                    f"Expected rejection for {name}",
+                )
 
     def test_rejects_hardcoded_org_ids_and_non_placeholder_emails(self):
         bad_text = (

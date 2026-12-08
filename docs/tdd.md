@@ -75,6 +75,7 @@ This document serves as an illustrative technical working reference to guide pro
     - [Encryption at rest](#encryption-at-rest)
     - [Encryption in transit](#encryption-in-transit)
     - [TLS version](#tls-version)
+    - [Post-quantum cryptography](#post-quantum-cryptography)
   - [5.3 Logging and auditing](#53-logging-and-auditing)
     - [Audit logs](#audit-logs)
     - [Network and access logs](#network-and-access-logs)
@@ -141,8 +142,8 @@ In the `example.com` reference architecture, Stage 0 provisions foundational pro
 
 Stage `0-bootstrap` enforces organization policies defined under `fast/stages-aw/0-bootstrap/data/org-policies/`, `data/custom-org-policies/`, and `data/custom-constraint-policies/`. By default, Terraform attaches policies at the organization node. When `deploy_org_resources.org_policies` is `false` for folder-scoped deployments, `module.root-folder-config[0]` applies eligible policies onto the `StellarEngine-<prefix>` root folder while excluding organization-only `resourcemanager.accessBoundaries`, custom constraints under `custom.*` by default (unless `deploy_org_resources.org_policy_custom_constraints` or `org_policies_config.enforce_custom_constraints_on_folder` is `true`), and the regime-specific Assured Workloads baseline constraints loaded into `aw_managed_policies` from `fast/stages-aw/0-bootstrap/data/assured-workloads/<regime>.yaml`:
 
-* `il5.yaml` excludes the 12-constraint `IL5` (and `DATA_BOUNDARY_FOR_IL5`) baseline.
-* `il4.yaml` excludes `compute.disableGlobalCloudArmorPolicy`, `compute.disableGlobalLoadBalancing`, `gcp.resourceLocations`, `gcp.restrictServiceUsage`, and `gcp.restrictTLSVersion`.
+* `il5.yaml` excludes the 12-constraint `IL5` (and `DATA_BOUNDARY_FOR_IL5`) baseline plus `cloudkms.allowedProtectionLevels`, which Assured Workloads sets on IL5 folders.
+* `il4.yaml` excludes `cloudkms.allowedProtectionLevels`, `compute.disableGlobalCloudArmorPolicy`, `compute.disableGlobalLoadBalancing`, `gcp.resourceLocations`, `gcp.restrictServiceUsage`, and `gcp.restrictTLSVersion`.
 * `fedramp_high.yaml` and `il2.yaml` exclude those five constraints plus `compute.requireOsLogin`.
 * `fedramp_moderate.yaml` excludes `compute.requireOsLogin`, `gcp.resourceLocations`, `gcp.restrictServiceUsage`, and `gcp.restrictTLSVersion`.
 * `_default.yaml` serves as the fallback for unlisted regimes (`gcp.resourceLocations`, `gcp.restrictServiceUsage`, and `gcp.restrictTLSVersion`). Before running folder-mode applies on an unlisted regime, inspect `gcloud org-policies list --folder=<id>` and add a matching `<regime>.yaml` file if Assured Workloads pre-creates additional Stage 0 constraints.
@@ -831,6 +832,10 @@ Microservices communicate primarily over [Cloud Pub/Sub](https://cloud.google.co
 #### TLS version
 
 Require TLS 1.2 or higher across all web services, disable the `TLS_ECDHE_RSA_WITH_AES_128_CBC_SHA` (`0xc013`) and `TLS_ECDHE_RSA_WITH_AES_256_CBC_SHA` (`0xc014`) cipher suites, and enforce minimum protocol versions with the `gcp.restrictTLSVersion` organization policy constraint.
+
+#### Post-quantum cryptography
+
+The [CNSA 2.0 cryptography mapping](pqc-cnsa2-mapping.md) lists every place Stellar Engine chooses a cryptographic algorithm and compares each choice with NSA CNSA 2.0, and the [crypto inventory runbook](runbooks/crypto-inventory.md) reports the algorithms that a deployed environment uses. Cloud KMS offers post-quantum key encapsulation and signing keys at the `SOFTWARE` protection level only, so Stage 3 accepts [post-quantum keys](../fast/stages-aw/3-security/README.md#protection-level-and-post-quantum-keys) beside the HSM default. The `compute-data-managed` policy pack allows `SOFTWARE` keys only in a project tagged `pqc-kms/software-keys`, as the [post-quantum software key exception](../fast/assets/org-policy-packs/README.md#cloud-kms-post-quantum-software-key-exception) describes. SSL policies set [post-quantum key exchange](security-best-practices.md#load-balancer-tls) to `ENABLED`.
 
 ### 5.3 Logging and auditing
 
