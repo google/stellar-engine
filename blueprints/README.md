@@ -45,6 +45,7 @@ For more information, please see the individual README files in each blueprint's
 |  [Image Factory](./il5/image-factory/)                                       |  &nbsp; &nbsp; 🔗 &nbsp; &nbsp;  |  &nbsp; &nbsp; ✅ &nbsp; &nbsp;  |
 |  [KMS Project](./il5/kms-project/)                                           |  &nbsp; &nbsp; 🔗 &nbsp; &nbsp;  |  &nbsp; &nbsp; ✅ &nbsp; &nbsp;  |
 |  [Network Connectivity Center](./fedramp-high/network-connectivity-center/)  |  &nbsp; &nbsp; ✅ &nbsp; &nbsp;  |  &nbsp; &nbsp; ❌ &nbsp; &nbsp;  |
+|  [Post-Quantum Envelope](./stand-alone/pqc-kem-envelope/)                    |  &nbsp; &nbsp; ✅ &nbsp; &nbsp;  |  &nbsp; &nbsp; ✅ &nbsp; &nbsp;  |
 |  [PostgreSQL](./il5/postgresql/)                                             |  &nbsp; &nbsp; 🔗 &nbsp; &nbsp;  |  &nbsp; &nbsp; ✅ &nbsp; &nbsp;  |
 |  [Private Service Connect](./il5/private-service-connect/)                   |  &nbsp; &nbsp; 🔗 &nbsp; &nbsp;  |  &nbsp; &nbsp; ✅ &nbsp; &nbsp;  |
 |  [Pub Sub Project](./il5/pub-sub-project/)                                   |  &nbsp; &nbsp; 🔗 &nbsp; &nbsp;  |  &nbsp; &nbsp; ✅ &nbsp; &nbsp;  |
@@ -56,6 +57,8 @@ For more information, please see the individual README files in each blueprint's
 |  [Workflows](./fedramp-high/workflows/)                                      |  &nbsp; &nbsp; ✅ &nbsp; &nbsp;  |  &nbsp; &nbsp; ❌ &nbsp; &nbsp;  |
 
 Note: do not deploy [VPC Peering Project](./stand-alone/vpc-peering-project/) inside a landing zone already managed by Stellar Engine Stage 2 networking.
+
+Note: [Post-Quantum Envelope](./stand-alone/pqc-kem-envelope/) creates a `SOFTWARE` Cloud KMS key, so its project needs an exception to the HSM-only `cloudkms.allowedProtectionLevels` policy in the `compute-data-managed` policy pack.
 
 <br>
 

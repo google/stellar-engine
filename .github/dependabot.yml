@@ -54,6 +54,7 @@ updates:
   - package-ecosystem: "uv"
     directories:
       - "/"
+      - "/blueprints/stand-alone/pqc-kem-envelope/client"
       - "/cli"
     schedule:
       interval: "weekly"

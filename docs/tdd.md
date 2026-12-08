@@ -538,6 +538,7 @@ blueprints/
     shielded-vm-project
     syslog-collector
   stand-alone/
+    pqc-kem-envelope
     vpc-peering-project
   third-party-solutions/
     gitlab
@@ -835,7 +836,7 @@ Require TLS 1.2 or higher across all web services, disable the `TLS_ECDHE_RSA_WI
 
 #### Post-quantum cryptography
 
-The [CNSA 2.0 cryptography mapping](pqc-cnsa2-mapping.md) lists every place Stellar Engine chooses a cryptographic algorithm and compares each choice with NSA CNSA 2.0, and the [crypto inventory runbook](runbooks/crypto-inventory.md) reports the algorithms that a deployed environment uses. Cloud KMS offers post-quantum key encapsulation and signing keys at the `SOFTWARE` protection level only, so Stage 3 accepts [post-quantum keys](../fast/stages-aw/3-security/README.md#protection-level-and-post-quantum-keys) beside the HSM default. The `compute-data-managed` policy pack allows `SOFTWARE` keys only in a project tagged `pqc-kms/software-keys`, as the [post-quantum software key exception](../fast/assets/org-policy-packs/README.md#cloud-kms-post-quantum-software-key-exception) describes. SSL policies set [post-quantum key exchange](security-best-practices.md#load-balancer-tls) to `ENABLED`.
+The [CNSA 2.0 cryptography mapping](pqc-cnsa2-mapping.md) lists every place Stellar Engine chooses a cryptographic algorithm and compares each choice with NSA CNSA 2.0, and the [crypto inventory runbook](runbooks/crypto-inventory.md) reports the algorithms that a deployed environment uses. Cloud KMS offers post-quantum key encapsulation and signing keys at the `SOFTWARE` protection level only, so Stage 3 accepts [post-quantum keys](../fast/stages-aw/3-security/README.md#protection-level-and-post-quantum-keys) beside the HSM default. The `compute-data-managed` policy pack allows `SOFTWARE` keys only in a project tagged `pqc-kms/software-keys`, as the [post-quantum software key exception](../fast/assets/org-policy-packs/README.md#cloud-kms-post-quantum-software-key-exception) describes. SSL policies set [post-quantum key exchange](security-best-practices.md#load-balancer-tls) to `ENABLED`, and the [post-quantum envelope encryption blueprint](../blueprints/stand-alone/pqc-kem-envelope/README.md) shows client-side envelope encryption for Cloud Storage objects with an `ML_KEM_1024` key by default.
 
 ### 5.3 Logging and auditing
 

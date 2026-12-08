@@ -235,6 +235,7 @@ Use these pages to plan and track the move to post-quantum cryptography:
 - The [KMS module post-quantum keys](../modules/kms/README.md#post-quantum-keys) example creates ML-KEM, X-Wing, and ML-DSA keys at the `SOFTWARE` protection level, the only level Cloud KMS lists for those algorithms.
 - The [Cloud KMS post-quantum software key exception](../fast/assets/org-policy-packs/README.md#cloud-kms-post-quantum-software-key-exception) in the `compute-data-managed` policy pack allows `is:SOFTWARE` beside `is:HSM` only in a project tagged `pqc-kms/software-keys`.
 - [Load balancer TLS](#load-balancer-tls) covers the `post_quantum_key_exchange` setting on SSL policies and the test that guards it.
+- The [post-quantum envelope encryption blueprint](../blueprints/stand-alone/pqc-kem-envelope/README.md) deploys a key encapsulation key, `ML_KEM_1024` by default, and private buckets for client-side envelope encryption.
 
 ### Cloud Storage
 
