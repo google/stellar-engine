@@ -1,6 +1,14 @@
 # Changelog
 
 
+## [8.0.1](https://github.com/google/stellar-engine/compare/v8.0.0...v8.0.1) (2026-12-09)
+
+
+### Bug Fixes
+
+* deploy and destroy defects found in end-to-end testing ([#807](https://github.com/google/stellar-engine/issues/807)) ([1b503e2](https://github.com/google/stellar-engine/commit/1b503e27674be4fd59d78ee4055731091a2dd985))
+  * Fixes deployment and teardown automation defects in Stages 0 and 1, preventing unintended organization policy deletions during deployment and eliminating permission failures during destroy in [#807](https://github.com/google/stellar-engine/issues/807).
+
 ## [8.0.0](https://github.com/google/stellar-engine/compare/v7.0.0...v8.0.0) (2026-12-07)
 
 
