@@ -303,6 +303,64 @@ assert_false "confirm_destructive_operation fails safe in NON_INTERACTIVE=true" 
 assert_true "confirm_destructive_operation succeeds when user types DELETE" 'NON_INTERACTIVE=false confirm_destructive_operation "Delete all" <<<"DELETE" >/dev/null 2>&1'
 assert_false "confirm_destructive_operation cancels when user types no" 'NON_INTERACTIVE=false confirm_destructive_operation "Delete all" <<<"no" >/dev/null 2>&1'
 
+# 22. Test terraform_backend_type and bootstrap_user_allowed. Terraform writes
+# .terraform/terraform.tfstate as indented JSON, as in these fixtures.
+write_backend_cache() {
+  mkdir -p "$1/.terraform"
+  printf '{\n  "version": 3,\n  "terraform_version": "1.13.3",\n  "backend": {\n    "type": "%s",\n    "config": {\n      "bucket": "px-prod-iac-core-bootstrap-0"\n    },\n    "hash": 1\n  }\n}\n' "$2" > "$1/.terraform/terraform.tfstate"
+}
+TB_GCS="${TMP_TEST_DIR}/backend_gcs"
+TB_LOCAL="${TMP_TEST_DIR}/backend_local"
+TB_NONE="${TMP_TEST_DIR}/backend_none"
+TB_NO_BACKEND="${TMP_TEST_DIR}/backend_unset"
+write_backend_cache "$TB_GCS" gcs
+write_backend_cache "$TB_LOCAL" local
+mkdir -p "$TB_NONE" "$TB_NO_BACKEND/.terraform"
+printf '{\n  "version": 3,\n  "terraform_version": "1.13.3"\n}\n' > "$TB_NO_BACKEND/.terraform/terraform.tfstate"
+assert_equals "terraform_backend_type reads gcs from indented JSON" "gcs" "$(terraform_backend_type "$TB_GCS")"
+assert_equals "terraform_backend_type reads local from indented JSON" "local" "$(terraform_backend_type "$TB_LOCAL")"
+assert_equals "terraform_backend_type prints nothing without .terraform" "" "$(terraform_backend_type "$TB_NONE")"
+assert_equals "terraform_backend_type prints nothing without a backend block" "" "$(terraform_backend_type "$TB_NO_BACKEND")"
+mkdir -p "$TB_NONE/tfdata"
+cp "$TB_GCS/.terraform/terraform.tfstate" "$TB_NONE/tfdata/terraform.tfstate"
+assert_equals "terraform_backend_type honours a relative TF_DATA_DIR" "gcs" "$(TF_DATA_DIR=tfdata terraform_backend_type "$TB_NONE")"
+assert_equals "terraform_backend_type honours an absolute TF_DATA_DIR" "gcs" "$(TF_DATA_DIR="$TB_NONE/tfdata" terraform_backend_type "$TMP_TEST_DIR")"
+assert_false "bootstrap_user_allowed refuses a gcs backend" 'bootstrap_user_allowed "$TB_GCS" 2>/dev/null'
+# shellcheck disable=SC2034 # Read inside the eval assertion string.
+BU_ERR_OUTPUT=$(bootstrap_user_allowed "$TB_GCS" 2>&1 || true)
+assert_true "bootstrap_user_allowed explains the refusal" '[[ "$BU_ERR_OUTPUT" == *"organization policies"* ]]'
+assert_true "bootstrap_user_allowed accepts a local backend" 'bootstrap_user_allowed "$TB_LOCAL"'
+assert_true "bootstrap_user_allowed accepts an uninitialized backend" 'bootstrap_user_allowed "$TB_NONE"'
+
+# 23. Test that deploy.sh passes bootstrap_user only to the Stage 0 applies on
+# local state. With bootstrap_user set, Stage 0 sets its organization policies
+# to null, so an apply after the GCS state migration destroys every policy.
+stage0_line() {
+  { grep -nF -- "$1" "$DEPLOY_SH" || true; } | head -n 1 | cut -d: -f1
+}
+BU_GUARD_LINE=$(stage0_line 'if ! bootstrap_user_allowed .; then')
+MIGRATE_LINE=$(stage0_line 'terraform init -migrate-state')
+STAGE1_LINE=$(stage0_line '########### Stage 1 - Resman')
+assert_true "deploy.sh guards the bootstrap_user applies with bootstrap_user_allowed" '[[ -n "$BU_GUARD_LINE" && -n "$MIGRATE_LINE" && -n "$STAGE1_LINE" ]]'
+bootstrap_user_var_lines() {
+  { grep -nE -- '-var bootstrap_user' "$DEPLOY_SH" || true; } | cut -d: -f1
+}
+bootstrap_user_outside_local_applies() {
+  local line
+  [[ -n "$BU_GUARD_LINE" && -n "$MIGRATE_LINE" && -n "$STAGE1_LINE" ]] || return 0
+  for line in $(bootstrap_user_var_lines); do
+    if (( line < STAGE1_LINE )) && { (( line < BU_GUARD_LINE )) || (( line > MIGRATE_LINE )); }; then
+      return 0
+    fi
+  done
+  return 1
+}
+assert_true "deploy.sh still passes bootstrap_user to the initial Stage 0 applies" '[[ -n "$(bootstrap_user_var_lines)" ]]'
+assert_false "deploy.sh passes bootstrap_user only between the guard and the state migration" 'bootstrap_user_outside_local_applies'
+# shellcheck disable=SC2016
+assert_false "deploy.sh mentions no bootstrap_user value after the state migration in Stage 0" 'sed -n "${MIGRATE_LINE},${STAGE1_LINE}p" "$DEPLOY_SH" | grep -qE "bootstrap_user[=\"]|bootstrap_user \\\$|core\.account"'
+assert_true "deploy.sh runs the final Stage 0 apply without bootstrap_user" 'sed -n "${MIGRATE_LINE},${STAGE1_LINE}p" "$DEPLOY_SH" | grep -qxF "  cmd=(\"terraform apply -auto-approve\")"'
+
 echo ""
 echo "Summary: ${TEST_COUNT} shell unit tests run, ${FAIL_COUNT} failures."
 

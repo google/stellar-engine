@@ -92,6 +92,31 @@ mark_stage_complete() {
     fi
 }
 
+# Remove Compute Engine project metadata resources from the Terraform state of
+# the current stage before terraform destroy. Destroying them rewrites the
+# project metadata without enable-oslogin, which compute.requireOsLogin rejects
+# with "Error 412: Constraint constraints/compute.requireOsLogin violated". The
+# projects that hold this metadata are deleted by the same destroy, so the
+# constraint stays enforced. Extra arguments go to terraform state rm.
+release_project_metadata_from_state() {
+  local state_list address
+  local addresses=()
+  if ! state_list=$(terraform state list 2>/dev/null); then
+    log_warn "Could not list Terraform state, so project metadata resources stay in state"
+    return 0
+  fi
+  while IFS= read -r address; do
+    [[ -n "$address" ]] || continue
+    log_info "Removing ${address} from state before destroy because its project is deleted by this destroy"
+    addresses+=("$address")
+  done < <(grep -E '(^|\.)google_compute_project_metadata(_item)?\.' <<< "$state_list")
+  if [[ ${#addresses[@]} -eq 0 ]]; then
+    log_info "No Compute Engine project metadata resources in state"
+    return 0
+  fi
+  terraform state rm "$@" "${addresses[@]}" || log_warn "Failed to remove project metadata resources from state, so destroy may fail on compute.requireOsLogin"
+}
+
 # Load last operation state if available
 
 
@@ -300,6 +325,7 @@ destroy_networking() {
     # Ensure backend is initialized before destroy
     log_info "Initializing Terraform for Stage 2..."
     terraform init -reconfigure
+    release_project_metadata_from_state
     destroy_success=false
     max_attempts=3
     attempt=1
@@ -844,11 +870,6 @@ if [[ "${skip_stage_3:-}" != "true" ]] && promptUser "Stage 3 - Security"; then
     # Use safe deletion for custom constraint
     safe_delete "custom-constraint" "custom.kmsRotation${PREFIX}" --organization="${ORGANIZATION_ID}" || log_warn "Custom constraint may not exist or already deleted"
 
-    # Disable org policy with retry mechanism
-    if ! gcloud_safe resource-manager org-policies disable-enforce compute.requireOsLogin --organization="${ORGANIZATION_ID}"; then
-      log_warn "Failed to disable compute.requireOsLogin policy, continuing anyway"
-    fi
-
     log_info "Waiting 60 seconds for policy changes..."; sleep 60
   fi
 
@@ -891,6 +912,7 @@ if [[ "${skip_stage_3:-}" != "true" ]] && promptUser "Stage 3 - Security"; then
   fi
   
   if promptUser "Would you like to run terraform destroy?"; then
+    release_project_metadata_from_state
     if ! terraform destroy -auto-approve; then
       log_error "Terraform destroy failed, but continuing with cleanup"
     fi
@@ -1006,6 +1028,7 @@ if [[ "${skip_stage_1:-}" != "true" ]] && promptUser "Stage 1 - Resource Manager
 
     destroy_success=false
     if promptUser "Would you like to run terraform destroy?"; then
+        release_project_metadata_from_state -lock=false
         if ! terraform destroy -lock=false -auto-approve; then
              log_warn "Terraform destroy failed (likely due to non-empty buckets). Proceeding to cleanup..."
         else
@@ -1336,6 +1359,7 @@ EOF
         gcloud auth application-default set-quota-project "${BOOTSTRAP_PROJECT_ID}" >/dev/null 2>&1 || log_warn "Failed to set quota project, you may need to set it manually if errors occur"
     fi
 
+    release_project_metadata_from_state
     if ! terraform destroy -auto-approve -var bootstrap_user="$current_account"; then
          log_warn "Terraform destroy failed. Proceeding to cleanup..."
     fi
@@ -2043,6 +2067,7 @@ EOF
   if promptUser "Did you receive any errors deleting projects or Assured Workloads resources?"; then
     "${SCRIPT_DIR}"/../fast/stages-aw/0-bootstrap/setIAM.sh "${DEPLOYER_EMAIL_ADDRESS}" "${ORGANIZATION_ID}"
     sleep 60
+    release_project_metadata_from_state
     terraform destroy -auto-approve
   fi
 
@@ -2228,10 +2253,6 @@ if promptUser "Would you like to check for and clean up any orphaned resources?"
       fi
     fi
   fi
-fi
-
-if promptUser "Would you like reenable compute.requireOsLogin?"; then
-  gcloud resource-manager org-policies enable-enforce compute.requireOsLogin --organization="${ORGANIZATION_ID}"
 fi
 
 if promptUser "Would you like to remove your gcloud configuration?"; then

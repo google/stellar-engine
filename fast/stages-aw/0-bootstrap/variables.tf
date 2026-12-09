@@ -119,7 +119,7 @@ variable "bootstrap_project" {
 }
 
 variable "bootstrap_user" {
-  description = "Email of the nominal user running this stage for the first time."
+  description = "Email of the nominal user running this stage for the first time. Set it only for the initial applies on local state: while it is set, Stage 0 drops organization policies and essential contacts, so an apply with it after state migration destroys them."
   type        = string
   default     = null
 }
