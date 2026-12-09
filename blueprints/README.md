@@ -33,6 +33,7 @@ For more information, please see the individual README files in each blueprint's
 |  [Dataproc Cluster](./fedramp-high/dataproc-cluster/)                        |  &nbsp; &nbsp; ✅ &nbsp; &nbsp;  |  &nbsp; &nbsp; ❌ &nbsp; &nbsp;  |
 |  [Datastore](./fedramp-high/datastore/)                                      |  &nbsp; &nbsp; ✅ &nbsp; &nbsp;  |  &nbsp; &nbsp; ❌ &nbsp; &nbsp;  |
 |  [Document AI](./fedramp-high/document-ai/)                                  |  &nbsp; &nbsp; ✅ &nbsp; &nbsp;  |  &nbsp; &nbsp; ❌ &nbsp; &nbsp;  |
+|  [Enclave Delegation](./stand-alone/enclave-delegation/)                     |  &nbsp; &nbsp; ✅ &nbsp; &nbsp;  |  &nbsp; &nbsp; ✅ &nbsp; &nbsp;  |
 |  [Firestore](./fedramp-high/firestore/)                                      |  &nbsp; &nbsp; ✅ &nbsp; &nbsp;  |  &nbsp; &nbsp; ❌ &nbsp; &nbsp;  |
 |  [GCS Project](./il5/gcs-project/)                                           |  &nbsp; &nbsp; 🔗 &nbsp; &nbsp;  |  &nbsp; &nbsp; ✅ &nbsp; &nbsp;  |
 |  [Gemini Enterprise](./gemini-enterprise/)                                   |  &nbsp; &nbsp; ✅ &nbsp; &nbsp;  |  &nbsp; &nbsp; ✅ &nbsp; &nbsp;  |
@@ -69,6 +70,7 @@ Note: do not deploy [VPC Peering Project](./stand-alone/vpc-peering-project/) in
 
 ## Additional compliance and scope notes
 
+- [Enclave Delegation](./stand-alone/enclave-delegation/) is an organization-admin helper blueprint for pre-creating or adopting enclave folders, delegating folder-scoped Access Context Manager policies, and applying additive Layer 0a handoff grants across FedRAMP Moderate, FedRAMP High, DoD IL2/IL4/IL5, and non-regulated enclaves.
 - [Gemini Enterprise](./gemini-enterprise/) supports FedRAMP Moderate (`FEDRAMP_MODERATE`) and DoD IL4 (`IL4`) in addition to FedRAMP High and DoD IL5.
 - [BigQuery](./il5/bigquery/) provisions a dataset encrypted with an existing Cloud KMS key in `core_project_id`, whereas [BQ Project](./il5/bq-project/) provisions its own Cloud KMS key ring and keys in `main_project_id` alongside the dataset.
 - [GitLab Community Edition](./third-party-solutions/gitlab/) targets general Google Cloud environments without Assured Workloads controls, whereas [GitLab](./fedramp-high/gitlab/) targets FedRAMP High environments.

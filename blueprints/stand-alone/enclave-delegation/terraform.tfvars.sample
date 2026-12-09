@@ -1,0 +1,43 @@
+# Copyright 2026 Google LLC
+#
+# Licensed under the Apache License, Version 2.0 (the "License");
+# you may not use this file except in compliance with the License.
+# You may obtain a copy of the License at
+#
+#     http://www.apache.org/licenses/LICENSE-2.0
+#
+# Unless required by applicable law or agreed to in writing, software
+# distributed under the License is distributed on an "AS IS" BASIS,
+# WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+# See the License for the specific language governing permissions and
+# limitations under the License.
+
+organization_id    = "123456789012"
+billing_account_id = "000000-AAAAAA-000000"
+
+# Phase 1: Create an Assured Workloads enclave folder (or set existing_folder_id
+# to adopt an already-created enclave folder instead of creating one).
+enclave_folder = {
+  compliance_regime = "IL5"
+  display_name      = "StellarEngine-acmedev-dev"
+  location          = "us-east4"
+}
+
+# Create a folder-scoped Access Context Manager policy for the enclave.
+# Stage 3 security service accounts receive least-privilege policyEditor and
+# policyReader roles strictly on this policy instead of org-wide policyAdmin.
+scoped_access_policy = {
+  title = "acmedev-dev-vpc-sc"
+}
+
+# Phase 2: Populate enclave automation service accounts after Layer 0b Stage 0
+# Pass 1 (bootstrap/resman) and Stage 1 (networking/security) create them.
+enclave_service_accounts = {
+  bootstrap    = "serviceAccount:acmedev-dev-bootstrap-0@acmedev-dev-iac-core-0.iam.gserviceaccount.com"
+  bootstrap_ro = "serviceAccount:acmedev-dev-bootstrap-0r@acmedev-dev-iac-core-0.iam.gserviceaccount.com"
+  resman       = "serviceAccount:acmedev-dev-resman-0@acmedev-dev-iac-core-0.iam.gserviceaccount.com"
+  resman_ro    = "serviceAccount:acmedev-dev-resman-0r@acmedev-dev-iac-core-0.iam.gserviceaccount.com"
+  networking   = "serviceAccount:acmedev-prod-resman-net-0@acmedev-dev-iac-core-0.iam.gserviceaccount.com"
+  security     = "serviceAccount:acmedev-security-0@acmedev-dev-iac-core-0.iam.gserviceaccount.com"
+  security_ro  = "serviceAccount:acmedev-security-0r@acmedev-dev-iac-core-0.iam.gserviceaccount.com"
+}
