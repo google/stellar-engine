@@ -54,6 +54,7 @@ Stage 2 deploys centralized hub-and-spoke Shared VPC infrastructure inspected by
 - [5 Palo Alto NGFW configuration](#5-palo-alto-ngfw-configuration)
   - [Management console access](#management-console-access)
   - [Bootstrap XML updates](#bootstrap-xml-updates)
+  - [IKE key exchange](#ike-key-exchange)
 - [6 Redeployment](#6-redeployment)
 - [Variables](#variables)
 - [Outputs](#outputs)
@@ -436,6 +437,10 @@ After changing firewall settings in the Palo Alto console, export the running co
 - `log_default_security_rules` and `syslog_forward_default_rules` render `<default-security-rules>` under `vsys1` and `rulebase`.
 
 Terraform builds `return_routes` from every spoke subnet, secondary range, and proxy-only subnet, and the NGFW instance template tracks the hash of the rendered `bootstrap.xml` file. Adding or removing a spoke range causes the next `terraform apply` to create a new instance template and replace running NGFW instances through the managed instance group, dropping active connections on replaced instances and discarding any live NGFW changes not merged into `templates/bootstrap.xml.tpl`.
+
+### IKE key exchange
+
+The IKE and IPsec crypto profiles in `templates/bootstrap.xml.tpl` use classical elliptic curve Diffie-Hellman, `group20` for the 384-bit ECP group in the `default` and `Suite-B-GCM-256` profiles and `group19` for the 256-bit ECP group in `Suite-B-GCM-128`, as [RFC 5903](https://www.rfc-editor.org/rfc/rfc5903) defines them. These key exchanges are not quantum-resistant. See [5 Post-quantum IKE roadmap](../../../blueprints/il5/ha-vpn-multicloud/README.md#5-post-quantum-ike-roadmap) for NSA CNSA 2.0 guidance, Cloud VPN IKE cipher support, and Palo Alto Networks post-quantum IKEv2 documentation.
 
 ## 6 Redeployment
 

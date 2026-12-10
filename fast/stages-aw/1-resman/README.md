@@ -216,6 +216,7 @@ Stage 1 fails the plan in these cases so that a typo never silently skips a guar
 - A factory file fails YAML parsing, contains only comments, decodes to a non-mapping value, sets a non-object constraint value, or sets a non-list `rules` attribute.
 - A subdirectory does not match an existing environment or `<env>-<tenant>` folder key.
 - A factory file or inline map sets an Assured Workloads internal regulatory constraint (`compute.disableInstanceDataAccessApis`, `pubsub.managed.disableSubscriptionMessageTransforms`, `pubsub.managed.disableTopicMessageTransforms`, `spanner.disableMultiRegionInstanceIfNoLocationSelected`, `sql.restrictNoncompliantDiagnosticDataAccess`, or `sql.restrictNoncompliantResourceCreation`), which Google Cloud configures during onboarding and documents as not to be modified, or the organization-only `resourcemanager.accessBoundaries` constraint.
+- A rule value or condition expression in a factory file or inline map still contains a `<UPPER_CASE>` placeholder, such as `<ORGANIZATION_ID>` from a copied pack.
 - A `dry_run:` key targets a constraint that does not support dry-run mode. Only custom constraints, managed constraints, `gcp.restrictServiceUsage`, `gcp.restrictEndpointUsage`, `gcp.restrictTLSVersion`, and `gcp.restrictTLSCipherSuites` support it.
 
 Review inheritance and permissions before you enable the factories:

@@ -1,0 +1,455 @@
+[
+  {
+    "ancestors": [
+      "projects/123456789012",
+      "folders/234567890123",
+      "organizations/345678901234"
+    ],
+    "assetType": "cloudkms.googleapis.com/CryptoKey",
+    "name": "//cloudkms.googleapis.com/projects/my-project/locations/us-east4/keyRings/my-keyring/cryptoKeys/storage-cmek",
+    "resource": {
+      "data": {
+        "createTime": "2026-11-02T15:04:05.123456789Z",
+        "destroyScheduledDuration": "2592000s",
+        "name": "projects/my-project/locations/us-east4/keyRings/my-keyring/cryptoKeys/storage-cmek",
+        "nextRotationTime": "2027-01-31T15:04:05Z",
+        "primary": {
+          "algorithm": "GOOGLE_SYMMETRIC_ENCRYPTION",
+          "createTime": "2026-11-02T15:04:05.123456789Z",
+          "generateTime": "2026-11-02T15:04:05.123456789Z",
+          "name": "projects/my-project/locations/us-east4/keyRings/my-keyring/cryptoKeys/storage-cmek/cryptoKeyVersions/1",
+          "protectionLevel": "HSM",
+          "state": "ENABLED"
+        },
+        "purpose": "ENCRYPT_DECRYPT",
+        "rotationPeriod": "7776000s",
+        "versionTemplate": {
+          "algorithm": "GOOGLE_SYMMETRIC_ENCRYPTION",
+          "protectionLevel": "HSM"
+        }
+      },
+      "discoveryDocumentUri": "https://cloudkms.googleapis.com/$discovery/rest",
+      "discoveryName": "CryptoKey",
+      "location": "us-east4",
+      "parent": "//cloudkms.googleapis.com/projects/my-project/locations/us-east4/keyRings/my-keyring",
+      "version": "v1"
+    },
+    "updateTime": "2026-11-02T15:04:05.123456Z"
+  },
+  {
+    "ancestors": [
+      "projects/123456789012",
+      "folders/234567890123",
+      "organizations/345678901234"
+    ],
+    "assetType": "cloudkms.googleapis.com/CryptoKey",
+    "name": "//cloudkms.googleapis.com/projects/my-project/locations/us-east4/keyRings/my-keyring/cryptoKeys/kem-ml-kem-768",
+    "resource": {
+      "data": {
+        "createTime": "2026-12-07T10:00:00.000000000Z",
+        "destroyScheduledDuration": "2592000s",
+        "name": "projects/my-project/locations/us-east4/keyRings/my-keyring/cryptoKeys/kem-ml-kem-768",
+        "purpose": "KEY_ENCAPSULATION",
+        "versionTemplate": {
+          "algorithm": "ML_KEM_768",
+          "protectionLevel": "SOFTWARE"
+        }
+      },
+      "discoveryDocumentUri": "https://cloudkms.googleapis.com/$discovery/rest",
+      "discoveryName": "CryptoKey",
+      "location": "us-east4",
+      "parent": "//cloudkms.googleapis.com/projects/my-project/locations/us-east4/keyRings/my-keyring",
+      "version": "v1"
+    },
+    "updateTime": "2026-12-07T10:00:00.000000Z"
+  },
+  {
+    "ancestors": [
+      "projects/123456789012",
+      "folders/234567890123",
+      "organizations/345678901234"
+    ],
+    "assetType": "cloudkms.googleapis.com/CryptoKey",
+    "name": "//cloudkms.googleapis.com/projects/my-project/locations/us-east4/keyRings/my-keyring/cryptoKeys/kem-xwing",
+    "resource": {
+      "data": {
+        "createTime": "2026-12-07T10:00:00.000000000Z",
+        "destroyScheduledDuration": "2592000s",
+        "name": "projects/my-project/locations/us-east4/keyRings/my-keyring/cryptoKeys/kem-xwing",
+        "purpose": "KEY_ENCAPSULATION",
+        "versionTemplate": {
+          "algorithm": "KEM_XWING",
+          "protectionLevel": "SOFTWARE"
+        }
+      },
+      "discoveryDocumentUri": "https://cloudkms.googleapis.com/$discovery/rest",
+      "discoveryName": "CryptoKey",
+      "location": "us-east4",
+      "parent": "//cloudkms.googleapis.com/projects/my-project/locations/us-east4/keyRings/my-keyring",
+      "version": "v1"
+    },
+    "updateTime": "2026-12-07T10:00:00.000000Z"
+  },
+  {
+    "ancestors": [
+      "projects/123456789012",
+      "folders/234567890123",
+      "organizations/345678901234"
+    ],
+    "assetType": "cloudkms.googleapis.com/CryptoKey",
+    "name": "//cloudkms.googleapis.com/projects/my-project/locations/us-east4/keyRings/my-keyring/cryptoKeys/sign-ml-dsa-65",
+    "resource": {
+      "data": {
+        "createTime": "2026-12-07T10:00:00.000000000Z",
+        "destroyScheduledDuration": "2592000s",
+        "name": "projects/my-project/locations/us-east4/keyRings/my-keyring/cryptoKeys/sign-ml-dsa-65",
+        "purpose": "ASYMMETRIC_SIGN",
+        "versionTemplate": {
+          "algorithm": "PQ_SIGN_ML_DSA_65",
+          "protectionLevel": "SOFTWARE"
+        }
+      },
+      "discoveryDocumentUri": "https://cloudkms.googleapis.com/$discovery/rest",
+      "discoveryName": "CryptoKey",
+      "location": "us-east4",
+      "parent": "//cloudkms.googleapis.com/projects/my-project/locations/us-east4/keyRings/my-keyring",
+      "version": "v1"
+    },
+    "updateTime": "2026-12-07T10:00:00.000000Z"
+  },
+  {
+    "ancestors": [
+      "projects/123456789012",
+      "folders/234567890123",
+      "organizations/345678901234"
+    ],
+    "assetType": "cloudkms.googleapis.com/CryptoKey",
+    "name": "//cloudkms.googleapis.com/projects/my-project/locations/us-east4/keyRings/my-keyring/cryptoKeys/ca-sign-p384",
+    "resource": {
+      "data": {
+        "createTime": "2026-11-02T15:04:05.123456789Z",
+        "destroyScheduledDuration": "2592000s",
+        "name": "projects/my-project/locations/us-east4/keyRings/my-keyring/cryptoKeys/ca-sign-p384",
+        "purpose": "ASYMMETRIC_SIGN",
+        "versionTemplate": {
+          "algorithm": "EC_SIGN_P384_SHA384",
+          "protectionLevel": "HSM"
+        }
+      },
+      "discoveryDocumentUri": "https://cloudkms.googleapis.com/$discovery/rest",
+      "discoveryName": "CryptoKey",
+      "location": "us-east4",
+      "parent": "//cloudkms.googleapis.com/projects/my-project/locations/us-east4/keyRings/my-keyring",
+      "version": "v1"
+    },
+    "updateTime": "2026-11-02T15:04:05.123456Z"
+  },
+  {
+    "ancestors": [
+      "projects/123456789012",
+      "folders/234567890123",
+      "organizations/345678901234"
+    ],
+    "assetType": "cloudkms.googleapis.com/CryptoKey",
+    "name": "//cloudkms.googleapis.com/projects/my-project/locations/us-east4/keyRings/my-keyring/cryptoKeys/decrypt-rsa-3072",
+    "resource": {
+      "data": {
+        "createTime": "2026-11-02T15:04:05.123456789Z",
+        "destroyScheduledDuration": "2592000s",
+        "name": "projects/my-project/locations/us-east4/keyRings/my-keyring/cryptoKeys/decrypt-rsa-3072",
+        "purpose": "ASYMMETRIC_DECRYPT",
+        "versionTemplate": {
+          "algorithm": "RSA_DECRYPT_OAEP_3072_SHA256",
+          "protectionLevel": "HSM"
+        }
+      },
+      "discoveryDocumentUri": "https://cloudkms.googleapis.com/$discovery/rest",
+      "discoveryName": "CryptoKey",
+      "location": "us-east4",
+      "parent": "//cloudkms.googleapis.com/projects/my-project/locations/us-east4/keyRings/my-keyring",
+      "version": "v1"
+    },
+    "updateTime": "2026-11-02T15:04:05.123456Z"
+  },
+  {
+    "ancestors": [
+      "projects/123456789012",
+      "folders/234567890123",
+      "organizations/345678901234"
+    ],
+    "assetType": "compute.googleapis.com/SslPolicy",
+    "name": "//compute.googleapis.com/projects/my-project/global/sslPolicies/restricted-pq-enabled",
+    "resource": {
+      "data": {
+        "creationTimestamp": "2026-11-02T07:04:05.123-08:00",
+        "description": "",
+        "enabledFeatures": [
+          "TLS_ECDHE_ECDSA_WITH_AES_128_GCM_SHA256",
+          "TLS_ECDHE_ECDSA_WITH_AES_256_GCM_SHA384",
+          "TLS_ECDHE_RSA_WITH_AES_128_GCM_SHA256",
+          "TLS_ECDHE_RSA_WITH_AES_256_GCM_SHA384"
+        ],
+        "fingerprint": "AbCdEfGhIjk=",
+        "id": "1111111111111111111",
+        "kind": "compute#sslPolicy",
+        "minTlsVersion": "TLS_1_2",
+        "name": "restricted-pq-enabled",
+        "postQuantumKeyExchange": "ENABLED",
+        "profile": "RESTRICTED",
+        "selfLink": "https://www.googleapis.com/compute/v1/projects/my-project/global/sslPolicies/restricted-pq-enabled"
+      },
+      "discoveryDocumentUri": "https://www.googleapis.com/discovery/v1/apis/compute/v1/rest",
+      "discoveryName": "SslPolicy",
+      "location": "global",
+      "parent": "//cloudresourcemanager.googleapis.com/projects/123456789012",
+      "version": "v1"
+    },
+    "updateTime": "2026-11-02T15:04:05.123456Z"
+  },
+  {
+    "ancestors": [
+      "projects/123456789012",
+      "folders/234567890123",
+      "organizations/345678901234"
+    ],
+    "assetType": "compute.googleapis.com/SslPolicy",
+    "name": "//compute.googleapis.com/projects/my-project/global/sslPolicies/fips-default",
+    "resource": {
+      "data": {
+        "creationTimestamp": "2026-11-02T07:04:05.123-08:00",
+        "description": "",
+        "fingerprint": "LmNoPqRsTuv=",
+        "id": "2222222222222222222",
+        "kind": "compute#sslPolicy",
+        "minTlsVersion": "TLS_1_2",
+        "name": "fips-default",
+        "profile": "FIPS_202205",
+        "selfLink": "https://www.googleapis.com/compute/v1/projects/my-project/global/sslPolicies/fips-default"
+      },
+      "discoveryDocumentUri": "https://www.googleapis.com/discovery/v1/apis/compute/v1/rest",
+      "discoveryName": "SslPolicy",
+      "location": "global",
+      "parent": "//cloudresourcemanager.googleapis.com/projects/123456789012",
+      "version": "v1"
+    },
+    "updateTime": "2026-11-02T15:04:05.123456Z"
+  },
+  {
+    "ancestors": [
+      "projects/123456789012",
+      "folders/234567890123",
+      "organizations/345678901234"
+    ],
+    "assetType": "compute.googleapis.com/SslPolicy",
+    "name": "//compute.googleapis.com/projects/my-project/regions/us-east4/sslPolicies/modern-pq-deferred",
+    "resource": {
+      "data": {
+        "creationTimestamp": "2026-11-02T07:04:05.123-08:00",
+        "description": "",
+        "fingerprint": "WxYzAbCdEfG=",
+        "id": "3333333333333333333",
+        "kind": "compute#sslPolicy",
+        "minTlsVersion": "TLS_1_2",
+        "name": "modern-pq-deferred",
+        "postQuantumKeyExchange": "DEFERRED",
+        "profile": "MODERN",
+        "region": "https://www.googleapis.com/compute/v1/projects/my-project/regions/us-east4",
+        "selfLink": "https://www.googleapis.com/compute/v1/projects/my-project/regions/us-east4/sslPolicies/modern-pq-deferred"
+      },
+      "discoveryDocumentUri": "https://www.googleapis.com/discovery/v1/apis/compute/v1/rest",
+      "discoveryName": "SslPolicy",
+      "location": "us-east4",
+      "parent": "//cloudresourcemanager.googleapis.com/projects/123456789012",
+      "version": "v1"
+    },
+    "updateTime": "2026-11-02T15:04:05.123456Z"
+  },
+  {
+    "ancestors": [
+      "projects/123456789012",
+      "folders/234567890123",
+      "organizations/345678901234"
+    ],
+    "assetType": "compute.googleapis.com/VpnTunnel",
+    "name": "//compute.googleapis.com/projects/my-project/regions/us-east4/vpnTunnels/ha-vpn-tunnel-0",
+    "resource": {
+      "data": {
+        "cipherSuite": {
+          "phase1": {
+            "dh": [
+              "Group-20"
+            ],
+            "encryption": [
+              "AES-GCM-16-256"
+            ],
+            "prf": [
+              "PRF-HMAC-SHA2-384"
+            ]
+          },
+          "phase2": {
+            "encryption": [
+              "AES-GCM-16-256"
+            ],
+            "pfs": [
+              "Group-20"
+            ]
+          }
+        },
+        "creationTimestamp": "2026-11-02T07:04:05.123-08:00",
+        "description": "",
+        "detailedStatus": "Tunnel is up and running.",
+        "id": "4444444444444444444",
+        "ikeVersion": 2,
+        "kind": "compute#vpnTunnel",
+        "name": "ha-vpn-tunnel-0",
+        "peerExternalGateway": "https://www.googleapis.com/compute/v1/projects/my-project/global/externalVpnGateways/peer-gateway",
+        "peerExternalGatewayInterface": 0,
+        "peerIp": "203.0.113.10",
+        "region": "https://www.googleapis.com/compute/v1/projects/my-project/regions/us-east4",
+        "router": "https://www.googleapis.com/compute/v1/projects/my-project/regions/us-east4/routers/vpn-router",
+        "selfLink": "https://www.googleapis.com/compute/v1/projects/my-project/regions/us-east4/vpnTunnels/ha-vpn-tunnel-0",
+        "status": "ESTABLISHED",
+        "vpnGateway": "https://www.googleapis.com/compute/v1/projects/my-project/regions/us-east4/vpnGateways/ha-vpn-gateway",
+        "vpnGatewayInterface": 0
+      },
+      "discoveryDocumentUri": "https://www.googleapis.com/discovery/v1/apis/compute/v1/rest",
+      "discoveryName": "VpnTunnel",
+      "location": "us-east4",
+      "parent": "//cloudresourcemanager.googleapis.com/projects/123456789012",
+      "version": "v1"
+    },
+    "updateTime": "2026-11-02T15:04:05.123456Z"
+  },
+  {
+    "ancestors": [
+      "projects/123456789012",
+      "folders/234567890123",
+      "organizations/345678901234"
+    ],
+    "assetType": "compute.googleapis.com/VpnTunnel",
+    "name": "//compute.googleapis.com/projects/my-project/regions/us-east4/vpnTunnels/ha-vpn-tunnel-1",
+    "resource": {
+      "data": {
+        "creationTimestamp": "2026-11-02T07:04:05.123-08:00",
+        "description": "",
+        "detailedStatus": "Tunnel is up and running.",
+        "id": "5555555555555555555",
+        "ikeVersion": 2,
+        "kind": "compute#vpnTunnel",
+        "name": "ha-vpn-tunnel-1",
+        "peerExternalGateway": "https://www.googleapis.com/compute/v1/projects/my-project/global/externalVpnGateways/peer-gateway",
+        "peerExternalGatewayInterface": 1,
+        "peerIp": "203.0.113.11",
+        "region": "https://www.googleapis.com/compute/v1/projects/my-project/regions/us-east4",
+        "router": "https://www.googleapis.com/compute/v1/projects/my-project/regions/us-east4/routers/vpn-router",
+        "selfLink": "https://www.googleapis.com/compute/v1/projects/my-project/regions/us-east4/vpnTunnels/ha-vpn-tunnel-1",
+        "status": "ESTABLISHED",
+        "vpnGateway": "https://www.googleapis.com/compute/v1/projects/my-project/regions/us-east4/vpnGateways/ha-vpn-gateway",
+        "vpnGatewayInterface": 1
+      },
+      "discoveryDocumentUri": "https://www.googleapis.com/discovery/v1/apis/compute/v1/rest",
+      "discoveryName": "VpnTunnel",
+      "location": "us-east4",
+      "parent": "//cloudresourcemanager.googleapis.com/projects/123456789012",
+      "version": "v1"
+    },
+    "updateTime": "2026-11-02T15:04:05.123456Z"
+  },
+  {
+    "ancestors": [
+      "projects/123456789012",
+      "folders/234567890123",
+      "organizations/345678901234"
+    ],
+    "assetType": "privateca.googleapis.com/CertificateAuthority",
+    "name": "//privateca.googleapis.com/projects/my-project/locations/us-east4/caPools/my-pool/certificateAuthorities/root-ca",
+    "resource": {
+      "data": {
+        "config": {
+          "subjectConfig": {
+            "subject": {
+              "commonName": "Example Root CA",
+              "organization": "Example Org"
+            }
+          },
+          "x509Config": {
+            "caOptions": {
+              "isCa": true
+            }
+          }
+        },
+        "createTime": "2026-11-02T15:04:05.123456789Z",
+        "keySpec": {
+          "algorithm": "RSA_PKCS1_4096_SHA256"
+        },
+        "lifetime": "315576000s",
+        "name": "projects/my-project/locations/us-east4/caPools/my-pool/certificateAuthorities/root-ca",
+        "state": "ENABLED",
+        "tier": "ENTERPRISE",
+        "type": "SELF_SIGNED"
+      },
+      "discoveryDocumentUri": "https://privateca.googleapis.com/$discovery/rest",
+      "discoveryName": "CertificateAuthority",
+      "location": "us-east4",
+      "parent": "//privateca.googleapis.com/projects/my-project/locations/us-east4/caPools/my-pool",
+      "version": "v1"
+    },
+    "updateTime": "2026-11-02T15:04:05.123456Z"
+  },
+  {
+    "ancestors": [
+      "projects/123456789012",
+      "folders/234567890123",
+      "organizations/345678901234"
+    ],
+    "assetType": "privateca.googleapis.com/CertificateAuthority",
+    "name": "//privateca.googleapis.com/projects/my-project/locations/us-east4/caPools/my-pool/certificateAuthorities/sub-ca-cmek",
+    "resource": {
+      "data": {
+        "createTime": "2026-11-02T15:04:05.123456789Z",
+        "keySpec": {
+          "cloudKmsKeyVersion": "projects/my-project/locations/us-east4/keyRings/my-keyring/cryptoKeys/ca-sign-p384/cryptoKeyVersions/1"
+        },
+        "lifetime": "94608000s",
+        "name": "projects/my-project/locations/us-east4/caPools/my-pool/certificateAuthorities/sub-ca-cmek",
+        "state": "ENABLED",
+        "tier": "ENTERPRISE",
+        "type": "SUBORDINATE"
+      },
+      "discoveryDocumentUri": "https://privateca.googleapis.com/$discovery/rest",
+      "discoveryName": "CertificateAuthority",
+      "location": "us-east4",
+      "parent": "//privateca.googleapis.com/projects/my-project/locations/us-east4/caPools/my-pool",
+      "version": "v1"
+    },
+    "updateTime": "2026-11-02T15:04:05.123456Z"
+  },
+  {
+    "ancestors": [
+      "projects/123456789012",
+      "folders/234567890123",
+      "organizations/345678901234"
+    ],
+    "assetType": "privateca.googleapis.com/CertificateAuthority",
+    "name": "//privateca.googleapis.com/projects/my-project/locations/us-east4/caPools/my-pool/certificateAuthorities/sub-ca-external-key",
+    "resource": {
+      "data": {
+        "createTime": "2026-11-02T15:04:05.123456789Z",
+        "keySpec": {
+          "cloudKmsKeyVersion": "projects/other-project/locations/us-east4/keyRings/other-keyring/cryptoKeys/ca-key/cryptoKeyVersions/3"
+        },
+        "lifetime": "94608000s",
+        "name": "projects/my-project/locations/us-east4/caPools/my-pool/certificateAuthorities/sub-ca-external-key",
+        "state": "STAGED",
+        "tier": "DEVOPS",
+        "type": "SUBORDINATE"
+      },
+      "discoveryDocumentUri": "https://privateca.googleapis.com/$discovery/rest",
+      "discoveryName": "CertificateAuthority",
+      "location": "us-east4",
+      "parent": "//privateca.googleapis.com/projects/my-project/locations/us-east4/caPools/my-pool",
+      "version": "v1"
+    },
+    "updateTime": "2026-11-02T15:04:05.123456Z"
+  }
+]

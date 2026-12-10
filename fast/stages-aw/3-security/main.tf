@@ -54,11 +54,19 @@ locals {
   # protection level here. modules/kms only honours version_template per key
   # (its keyring object is {location, name}), so this is the only place the
   # stage can apply var.kms_protection_level.
+  # Cloud KMS rotates only ENCRYPT_DECRYPT keys and rejects a rotation period
+  # on any other purpose, so only ENCRYPT_DECRYPT keys get a period, 90 days
+  # (CIS Compliance Benchmark 1.10) when unset.
   kms_locations_keys = {
     for loc in local.kms_locations :
     loc => {
       for k, v in var.kms_keys :
       k => merge(v, {
+        rotation_period = (
+          v.purpose == "ENCRYPT_DECRYPT"
+          ? (v.rotation_period == null ? "7776000s" : v.rotation_period)
+          : null
+        )
         version_template = (
           v.version_template != null
           ? v.version_template

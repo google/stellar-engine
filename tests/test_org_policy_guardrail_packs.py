@@ -173,7 +173,23 @@ class TestOrgPolicyGuardrailPacks(unittest.TestCase):
 
         self.assertEqual(
             data["cloudkms.allowedProtectionLevels"].get("rules"),
-            [{"allow": {"values": ["is:HSM"]}}],
+            [
+                {
+                    "allow": {"values": ["is:SOFTWARE"]},
+                    "condition": {
+                        "expression": (
+                            "resource.matchTag("
+                            "'<ORGANIZATION_ID>/pqc-kms', 'software-keys')"
+                        ),
+                        "title": "pqc-software-keys",
+                        "description": (
+                            "Allow SOFTWARE Cloud KMS keys for post-quantum "
+                            "algorithms in the dedicated tagged project."
+                        ),
+                    },
+                },
+                {"allow": {"values": ["is:HSM"]}},
+            ],
         )
 
     def test_policy_pack_filenames_match_stage0_factory_without_collision(self):

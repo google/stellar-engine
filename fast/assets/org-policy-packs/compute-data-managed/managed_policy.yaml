@@ -45,8 +45,26 @@ compute.managed.vmCanIpForward:
 # The Org Policy v2 API requires the "is:" prefix on protection level values
 # (is:SOFTWARE, is:HSM, is:HSM_SINGLE_TENANT, is:EXTERNAL, is:EXTERNAL_VPC).
 # Deny rules are not supported by this constraint.
+# Post-quantum exception: Cloud KMS offers post-quantum algorithms only at
+# SOFTWARE protection level, so the conditional rule also allows is:SOFTWARE
+# in projects that carry the pqc-kms/software-keys tag. List rules merge, so a
+# tagged project allows is:HSM and is:SOFTWARE and every other resource allows
+# is:HSM only. Copy this file and replace <ORGANIZATION_ID> with the
+# organization that owns the tag key (Stage 0 and Stage 1 fail the plan on an
+# unreplaced placeholder), bind the tag on one dedicated post-quantum key
+# project only, and remove the conditional rule once Cloud KMS supports
+# post-quantum algorithms at HSM protection level. On IL4 and IL5, Assured
+# Workloads sets this constraint on its folder, so attach this pack to Stage 1
+# environment or tenant folders instead of the Assured Workloads folder.
 cloudkms.allowedProtectionLevels:
   rules:
+    - allow:
+        values:
+          - is:SOFTWARE
+      condition:
+        expression: resource.matchTag('<ORGANIZATION_ID>/pqc-kms', 'software-keys')
+        title: pqc-software-keys
+        description: Allow SOFTWARE Cloud KMS keys for post-quantum algorithms in the dedicated tagged project.
     - allow:
         values:
           - is:HSM

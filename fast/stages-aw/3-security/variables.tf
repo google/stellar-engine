@@ -210,9 +210,10 @@ variable "iam_deny_guardrails" {
 }
 
 variable "kms_keys" {
-  description = "KMS keys to create, keyed by name."
+  description = "KMS keys to create, keyed by name. Keys whose purpose is not ENCRYPT_DECRYPT must set version_template and must not set rotation_period."
   type = map(object({
-    rotation_period = optional(string, "7776000s") # CIS Compliance Benchmark 1.10
+    # Unset on ENCRYPT_DECRYPT keys defaults to 7776000s in main.tf.
+    rotation_period = optional(string)
     labels          = optional(map(string))
     # Omitted locations default to [var.regions.primary] in main.tf.
     locations                     = optional(list(string))
@@ -245,6 +246,20 @@ variable "kms_keys" {
   }))
   default  = {}
   nullable = false
+  validation {
+    condition = alltrue([
+      for k, v in var.kms_keys :
+      v.purpose == "ENCRYPT_DECRYPT" || v.version_template != null
+    ])
+    error_message = "Keys whose purpose is not ENCRYPT_DECRYPT must set version_template with their algorithm."
+  }
+  validation {
+    condition = alltrue([
+      for k, v in var.kms_keys :
+      v.purpose == "ENCRYPT_DECRYPT" || v.rotation_period == null
+    ])
+    error_message = "Cloud KMS supports automatic rotation only for ENCRYPT_DECRYPT keys; remove rotation_period from keys with any other purpose."
+  }
 }
 
 variable "kms_protection_level" {

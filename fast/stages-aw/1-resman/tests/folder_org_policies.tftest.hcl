@@ -396,6 +396,55 @@ run "ineligible_dry_run_constraint_rejected" {
   expect_failures = [terraform_data.folder_org_policy_validation]
 }
 
+run "placeholder_in_factory_rejected" {
+  command = plan
+
+  providers = {
+    google              = google
+    google-beta         = google-beta
+    google.billing      = google.billing
+    google-beta.billing = google-beta.billing
+  }
+
+  variables {
+    factories_config = {
+      folder_org_policies = {
+        tenants = "tests/fixtures/folder-org-policies/placeholder/tenants"
+      }
+    }
+  }
+
+  expect_failures = [terraform_data.folder_org_policy_validation]
+}
+
+run "placeholder_inline_rejected" {
+  command = plan
+
+  providers = {
+    google              = google
+    google-beta         = google-beta
+    google.billing      = google.billing
+    google-beta.billing = google-beta.billing
+  }
+
+  variables {
+    tenants = {
+      app = {
+        admin_principal  = "group:gcp-devops@example.com"
+        descriptive_name = "Application tenant"
+        locations        = { gcs = "us-east4", kms = "us-east4" }
+        org_policies = {
+          "iam.workloadIdentityPoolProviders" = {
+            rules = [{ allow = { values = ["https://<ALLOWED_DOMAIN>"] } }]
+          }
+        }
+      }
+    }
+  }
+
+  expect_failures = [terraform_data.folder_org_policy_validation]
+}
+
 run "explicit_null_factory_and_tenant_policies_plan_zero" {
   command = plan
 
@@ -706,6 +755,123 @@ run "malformed_managed_dry_run_key_rejected" {
     factories_config = {
       folder_org_policies = {
         tenants = "tests/fixtures/folder-org-policies/malformed-dry-run/tenants"
+      }
+    }
+  }
+
+  expect_failures = [terraform_data.folder_org_policy_validation]
+}
+
+run "compute_data_managed_pack_mixed_kms_rules_accepted" {
+  command = plan
+
+  providers = {
+    google              = google
+    google-beta         = google-beta
+    google.billing      = google.billing
+    google-beta.billing = google-beta.billing
+  }
+
+  variables {
+    factories_config = {
+      folder_org_policies = {
+        envs = "tests/fixtures/folder-org-policies/pqc-kms-pack/envs"
+      }
+    }
+  }
+
+  assert {
+    condition = file("tests/fixtures/folder-org-policies/pqc-kms-pack/envs/prod/managed_policy.yaml") == replace(
+      file("../../assets/org-policy-packs/compute-data-managed/managed_policy.yaml"),
+      "<ORGANIZATION_ID>",
+      tostring(var.organization.id)
+    )
+    error_message = "The fixture must equal the pack with <ORGANIZATION_ID> replaced by the test organization ID."
+  }
+
+  assert {
+    condition = (
+      length(local._fop_invalid_yaml_files) == 0 &&
+      length(local._fop_placeholder_keys) == 0 &&
+      local.folder_org_policy_paths.envs["Prod"] == "tests/fixtures/folder-org-policies/pqc-kms-pack/envs/prod"
+    )
+    error_message = "Expected the pack with mixed conditional and unconditional rules to pass the factory guards."
+  }
+
+  assert {
+    condition = (
+      toset(keys(module.branch-envs-folders["Prod"].organization_policies_ids)) ==
+      toset([
+        "cloudkms.allowedProtectionLevels",
+        "compute.managed.disableNonFIPSMachineTypes",
+        "compute.managed.disableVmsWithContainerStartupAgent",
+        "compute.managed.vmCanIpForward",
+        "dataflow.managed.disableUsePublicIps",
+      ])
+    )
+    error_message = "Expected the Prod environment folder to receive every pack policy, including cloudkms.allowedProtectionLevels."
+  }
+}
+
+# Stage 1 passes each folder factory path to modules/folder, whose plan
+# exposes the rendered rules that the stage outputs only as policy IDs.
+run "folder_module_factory_keeps_mixed_kms_rules" {
+  command = plan
+
+  module {
+    source = "../../../modules/folder"
+  }
+
+  providers = {
+    google      = google
+    google-beta = google-beta
+  }
+
+  variables {
+    id            = "folders/123456789012"
+    folder_create = false
+    factories_config = {
+      org_policies = "tests/fixtures/folder-org-policies/pqc-kms-pack/envs/prod"
+    }
+  }
+
+  assert {
+    condition     = length(google_org_policy_policy.default["cloudkms.allowedProtectionLevels"].spec[0].rules) == 2
+    error_message = "Expected both cloudkms.allowedProtectionLevels rules on the folder org policy."
+  }
+
+  assert {
+    condition = (
+      google_org_policy_policy.default["cloudkms.allowedProtectionLevels"].spec[0].rules[0].values[0].allowed_values == tolist(["is:SOFTWARE"]) &&
+      google_org_policy_policy.default["cloudkms.allowedProtectionLevels"].spec[0].rules[0].condition[0].expression == "resource.matchTag('123456789012/pqc-kms', 'software-keys')" &&
+      google_org_policy_policy.default["cloudkms.allowedProtectionLevels"].spec[0].rules[0].condition[0].title == "pqc-software-keys"
+    )
+    error_message = "Expected the first rule to allow is:SOFTWARE only under the pqc-kms/software-keys tag condition."
+  }
+
+  assert {
+    condition = (
+      google_org_policy_policy.default["cloudkms.allowedProtectionLevels"].spec[0].rules[1].values[0].allowed_values == tolist(["is:HSM"]) &&
+      length(google_org_policy_policy.default["cloudkms.allowedProtectionLevels"].spec[0].rules[1].condition) == 0
+    )
+    error_message = "Expected the second rule to allow is:HSM without a condition."
+  }
+}
+
+run "string_rules_yaml_factory_rejected" {
+  command = plan
+
+  providers = {
+    google              = google
+    google-beta         = google-beta
+    google.billing      = google.billing
+    google-beta.billing = google-beta.billing
+  }
+
+  variables {
+    factories_config = {
+      folder_org_policies = {
+        tenants = "tests/fixtures/folder-org-policies/string-rules/tenants"
       }
     }
   }
