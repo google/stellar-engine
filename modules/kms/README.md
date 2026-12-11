@@ -10,6 +10,7 @@ When using an existing keyring be mindful about applying IAM bindings, as all bi
   - [Keyring creation and crypto key rotation and IAM roles](#keyring-creation-and-crypto-key-rotation-and-iam-roles)
   - [Using an existing keyring](#using-an-existing-keyring)
   - [Crypto key purpose](#crypto-key-purpose)
+  - [Post-quantum keys](#post-quantum-keys)
   - [Import job](#import-job)
   - [Tag Bindings](#tag-bindings)
 - [Variables](#variables)
@@ -108,6 +109,45 @@ module "kms" {
   }
 }
 # tftest modules=1 resources=2 inventory=purpose.yaml e2e
+```
+
+### Post-quantum keys
+
+Cloud KMS creates [key encapsulation](https://docs.cloud.google.com/kms/docs/key-encapsulation-mechanisms) keys with the `KEY_ENCAPSULATION` purpose, and post-quantum signing keys with the existing `ASYMMETRIC_SIGN` purpose. Cloud KMS lists its post-quantum [key encapsulation](https://docs.cloud.google.com/kms/docs/algorithms#key_encapsulation_algorithms) and [signing](https://docs.cloud.google.com/kms/docs/algorithms#pqc_signing_algorithms) algorithms for the `SOFTWARE` protection level only, so set `protection_level` to `SOFTWARE` in the version template.
+
+```hcl
+module "kms" {
+  source     = "./fabric/modules/kms"
+  project_id = var.project_id
+  keyring = {
+    location = var.region
+    name     = "${var.prefix}-test"
+  }
+  keys = {
+    key-ml-kem = {
+      purpose = "KEY_ENCAPSULATION"
+      version_template = {
+        algorithm        = "ML_KEM_1024"
+        protection_level = "SOFTWARE"
+      }
+    }
+    key-x-wing = {
+      purpose = "KEY_ENCAPSULATION"
+      version_template = {
+        algorithm        = "KEM_XWING"
+        protection_level = "SOFTWARE"
+      }
+    }
+    key-ml-dsa = {
+      purpose = "ASYMMETRIC_SIGN"
+      version_template = {
+        algorithm        = "PQ_SIGN_ML_DSA_65"
+        protection_level = "SOFTWARE"
+      }
+    }
+  }
+}
+# tftest modules=1 resources=4
 ```
 
 ### Import job

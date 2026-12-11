@@ -348,6 +348,9 @@ terraform {
                 "repo-lint": "Repository Lint",
                 "repo-tests": "Repository Tests",
                 "cli-tests": "CLI Tests",
+                "pqc-kem-envelope-client-tests": (
+                    "PQC KEM Envelope Client Tests"
+                ),
             },
         )
 
@@ -385,6 +388,20 @@ terraform {
         self.assertNotIn("ruff ", cli_tests_runs)
         self.assertNotIn("check_boilerplate.py", cli_tests_runs)
 
+        kem_job = jobs["pqc-kem-envelope-client-tests"]
+        self.assertEqual(
+            kem_job["defaults"]["run"]["working-directory"],
+            "blueprints/stand-alone/pqc-kem-envelope/client",
+        )
+        self.assertEqual(
+            [step.get("uses") for step in kem_job["steps"][:2]],
+            [step.get("uses") for step in jobs["cli-tests"]["steps"][:2]],
+        )
+        kem_runs = "\n".join(step.get("run", "") for step in kem_job["steps"])
+        self.assertIn("uv sync --locked", kem_runs)
+        self.assertIn("uv run --locked pyright", kem_runs)
+        self.assertIn("uv run --locked pytest", kem_runs)
+
     def test_disabled_monthly_tag_workflow_removed(self):
         """Superseded monthly-minor-tag-release.yml must remain deleted."""
         self.assertFalse(
@@ -406,6 +423,9 @@ terraform {
                     "repo-lint": "Repository Lint",
                     "repo-tests": "Repository Tests",
                     "cli-tests": "CLI Tests",
+                    "pqc-kem-envelope-client-tests": (
+                        "PQC KEM Envelope Client Tests"
+                    ),
                 },
             ),
             "semantic-pr.yml": (

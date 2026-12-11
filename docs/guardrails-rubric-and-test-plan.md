@@ -34,7 +34,7 @@ Add each reviewed service to the VPC Service Controls restricted services list i
 
 ### Layer 3 encryption controls
 
-Pair `gcp.restrictNonCmekServices` with `cloudkms.allowedProtectionLevels` allowing `is:HSM` and `gcp.restrictCmekCryptoKeyProjects` restricting key origin projects.
+Pair `gcp.restrictNonCmekServices` with `cloudkms.allowedProtectionLevels` allowing `is:HSM` and `gcp.restrictCmekCryptoKeyProjects` restricting key origin projects. The `compute-data-managed` pack also allows `is:SOFTWARE` in projects tagged `pqc-kms/software-keys` for post-quantum keys, as the [post-quantum software key exception](../fast/assets/org-policy-packs/README.md#cloud-kms-post-quantum-software-key-exception) describes, so run the `SOFTWARE` block test in a project without that tag.
 
 - Prefix every `cloudkms.allowedProtectionLevels` value with `is:`, such as `is:HSM`, because the Organization Policy v2 API rejects bare protection-level names with `INVALID_ARGUMENT`.
 - Supply `projects/<PROJECT_ID>` values rather than numeric project numbers in `gcp.restrictCmekCryptoKeyProjects` because policy writes accept project numbers without error while runtime CMEK enforcement matches project IDs and silently blocks creation.

@@ -37,6 +37,7 @@ The following diagram illustrates the high-level design of created resources and
   - [Deleting the bootstrap project](#deleting-the-bootstrap-project)
 - [Customizations](#customizations)
   - [KMS keys](#kms-keys)
+    - [Protection level and post-quantum keys](#protection-level-and-post-quantum-keys)
   - [VPC Service Controls configuration](#vpc-service-controls-configuration)
     - [Trial a candidate configuration](#trial-a-candidate-configuration)
     - [Source-network access levels and dry-run egress discovery](#source-network-access-levels-and-dry-run-egress-discovery)
@@ -365,6 +366,39 @@ The stage creates one keyring for each resolved location and creates keys on eac
 > [!WARNING]
 > Existing deployments that omit `locations` on any `kms_keys` entry must pin `locations = ["us", "us-east4", "us-central1"]` before upgrading. Defaulting `locations` to `[var.regions.primary]` drops `us` and `us-central1`, destroys those KMS keyrings and keys because `modules/kms/main.tf` has no `prevent_destroy`, and removes those keys from `3-security/outputs.tf`.
 
+#### Protection level and post-quantum keys
+
+A key without `version_template` is a `GOOGLE_SYMMETRIC_ENCRYPTION` key at `kms_protection_level`, which 0-bootstrap passes on and by default sets to `HSM` for every regime except FedRAMP Moderate. A key that sets `version_template` uses its own `algorithm` and `protection_level`, and `protection_level` defaults to `HSM` when you omit it. A key whose `purpose` is not `ENCRYPT_DECRYPT` must set `version_template`, because the stage default only describes a symmetric key.
+
+Cloud KMS offers the [post-quantum key encapsulation and signing algorithms](https://docs.cloud.google.com/kms/docs/algorithms) (`ML_KEM_768`, `ML_KEM_1024`, `KEM_XWING`, `PQ_SIGN_ML_DSA_65`, `PQ_SIGN_ML_DSA_87`, `PQ_SIGN_SLH_DSA_SHA2_128S`) at the `SOFTWARE` protection level only, so set `protection_level = "SOFTWARE"` on those keys and leave the stage default in place for the others. If you adopt the opt-in HSM-only [Compute, Dataflow, and KMS guardrail pack](../../assets/org-policy-packs/README.md#cloud-kms-post-quantum-software-key-exception) (`fast/assets/org-policy-packs/compute-data-managed`), it blocks `SOFTWARE` keys except in a project tagged `pqc-kms/software-keys`, and that tag allows `SOFTWARE` protection for every key in the project, not only the post-quantum keys.
+
+Cloud KMS [does not rotate asymmetric keys automatically](https://docs.cloud.google.com/kms/docs/key-rotation), and the [CryptoKey resource](https://docs.cloud.google.com/kms/docs/reference/rest/v1/projects.locations.keyRings.cryptoKeys) supports automatic rotation only for `ENCRYPT_DECRYPT` keys and requires other keys to omit the rotation period. The stage therefore sets no rotation period on keys with any other purpose and fails the plan if such a key sets `rotation_period`; rotate those keys by creating new key versions. An `ENCRYPT_DECRYPT` key without `rotation_period` keeps the 90-day (`7776000s`) default.
+
+```tfvars
+# terraform.tfvars
+
+kms_keys = {
+  default = {
+    rotation_period = "7776000s"
+  }
+  app-kem = {
+    purpose = "KEY_ENCAPSULATION"
+    version_template = {
+      algorithm        = "ML_KEM_1024"
+      protection_level = "SOFTWARE"
+    }
+    iam_bindings_additive = {
+      app_decapsulator = {
+        member = "serviceAccount:app@my-project.iam.gserviceaccount.com"
+        role   = "roles/cloudkms.decapsulator"
+      }
+    }
+  }
+}
+```
+
+Principals that decapsulate need [`roles/cloudkms.decapsulator`](https://docs.cloud.google.com/kms/docs/encapsulate-decapsulate) on the key, and principals that encapsulate need `roles/cloudkms.publicKeyViewer`. The delegated grants to downstream automation accounts cover only the encrypt and decrypt roles, so grant these roles in `kms_keys`.
+
 ### VPC Service Controls configuration
 
 The `vpc_sc` variable controls VPC-SC configuration and project auto-discovery via Cloud Asset Inventory. VPC-SC configuration can also leverage YAML factories via the `factories_config` variable. Both variables mostly pass through to the underlying [`vpc-sc` module](../../../modules/vpc-sc/), which serves as a reference for their individual types.
@@ -496,11 +530,11 @@ Some references that might be useful in setting up this stage
 | [billing_account](variables.tf#L43) | Billing account id. If billing account is not part of the same org set `is_org_level` to false. | <code>object&#40;&#123;&#8230;&#125;&#41;</code> | ✓ |  |
 | [envs_folders](variables.tf#L84) | List of environments to be created for projects to go into. | <code>map&#40;object&#40;&#123;&#8230;&#125;&#41;&#41;</code> | ✓ |  |
 | [folder_ids](variables.tf#L137) | Folder name => id mappings, the 'security' folder name must exist. | <code>object&#40;&#123;&#8230;&#125;&#41;</code> | ✓ |  |
-| [organization](variables.tf#L267) | Organization details. | <code>object&#40;&#123;&#8230;&#125;&#41;</code> | ✓ |  |
-| [prefix](variables.tf#L283) | Prefix used for resources that need unique names. Use 7 characters or less. | <code>string</code> | ✓ |  |
-| [regions](variables.tf#L300) | Region definitions. Inherited from 0-bootstrap outputs. Must be specified in bootstrap terraform.tfvars. | <code>object&#40;&#123;&#8230;&#125;&#41;</code> | ✓ |  |
-| [service_accounts](variables.tf#L309) | Automation service accounts that can assign the encrypt/decrypt roles on keys. | <code>object&#40;&#123;&#8230;&#125;&#41;</code> | ✓ |  |
-| [tenant_accounts](variables.tf#L326) | Base Tenant accounts that are created for each folder, provided as a combination of environment and tenant. | <code>map&#40;object&#40;&#123;&#8230;&#125;&#41;&#41;</code> | ✓ |  |
+| [organization](variables.tf#L282) | Organization details. | <code>object&#40;&#123;&#8230;&#125;&#41;</code> | ✓ |  |
+| [prefix](variables.tf#L298) | Prefix used for resources that need unique names. Use 7 characters or less. | <code>string</code> | ✓ |  |
+| [regions](variables.tf#L315) | Region definitions. Inherited from 0-bootstrap outputs. Must be specified in bootstrap terraform.tfvars. | <code>object&#40;&#123;&#8230;&#125;&#41;</code> | ✓ |  |
+| [service_accounts](variables.tf#L324) | Automation service accounts that can assign the encrypt/decrypt roles on keys. | <code>object&#40;&#123;&#8230;&#125;&#41;</code> | ✓ |  |
+| [tenant_accounts](variables.tf#L341) | Base Tenant accounts that are created for each folder, provided as a combination of environment and tenant. | <code>map&#40;object&#40;&#123;&#8230;&#125;&#41;&#41;</code> | ✓ |  |
 | [assured_workloads](variables.tf#L23) | Configuration for Assured Workloads. | <code>object&#40;&#123;&#8230;&#125;&#41;</code> |  | <code>&#123;&#125;</code> |
 | [billing_override](variables.tf#L56) | Optional billing override configuration. If set, disables service account impersonation for project billing linkage and runs under the user account using the specified quota projects. | <code>object&#40;&#123;&#8230;&#125;&#41;</code> |  | <code>null</code> |
 | [common_services_folder](variables.tf#L65) | Common services folder where non-tenant related resources should be kept. | <code>string</code> |  | <code>null</code> |
@@ -511,12 +545,12 @@ Some references that might be useful in setting up this stage
 | [gcp_ranges](variables.tf#L145) | GCP address ranges configuration. | <code>any</code> |  | <code>null</code> |
 | [groups](variables.tf#L152) | IAM groups configuration. | <code>any</code> |  | <code>null</code> |
 | [iam_deny_guardrails](variables.tf#L159) | Opt-in IAM v2 Deny baseline guardrails locking down Access Context Manager and VPC Service Controls mutations. Requires roles/iam.denyAdmin for apply and roles/iam.denyReviewer for read-only plan bound at the organization scope rather than on folders or projects. | <code>object&#40;&#123;&#8230;&#125;&#41;</code> |  | <code>&#123;&#125;</code> |
-| [kms_keys](variables.tf#L212) | KMS keys to create, keyed by name. | <code>map&#40;object&#40;&#123;&#8230;&#125;&#41;&#41;</code> |  | <code>&#123;&#125;</code> |
-| [kms_protection_level](variables.tf#L250) | Protection level (HSM or SOFTWARE) applied to every key in kms_keys that does not set its own version_template. | <code>string</code> |  | <code>null</code> |
-| [logging](variables.tf#L257) | Log writer identities for organization / folders. | <code>object&#40;&#123;&#8230;&#125;&#41;</code> |  | <code>null</code> |
-| [outputs_location](variables.tf#L277) | Path where providers, tfvars files, and lists for the following stages are written. Leave empty to disable. | <code>string</code> |  | <code>null</code> |
-| [regime_mapping](variables.tf#L293) | Compliance regime shorthand mapping. | <code>any</code> |  | <code>null</code> |
-| [vpc_sc](variables.tf#L337) | VPC SC configuration. Setting `perimeter_default.dry_run_spec` keeps the perimeter enforced and trials overridden or additive attributes in the dry-run spec. | <code>object&#40;&#123;&#8230;&#125;&#41;</code> |  | <code>&#123;&#125;</code> |
+| [kms_keys](variables.tf#L212) | KMS keys to create, keyed by name. Keys whose purpose is not ENCRYPT_DECRYPT must set version_template and must not set rotation_period. | <code>map&#40;object&#40;&#123;&#8230;&#125;&#41;&#41;</code> |  | <code>&#123;&#125;</code> |
+| [kms_protection_level](variables.tf#L265) | Protection level (HSM or SOFTWARE) applied to every key in kms_keys that does not set its own version_template. | <code>string</code> |  | <code>null</code> |
+| [logging](variables.tf#L272) | Log writer identities for organization / folders. | <code>object&#40;&#123;&#8230;&#125;&#41;</code> |  | <code>null</code> |
+| [outputs_location](variables.tf#L292) | Path where providers, tfvars files, and lists for the following stages are written. Leave empty to disable. | <code>string</code> |  | <code>null</code> |
+| [regime_mapping](variables.tf#L308) | Compliance regime shorthand mapping. | <code>any</code> |  | <code>null</code> |
+| [vpc_sc](variables.tf#L352) | VPC SC configuration. Setting `perimeter_default.dry_run_spec` keeps the perimeter enforced and trials overridden or additive attributes in the dry-run spec. | <code>object&#40;&#123;&#8230;&#125;&#41;</code> |  | <code>&#123;&#125;</code> |
 
 ## Outputs
 

@@ -1,0 +1,15 @@
+project_id  = "my-project"
+prefix      = "acme"
+environment = "dev"
+location    = "us-east4"
+
+# ML_KEM_1024 (CNSA 2.0, the default) or KEM_XWING.
+kem_algorithm = "ML_KEM_1024"
+
+client_principals = [
+  "serviceAccount:envelope-client@my-project.iam.gserviceaccount.com",
+]
+
+vault_admin_principals = [
+  "group:envelope-vault-admins@example.com",
+]

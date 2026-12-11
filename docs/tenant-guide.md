@@ -217,7 +217,7 @@ Match workload Terraform settings to enforced landing zone policies so applies p
 | Dataflow | `dataflow.managed.disableUsePublicIps`, `gcp.restrictNonCmekServices` | Set `ip_configuration = "WORKER_IP_PRIVATE"` and grant CMEK decrypt to Dataflow and Compute agents. |
 | Cloud Build | `custom.cloudBuildWorkerPoolNoPublicEgress` | Use a private worker pool with `worker_config.no_external_ip = true` (`--no-public-egress`). |
 | GKE | `container.managed.*` pack, `custom.gkeRequirePrivateControlPlane` | Use private nodes, private endpoint, WIF, Secrets encryption, Dataplane V2, and a custom node SA. |
-| Cloud KMS | `cloudkms.allowedProtectionLevels` (`is:HSM`), `gcp.restrictCmekCryptoKeyProjects` | Use `HSM` keys in approved key projects listed by project ID, never project number. |
+| Cloud KMS | `cloudkms.allowedProtectionLevels` (`is:HSM`), `gcp.restrictCmekCryptoKeyProjects` | Use `HSM` keys in approved key projects listed by project ID, never project number. Post-quantum keys exist only at `SOFTWARE`, so create them in a project tagged `pqc-kms/software-keys` under the [pack exception](../fast/assets/org-policy-packs/README.md#cloud-kms-post-quantum-software-key-exception) as [Post-quantum key projects](#post-quantum-key-projects) describes. |
 | DNS, AR, BigQuery, Pub/Sub | Dry-run custom constraint pack (`custom.*`) | Use private DNS zones, standard or virtual AR repos, native BigQuery datasets, and pull subscriptions. |
 
 ### IAM Deny and Stage 4 RBAC boundaries
@@ -242,6 +242,10 @@ gcloud logging read \
 ```
 
 For VPC Service Controls dry-run logs, filter on `protoPayload.metadata.dryRun=true`. See [Guardrails review rubric and test plan](./guardrails-rubric-and-test-plan.md) for block/allow tests and Policy Simulator commands. For a narrow, time-bounded exception, write an ADR with [template.md](./adr/template.md) and follow [Assured Workloads Day-2 operations](./assured-workloads-operations.md).
+
+### Post-quantum key projects
+
+Cloud KMS offers post-quantum key encapsulation and signing keys at the `SOFTWARE` protection level only, so an `is:HSM`-only `cloudkms.allowedProtectionLevels` policy blocks them in ordinary key projects. Request a dedicated post-quantum key project through the exception process above, and name the workload, the algorithms, and the principals that encapsulate, decapsulate, or sign. The platform security team binds the `pqc-kms/software-keys` tag to that one project and never to a folder, and controls who can bind it, as the [post-quantum software key exception](../fast/assets/org-policy-packs/README.md#cloud-kms-post-quantum-software-key-exception) describes. Define keys in that project with `protection_level = "SOFTWARE"` as [Protection level and post-quantum keys](../fast/stages-aw/3-security/README.md#protection-level-and-post-quantum-keys) shows, or deploy the [post-quantum envelope encryption blueprint](../blueprints/stand-alone/pqc-kem-envelope/README.md) there, and keep CMEK keys in `HSM` key projects.
 
 ### Shared VPC subnets versus per-tenant VPC spokes
 

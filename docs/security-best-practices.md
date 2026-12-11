@@ -37,7 +37,9 @@ To validate this baseline against real-world attacker tactics, techniques, and p
   - [Essential Contacts references](#essential-contacts-references)
 - [8. Data security](#8-data-security)
   - [Encryption and data handling](#encryption-and-data-handling)
+  - [Load balancer TLS](#load-balancer-tls)
   - [Cloud KMS](#cloud-kms)
+  - [Post-quantum readiness](#post-quantum-readiness)
   - [Cloud Storage](#cloud-storage)
   - [Data residency](#data-residency)
 - [9. Service allowlist verification](#9-service-allowlist-verification)
@@ -205,6 +207,17 @@ Securing data in Google Cloud follows a shared responsibility model in which Goo
 
 Google encrypts inter-service platform traffic and data at rest across physical storage media automatically. Enforce TLS across all external and application-level channels, supply Customer-Managed Encryption Keys for Compute Engine persistent disks and Cloud Storage buckets where required, and add application-layer encryption for sensitive database fields to limit data exposure if workload credentials are compromised. When loading regulated data such as PII or PCI records into BigQuery, enforce dataset access controls and compliance governance before ingestion.
 
+### Load balancer TLS
+
+Set `post_quantum_key_exchange = "ENABLED"` as a literal value on every `google_compute_ssl_policy` and `google_compute_region_ssl_policy` resource:
+
+- The setting allows `X25519MLKEM768`, a hybrid of classical and post-quantum key exchange, with clients that support TLS 1.3 and advertise `X25519MLKEM768`. Other clients connect as before.
+- Since October 2026, `ENABLED` behaves the same as `DEFAULT`. Stellar Engine sets it explicitly so that a change to `DEFERRED` is visible in review.
+- The setting covers only frontend TLS, the connection between the client and the load balancer. Connections between the load balancer and its backends are outside its scope.
+- `DEFERRED` disallows `X25519MLKEM768` until October 2027. The `tests/test_ssl_policy_post_quantum.py` guard rejects `DEFERRED` in Terraform files and in `gcloud --post-quantum-key-exchange` arguments in shell and YAML files, and rejects SSL policies in `blueprints/` or `fast/` that set anything other than the literal `"ENABLED"`.
+
+See [Post-quantum TLS](https://docs.cloud.google.com/load-balancing/docs/post-quantum-tls) and [SSL policies overview](https://docs.cloud.google.com/load-balancing/docs/ssl-policies-concepts#post-quantum-key-exchange) for supported load balancers and the rollout timeline.
+
 ### Cloud KMS
 
 Use Cloud Key Management Service to manage cryptographic keys and application-level encryption under your compliance boundary:
@@ -212,6 +225,17 @@ Use Cloud Key Management Service to manage cryptographic keys and application-le
 - Rotate encryption keys on an automated schedule through Terraform, `gcloud`, or the Google Cloud console to bound the volume of data protected by any single key version.
 - Enforce separation of duties by hosting Cloud KMS in a dedicated security project without project-level Owner bindings. Restrict organization administrators to IAM policy administration so principals who manage key permissions cannot encrypt or decrypt workload ciphertext.
 - Supply Additional Authenticated Data strings on Cloud KMS encrypt and decrypt API calls to bind ciphertext to its intended context and defend against confused deputy attacks.
+
+### Post-quantum readiness
+
+Use these pages to plan and track the move to post-quantum cryptography:
+
+- The [CNSA 2.0 cryptography mapping](./pqc-cnsa2-mapping.md) lists every place Stellar Engine chooses an algorithm, compares each choice with NSA CNSA 2.0, and names the change that addresses it.
+- The [crypto inventory runbook](./runbooks/crypto-inventory.md) lists Cloud KMS keys, SSL policies, Cloud VPN tunnels, and CA Service certificate authorities with their algorithms through one read-only command, and explains how to act on each flag.
+- The [KMS module post-quantum keys](../modules/kms/README.md#post-quantum-keys) example creates ML-KEM, X-Wing, and ML-DSA keys at the `SOFTWARE` protection level, the only level Cloud KMS lists for those algorithms.
+- The [Cloud KMS post-quantum software key exception](../fast/assets/org-policy-packs/README.md#cloud-kms-post-quantum-software-key-exception) in the `compute-data-managed` policy pack allows `is:SOFTWARE` beside `is:HSM` only in a project tagged `pqc-kms/software-keys`.
+- [Load balancer TLS](#load-balancer-tls) covers the `post_quantum_key_exchange` setting on SSL policies and the test that guards it.
+- The [post-quantum envelope encryption blueprint](../blueprints/stand-alone/pqc-kem-envelope/README.md) deploys a key encapsulation key, `ML_KEM_1024` by default, and private buckets for client-side envelope encryption.
 
 ### Cloud Storage
 

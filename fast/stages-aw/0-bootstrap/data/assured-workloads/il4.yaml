@@ -17,7 +17,10 @@
 # Workloads on IL4 enclave folders that overlap Stage 0 policies.
 # Cloud OS Login is not supported in IL4 (compute_policy.yaml omits
 # compute.requireOsLogin for IL4/IL5).
+# Assured Workloads also sets cloudkms.allowedProtectionLevels on IL4 folders
+# (https://docs.cloud.google.com/assured-workloads/docs/data-boundaries/il4#kms).
 managed_policies:
+  - cloudkms.allowedProtectionLevels
   - compute.disableGlobalCloudArmorPolicy
   - compute.disableGlobalLoadBalancing
   - gcp.resourceLocations
