@@ -1,0 +1,178 @@
+# Copyright 2026 Google LLC
+#
+# Licensed under the Apache License, Version 2.0 (the "License");
+# you may not use this file except in compliance with the License.
+# You may obtain a copy of the License at
+#
+#     http://www.apache.org/licenses/LICENSE-2.0
+#
+# Unless required by applicable law or agreed to in writing, software
+# distributed under the License is distributed on an "AS IS" BASIS,
+# WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+# See the License for the specific language governing permissions and
+# limitations under the License.
+
+name: Stage E2E PR Plan
+
+on:
+  pull_request:
+    branches:
+      - main
+    paths:
+      - "fast/stages-aw/**"
+      - "modules/**"
+      - "!**/*.md"
+  workflow_dispatch:
+    inputs:
+      regime:
+        description: "Compliance regime to validate against"
+        required: true
+        default: "all"
+        type: choice
+        options:
+          - fedramp-moderate
+          - fedramp-high
+          - il5
+          - all
+      ref:
+        description: "Git ref (branch, tag, or commit SHA) to validate"
+        required: true
+        default: "main"
+        type: string
+
+permissions: {}
+
+concurrency:
+  group: e2e-pr-${{ github.event.pull_request.number || github.run_id }}
+  cancel-in-progress: true
+
+jobs:
+  targets:
+    name: Select Regimes
+    if: >-
+      github.repository == 'google/stellar-engine' &&
+      (github.event_name == 'workflow_dispatch' ||
+       github.event.pull_request.head.repo.full_name == github.repository)
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions:
+      contents: read
+      pull-requests: read
+    outputs:
+      regimes: ${{ steps.select.outputs.regimes }}
+      ref: ${{ steps.select.outputs.ref }}
+    steps:
+      - id: select
+        name: Determine target regimes and ref
+        env:
+          EVENT_NAME: ${{ github.event_name }}
+          INPUT_REGIME: ${{ inputs.regime }}
+          INPUT_REF: ${{ inputs.ref }}
+          PR_NUMBER: ${{ github.event.pull_request.number }}
+          PR_HEAD_SHA: ${{ github.event.pull_request.head.sha }}
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          set -euo pipefail
+          if [[ "${EVENT_NAME}" == "workflow_dispatch" ]]; then
+            if [[ ! "${INPUT_REF}" =~ ^[A-Za-z0-9._/-]+$ || "${INPUT_REF}" == *..* ]]; then
+              echo "::error::Invalid ref: ${INPUT_REF}"
+              exit 1
+            fi
+            if [[ "${INPUT_REGIME}" != "all" ]]; then
+              echo "regimes=[\"${INPUT_REGIME}\"]" >> "${GITHUB_OUTPUT}"
+            else
+              echo 'regimes=["fedramp-moderate","fedramp-high","il5"]' >> "${GITHUB_OUTPUT}"
+            fi
+            RESOLVED_SHA=$(gh api "repos/${GITHUB_REPOSITORY}/commits/${INPUT_REF}" --jq '.sha')
+            if [[ ! "${RESOLVED_SHA}" =~ ^[0-9a-f]{40}$ ]]; then
+              echo "::error::Failed to resolve ref '${INPUT_REF}' to a 40-char commit SHA."
+              exit 1
+            fi
+            echo "ref=${RESOLVED_SHA}" >> "${GITHUB_OUTPUT}"
+            exit 0
+          fi
+
+          echo "ref=${PR_HEAD_SHA}" >> "${GITHUB_OUTPUT}"
+
+          CHANGED=$(gh api --paginate "repos/${GITHUB_REPOSITORY}/pulls/${PR_NUMBER}/files" \
+            --jq '.[].filename' | grep -v '\.md$' || true)
+
+          if [[ -n "${CHANGED}" ]] && ! echo "${CHANGED}" | grep -qv '^fast/stages-aw/2-networking-b-il5-ngfw/'; then
+            echo 'regimes=["il5"]' >> "${GITHUB_OUTPUT}"
+          elif [[ -n "${CHANGED}" ]] && ! echo "${CHANGED}" | grep -qv '^fast/stages-aw/2-networking-a-fedramp/'; then
+            echo 'regimes=["fedramp-moderate","fedramp-high"]' >> "${GITHUB_OUTPUT}"
+          else
+            echo 'regimes=["fedramp-moderate","fedramp-high","il5"]' >> "${GITHUB_OUTPUT}"
+          fi
+
+  e2e:
+    name: Plan (${{ matrix.regime }})
+    if: >-
+      github.repository == 'google/stellar-engine' &&
+      (github.event_name == 'workflow_dispatch' ||
+       github.event.pull_request.head.repo.full_name == github.repository)
+    needs: targets
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    environment: multiorg-cicd
+    strategy:
+      fail-fast: false
+      matrix:
+        regime: ${{ fromJSON(needs.targets.outputs.regimes) }}
+    permissions:
+      contents: read
+      id-token: write
+    steps:
+      - name: Authenticate to GCP via WIF
+        uses: google-github-actions/auth@7c6bc770dae815cd3e89ee6cdf493a5fab2cc093 # v3.0.0
+        with:
+          workload_identity_provider: ${{ secrets.WIF_PROVIDER }}
+          service_account: ${{ secrets.WIF_SERVICE_ACCOUNT }}
+
+      - name: Set up Cloud SDK
+        uses: google-github-actions/setup-gcloud@aa5489c8933f4cc7a4f7d45035b3b1440c9c10db # v3.0.1
+
+      - name: Trigger Cloud Build & Monitor Status
+        env:
+          REGIME: ${{ matrix.regime }}
+          TARGET_REF: ${{ needs.targets.outputs.ref }}
+          RUN_ID: ${{ github.run_id }}-${{ github.run_attempt }}
+          GCP_PROJECT_ID: ${{ secrets.GCP_PROJECT_ID }}
+        run: |
+          set -euo pipefail
+          gcloud pubsub topics publish "e2e-pr-${REGIME}" \
+            --quiet \
+            --project="${GCP_PROJECT_ID}" \
+            --attribute="sha=${TARGET_REF},run_id=${RUN_ID}"
+
+          echo "Published trigger message to e2e-pr-${REGIME} (sha=${TARGET_REF}, run_id=${RUN_ID}); waiting for Cloud Build..."
+          BUILD_ID=""
+          for _ in $(seq 1 18); do
+            BUILD_ID=$(gcloud builds list \
+              --quiet \
+              --project="${GCP_PROJECT_ID}" \
+              --filter="tags='e2e-pr-${REGIME}' AND tags='gh-run-${RUN_ID}'" \
+              --limit=1 \
+              --format="value(id)")
+            if [[ -n "${BUILD_ID}" ]]; then
+              break
+            fi
+            sleep 5
+          done
+
+          if [[ -z "${BUILD_ID}" ]]; then
+            echo "::error::Timed out waiting for Cloud Build trigger e2e-pr-${REGIME} (gh-run-${RUN_ID}) to start."
+            exit 1
+          fi
+
+          echo "Triggered Cloud Build ${BUILD_ID} (${REGIME} @ ${TARGET_REF})"
+          while true; do
+            STATUS=$(gcloud builds describe "${BUILD_ID}" --quiet --project="${GCP_PROJECT_ID}" --format="value(status)" 2>/dev/null || echo "UNKNOWN")
+            echo "Cloud Build ${BUILD_ID} (${REGIME}) status: ${STATUS}"
+            if [[ "${STATUS}" == "SUCCESS" ]]; then
+              exit 0
+            elif [[ "${STATUS}" =~ ^(FAILURE|INTERNAL_ERROR|TIMEOUT|CANCELLED|EXPIRED)$ ]]; then
+              exit 1
+            fi
+            sleep 15
+          done
