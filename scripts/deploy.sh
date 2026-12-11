@@ -347,40 +347,26 @@ run_targeted_enclave_folder_apply() {
   fi
 }
 
-############ Prerequisites ############
-log_info "Welcome to the Stellar Engine automated deployment!"
-log_info "This is designed for the initial deployment."
-log_warn "For a redeployment, please make sure you change the prefix and run the destroy.sh script prior to redeployment."
-echo
-log_info "Prerequisites:"
-echo "• Large enough quota for your billing projects: https://support.google.com/code/contact/billing_quota_increase"
-echo "• Super Admin privileges - if not, please contact your organization administrator."
- 
-echo -e "\n#######################################################"
-echo "#######################################################"
-echo "#######################################################"
-
-if promptUser "Continue with prerequisites setup?"; then
-  # Source config.env early to get the correct PREFIX for deployment file checks
-  if [[ -f "$SCRIPT_DIR"/config.env ]]; then
-    # shellcheck source=experimental/config.env.sample
-    source "$SCRIPT_DIR"/config.env || true
-  fi
-
-  # Check for old deployment files across ALL stages (anything that's not the current PREFIX)
-  current_prefix="${PREFIX:-unknown}"
-  log_info "Checking for old deployment files (not matching current prefix: '$current_prefix')..."
-  old_files_found=false
-  stages_with_old_files=()
-  old_prefixes_found=()
+# Detect and optionally clean up deployment files across all stages that belong
+# to a different prefix or bootstrap env (<prefix>-<env>).
+cleanup_old_deployment_files() {
+  local current_prefix="${PREFIX:-unknown}"
+  local current_bootstrap_prefix="${BOOTSTRAP_PREFIX:-${current_prefix}-prod}"
+  log_info "Checking for old deployment files (not matching current bootstrap prefix: '$current_bootstrap_prefix')..."
+  local old_files_found=false
+  local stages_with_old_files=()
+  local old_prefixes_found=()
+  local stage_dir="" stage_name=""
+  local old_prefix_patterns="" backup_prefix_patterns="" json_prefix_patterns=""
+  local prefix="" file="" old_bootstrap_prefix="" old_prefix="" file_prefix="" cache_file=""
 
   for stage_dir in "${SCRIPT_DIR}"/../fast/stages-aw/*/; do
     if [[ -d "$stage_dir" ]]; then
       stage_name=$(basename "$stage_dir")
 
-      # Look for any terraform/json files with project references that don't match current prefix
-      old_prefix_patterns=$(grep -ho '[a-z0-9]\+-prod-iac-core-[0-9]' "$stage_dir"/*.tf* "$stage_dir"/*.json 2>/dev/null | cut -d'-' -f1 | sort -u | grep -v "^${current_prefix}$" || true)
-      backup_prefix_patterns=$(find "$stage_dir" -name "*.backup" -exec grep -ho '[a-z0-9]\+-prod-iac-core-[0-9]' {} \; 2>/dev/null | cut -d'-' -f1 | sort -u | grep -v "^${current_prefix}$" || true)
+      # Look for any terraform/json files with project references that don't match current bootstrap prefix
+      old_prefix_patterns=$(grep -ho '[a-z0-9]\+-[a-z0-9-]\+-iac-core-[0-9]' "$stage_dir"/*.tf* "$stage_dir"/*.json 2>/dev/null | sed 's/-iac-core-[0-9]$//' | sort -u | grep -v "^${current_bootstrap_prefix}$" || true)
+      backup_prefix_patterns=$(find "$stage_dir" -name "*.backup" -exec grep -ho '[a-z0-9]\+-[a-z0-9-]\+-iac-core-[0-9]' {} \; 2>/dev/null | sed 's/-iac-core-[0-9]$//' | sort -u | grep -v "^${current_bootstrap_prefix}$" || true)
 
       # ALSO check for "prefix": "xyz" in json files (specifically for 0-globals.auto.tfvars.json)
       json_prefix_patterns=$(grep -o '"prefix"[[:space:]]*:[[:space:]]*"[^"]*"' "$stage_dir"/*.json 2>/dev/null | cut -d'"' -f4 | sort -u | grep -v "^${current_prefix}$" || true)
@@ -401,9 +387,9 @@ if promptUser "Continue with prerequisites setup?"; then
 
   if [[ "$old_files_found" == "true" ]]; then
     log_warn "Found old deployment files with prefixes: ${old_prefixes_found[*]} in stages: ${stages_with_old_files[*]}"
-    log_info "These files will cause conflicts with the current '${current_prefix}' deployment"
-    if handle_prompt_if "Would you like to clean up ALL old deployment files (keeping only '${current_prefix}') across all stages?"; then
-      log_info "Cleaning up old deployment files (preserving '${current_prefix}' files)..."
+    log_info "These files will cause conflicts with the current '${current_bootstrap_prefix}' deployment"
+    if handle_prompt_if "Would you like to clean up ALL old deployment files (keeping only '${current_bootstrap_prefix}') across all stages?"; then
+      log_info "Cleaning up old deployment files (preserving '${current_bootstrap_prefix}' files)..."
 
       for stage_dir in "${SCRIPT_DIR}"/../fast/stages-aw/*/; do
         if [[ -d "$stage_dir" ]]; then
@@ -413,54 +399,60 @@ if promptUser "Continue with prerequisites setup?"; then
           cd "$stage_dir" || continue
 
           # Smart handling of terraform files with old prefix references
-          find . -name "*.tf" -exec grep -l '[a-z0-9]\+-prod-iac-core-[0-9]' {} \; 2>/dev/null | while read -r file; do
-            if ! grep -q "${current_prefix}-prod-iac-core" "$file" 2>/dev/null; then
-              old_prefix=$(grep -o '[a-z0-9]\+-prod-iac-core-[0-9]' "$file" | head -1 | cut -d'-' -f1)
+          find . -not -path './.terraform/*' -name "*.tf" -exec grep -l '[a-z0-9]\+-[a-z0-9-]\+-iac-core-[0-9]' {} \; 2>/dev/null | while read -r file; do
+            if ! grep -q "${current_bootstrap_prefix}-iac-core" "$file" 2>/dev/null; then
+              old_bootstrap_prefix=$(grep -o '[a-z0-9]\+-[a-z0-9-]\+-iac-core-[0-9]' "$file" | head -1 | sed 's/-iac-core-[0-9]$//')
+              old_prefix="${old_bootstrap_prefix%%-*}"
 
               # Check if this is a provider file (script-generated, can be updated)
               if [[ "$file" == *"providers.tf" ]]; then
-                log_info "  Updating provider file: $file ($old_prefix -> $current_prefix)"
-                # Update all references to use current prefix
-                sed -i.bak "s/${old_prefix}-prod-iac-core/${current_prefix}-prod-iac-core/g" "$file" 2>/dev/null || true
-                sed -i.bak "s/${old_prefix}-prod-bootstrap/${current_prefix}-prod-bootstrap/g" "$file" 2>/dev/null || true
-                sed -i.bak "s/${old_prefix}-prod-resman/${current_prefix}-prod-resman/g" "$file" 2>/dev/null || true
+                log_info "  Updating provider file: $file ($old_bootstrap_prefix -> $current_bootstrap_prefix)"
+                # Update all references to use current bootstrap prefix / prefix
+                sed -i.bak "s/${old_bootstrap_prefix}-iac-core/${current_bootstrap_prefix}-iac-core/g" "$file" 2>/dev/null || true
+                sed -i.bak "s/${old_bootstrap_prefix}-bootstrap/${current_bootstrap_prefix}-bootstrap/g" "$file" 2>/dev/null || true
+                sed -i.bak "s/${old_bootstrap_prefix}-resman/${current_bootstrap_prefix}-resman/g" "$file" 2>/dev/null || true
                 sed -i.bak "s/${old_prefix}-security/${current_prefix}-security/g" "$file" 2>/dev/null || true
                 rm -f "${file}.bak" 2>/dev/null || true
               else
                 # Other .tf files - backup them as they might contain custom config
-                log_info "  Backing up custom terraform file: $file (contains $old_prefix references)"
-                mv "$file" "${file}.${old_prefix}.backup.$(date +%s)" 2>/dev/null || true
+                log_info "  Backing up custom terraform file: $file (contains $old_bootstrap_prefix references)"
+                mv "$file" "${file}.${old_bootstrap_prefix}.backup.$(date +%s)" 2>/dev/null || true
               fi
             fi
           done
 
           # Remove old tfvars files (these will be regenerated by the script)
-          find . -name "*.json" -exec grep -lE '[a-z0-9]+-prod-iac-core-[0-9]|"prefix"[[:space:]]*:[[:space:]]*"[^"]*"' {} \; 2>/dev/null | while read -r file; do
+          find . -not -path './.terraform/*' -name "*.json" -exec grep -lE '[a-z0-9]+-[a-z0-9-]+-iac-core-[0-9]|"prefix"[[:space:]]*:[[:space:]]*"[^"]*"' {} \; 2>/dev/null | while read -r file; do
             # Check for project ID mismatch
-            if ! grep -q "${current_prefix}-prod-iac-core" "$file" 2>/dev/null; then
-               # Check if it has a prefix key that mismatches
-               file_prefix=$(grep -o '"prefix"[[:space:]]*:[[:space:]]*"[^"]*"' "$file" 2>/dev/null | head -1 | cut -d'"' -f4)
-               
-               # If it has a prefix key AND it doesn't match current prefix, OR if it has old project ID references
-               if [[ -n "$file_prefix" && "$file_prefix" != "$current_prefix" ]] || grep -q '[a-z0-9]\+-prod-iac-core-[0-9]' "$file"; then
-                  log_info "  Removing old tfvars: $file (conflicting prefix/project references)"
-                  rm -f "$file" 2>/dev/null || true
-               fi
+            if ! grep -q "${current_bootstrap_prefix}-iac-core" "$file" 2>/dev/null; then
+              # Check if it has a prefix key that mismatches
+              file_prefix=$(grep -o '"prefix"[[:space:]]*:[[:space:]]*"[^"]*"' "$file" 2>/dev/null | head -1 | cut -d'"' -f4)
+
+              # If it has a prefix key AND it doesn't match current prefix, OR if it has old project ID references
+              if [[ -n "$file_prefix" && "$file_prefix" != "$current_prefix" ]] || grep -q '[a-z0-9]\+-[a-z0-9-]\+-iac-core-[0-9]' "$file"; then
+                log_info "  Removing old tfvars: $file (conflicting prefix/project references)"
+                rm -f "$file" 2>/dev/null || true
+              fi
             fi
           done
 
           # Clean old terraform state backups with old prefix references
-          find . -name "*.backup" -exec grep -l '[a-z0-9]\+-prod-iac-core-[0-9]' {} \; 2>/dev/null | while read -r file; do
-            if ! grep -q "${current_prefix}-prod-iac-core" "$file" 2>/dev/null; then
-              old_prefix=$(grep -o '[a-z0-9]\+-prod-iac-core-[0-9]' "$file" | head -1 | cut -d'-' -f1)
-              log_info "  Removing old state backup: $file (contains $old_prefix references)"
+          find . -not -path './.terraform/*' -name "*.backup" -exec grep -l '[a-z0-9]\+-[a-z0-9-]\+-iac-core-[0-9]' {} \; 2>/dev/null | while read -r file; do
+            if ! grep -q "${current_bootstrap_prefix}-iac-core" "$file" 2>/dev/null; then
+              old_bootstrap_prefix=$(grep -o '[a-z0-9]\+-[a-z0-9-]\+-iac-core-[0-9]' "$file" | head -1 | sed 's/-iac-core-[0-9]$//')
+              log_info "  Removing old state backup: $file (contains $old_bootstrap_prefix references)"
               rm -f "$file" 2>/dev/null || true
             fi
           done
 
           # Clean terraform cache/providers cache that might have old references
           if [[ -d ".terraform" ]]; then
-            if find .terraform -type f -exec grep -l '[a-z0-9]\+-prod-iac-core-[0-9]' {} \; 2>/dev/null | grep -v "${current_prefix}-prod-iac-core" | grep -q .; then
+            if find .terraform -type f -exec grep -l '[a-z0-9]\+-[a-z0-9-]\+-iac-core-[0-9]' {} \; 2>/dev/null | while read -r cache_file; do
+              if ! grep -q "${current_bootstrap_prefix}-iac-core" "$cache_file" 2>/dev/null; then
+                echo "$cache_file"
+                break
+              fi
+            done | grep -q .; then
               log_info "  Cleaning .terraform cache in $stage_name (contains old prefix references)"
               rm -rf .terraform .terraform.lock.hcl 2>/dev/null || true
             fi
@@ -469,14 +461,37 @@ if promptUser "Continue with prerequisites setup?"; then
       done
 
       cd "${SCRIPT_DIR}" || exit
-      log_info "Old deployment files cleanup completed (preserved '${current_prefix}' files)"
+      log_info "Old deployment files cleanup completed (preserved '${current_bootstrap_prefix}' files)"
     else
       log_warn "Skipping cleanup of old deployment files - proceeding with mixed prefixes"
       log_warn "Note: This may cause conflicts during deployment"
     fi
   else
-    log_info "No conflicting deployment files found - all files match current prefix '${current_prefix}'"
+    log_info "No conflicting deployment files found - all files match current bootstrap prefix '${current_bootstrap_prefix}'"
   fi
+}
+
+############ Prerequisites ############
+log_info "Welcome to the Stellar Engine automated deployment!"
+log_info "This is designed for the initial deployment."
+log_warn "For a redeployment, please make sure you change the prefix and run the destroy.sh script prior to redeployment."
+echo
+log_info "Prerequisites:"
+echo "• Large enough quota for your billing projects: https://support.google.com/code/contact/billing_quota_increase"
+echo "• Super Admin privileges - if not, please contact your organization administrator."
+ 
+echo -e "\n#######################################################"
+echo "#######################################################"
+echo "#######################################################"
+
+if promptUser "Continue with prerequisites setup?"; then
+  # Source config.env early to get the correct PREFIX for deployment file checks
+  if [[ -f "$SCRIPT_DIR"/config.env ]]; then
+    # shellcheck source=experimental/config.env.sample
+    source "$SCRIPT_DIR"/config.env || true
+  fi
+  load_bootstrap_enclave_settings "${SCRIPT_DIR}/../fast/stages-aw/0-bootstrap"
+  cleanup_old_deployment_files
 
   # Authentication
   handle_prompt 'Would you like to (re)authenticate with Google Cloud?' "gcloud auth login" "gcloud auth application-default login" || true

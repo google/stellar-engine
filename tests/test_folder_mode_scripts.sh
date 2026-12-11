@@ -214,7 +214,7 @@ assert_equals "derives env and org flags from 0-bootstrap.auto.tfvars.json" \
 # ---------------------------------------------------------------------------
 DEPLOY_FUNCS="${TMP_TEST_DIR}/deploy_funcs.sh"
 sed -n \
-  '/^cleanup_existing_org_bootstrap_resources() {$/,/^}$/p;/^import_existing_org_bootstrap_resources() {$/,/^}$/p;/^run_targeted_enclave_folder_apply() {$/,/^}$/p' \
+  '/^cleanup_existing_org_bootstrap_resources() {$/,/^}$/p;/^import_existing_org_bootstrap_resources() {$/,/^}$/p;/^run_targeted_enclave_folder_apply() {$/,/^}$/p;/^cleanup_old_deployment_files() {$/,/^}$/p' \
   "$DEPLOY_SH" > "$DEPLOY_FUNCS"
 
 DEPLOY_LOG="${TMP_TEST_DIR}/deploy_calls.log"
@@ -267,6 +267,102 @@ assert_not_contains "deploy.sh partial mode skips org logging sinks when disable
 assert_contains "deploy.sh runs targeted AW apply when existing_folder_id is empty" \
   "terraform_safe apply -auto-approve -target=google_assured_workloads_workload.primary" \
   "$DEPLOY_PARTIAL_CALLS"
+
+# cleanup_old_deployment_files handles non-prod <prefix>-<env> across all stages
+CLEANUP_REPO="${TMP_TEST_DIR}/cleanup_repo"
+mkdir -p "${CLEANUP_REPO}/scripts" \
+  "${CLEANUP_REPO}/fast/stages-aw/0-bootstrap/.terraform" \
+  "${CLEANUP_REPO}/fast/stages-aw/1-resman"
+
+cat > "${CLEANUP_REPO}/fast/stages-aw/0-bootstrap/0-bootstrap-providers.tf" << 'EOF'
+terraform {
+  backend "gcs" {
+    bucket                      = "oldencl-dev-iac-core-bootstrap-0"
+    impersonate_service_account = "oldencl-dev-bootstrap-0@oldencl-dev-iac-core-0.iam.gserviceaccount.com"
+  }
+}
+provider "google" {
+  alias   = "billing"
+  project = "oldencl-dev-iac-core-0"
+}
+# oldencl-dev-resman-0 and oldencl-security-0
+EOF
+
+cat > "${CLEANUP_REPO}/fast/stages-aw/0-bootstrap/0-bootstrap.auto.tfvars.json" << 'EOF'
+{
+  "automation": {
+    "project_id": "oldencl-dev-iac-core-0"
+  }
+}
+EOF
+
+cat > "${CLEANUP_REPO}/fast/stages-aw/0-bootstrap/terraform.tfstate.backup" << 'EOF'
+{"project_id": "oldencl-dev-iac-core-0"}
+EOF
+
+cat > "${CLEANUP_REPO}/fast/stages-aw/0-bootstrap/.terraform/terraform.tfstate" << 'EOF'
+{"backend": {"type": "gcs", "config": {"bucket": "oldencl-dev-iac-core-0"}}}
+EOF
+
+cat > "${CLEANUP_REPO}/fast/stages-aw/1-resman/0-globals.auto.tfvars.json" << 'EOF'
+{"prefix": "newencl"}
+EOF
+
+cat > "${CLEANUP_REPO}/fast/stages-aw/1-resman/0-bootstrap.auto.tfvars.json" << 'EOF'
+{"automation": {"project_id": "newencl-stage-iac-core-0"}}
+EOF
+
+CLEANUP_LOG="${TMP_TEST_DIR}/cleanup_calls.log"
+: > "$CLEANUP_LOG"
+TEST_LOG="$CLEANUP_LOG" bash -c '
+  source "$1"
+  source "$2"
+  SCRIPT_DIR="$3"
+  PREFIX="newencl"
+  BOOTSTRAP_PREFIX="newencl-stage"
+  handle_prompt_if() { echo "prompt $*" >> "$TEST_LOG"; return 0; }
+  cleanup_old_deployment_files >/dev/null 2>&1
+' _ "$COMMON_FUNCTIONS" "$DEPLOY_FUNCS" "${CLEANUP_REPO}/scripts"
+
+UPDATED_PROVIDERS=$(cat "${CLEANUP_REPO}/fast/stages-aw/0-bootstrap/0-bootstrap-providers.tf")
+assert_contains "cleanup_old_deployment_files rewrites non-prod iac-core bucket and project" \
+  "newencl-stage-iac-core-bootstrap-0" "$UPDATED_PROVIDERS"
+assert_contains "cleanup_old_deployment_files rewrites non-prod bootstrap SA" \
+  "newencl-stage-bootstrap-0@newencl-stage-iac-core-0.iam.gserviceaccount.com" "$UPDATED_PROVIDERS"
+assert_contains "cleanup_old_deployment_files rewrites non-prod resman and security refs" \
+  "newencl-stage-resman-0 and newencl-security-0" "$UPDATED_PROVIDERS"
+assert_not_contains "cleanup_old_deployment_files leaves zero oldencl-dev refs in providers.tf" \
+  "oldencl-dev" "$UPDATED_PROVIDERS"
+assert_equals "cleanup_old_deployment_files removes old non-prod auto.tfvars.json" \
+  "missing" "$([[ -f "${CLEANUP_REPO}/fast/stages-aw/0-bootstrap/0-bootstrap.auto.tfvars.json" ]] && echo present || echo missing)"
+assert_equals "cleanup_old_deployment_files removes old non-prod state backup" \
+  "missing" "$([[ -f "${CLEANUP_REPO}/fast/stages-aw/0-bootstrap/terraform.tfstate.backup" ]] && echo present || echo missing)"
+assert_equals "cleanup_old_deployment_files removes stale .terraform cache" \
+  "missing" "$([[ -d "${CLEANUP_REPO}/fast/stages-aw/0-bootstrap/.terraform" ]] && echo present || echo missing)"
+assert_equals "cleanup_old_deployment_files preserves matching non-prod auto.tfvars.json" \
+  "present" "$([[ -f "${CLEANUP_REPO}/fast/stages-aw/1-resman/0-bootstrap.auto.tfvars.json" ]] && echo present || echo missing)"
+assert_equals "cleanup_old_deployment_files preserves matching 0-globals.auto.tfvars.json" \
+  "present" "$([[ -f "${CLEANUP_REPO}/fast/stages-aw/1-resman/0-globals.auto.tfvars.json" ]] && echo present || echo missing)"
+
+# Second pass with only matching newencl-stage files should not prompt for cleanup
+mkdir -p "${CLEANUP_REPO}/fast/stages-aw/0-bootstrap/.terraform"
+cat > "${CLEANUP_REPO}/fast/stages-aw/0-bootstrap/.terraform/terraform.tfstate" << 'EOF'
+{"backend": {"type": "gcs", "config": {"bucket": "newencl-stage-iac-core-0"}}}
+EOF
+: > "$CLEANUP_LOG"
+TEST_LOG="$CLEANUP_LOG" bash -c '
+  source "$1"
+  source "$2"
+  SCRIPT_DIR="$3"
+  PREFIX="newencl"
+  BOOTSTRAP_PREFIX="newencl-stage"
+  handle_prompt_if() { echo "prompt $*" >> "$TEST_LOG"; return 0; }
+  cleanup_old_deployment_files >/dev/null 2>&1
+' _ "$COMMON_FUNCTIONS" "$DEPLOY_FUNCS" "${CLEANUP_REPO}/scripts"
+assert_equals "cleanup_old_deployment_files does not flag matching non-prod deployment files" \
+  "" "$(cat "$CLEANUP_LOG")"
+assert_equals "cleanup_old_deployment_files preserves matching non-prod .terraform cache" \
+  "present" "$([[ -d "${CLEANUP_REPO}/fast/stages-aw/0-bootstrap/.terraform" ]] && echo present || echo missing)"
 
 # ---------------------------------------------------------------------------
 # 3. destroy.sh helper guards (custom constraints, setIAM, Stage 0 retry, AW)
@@ -358,6 +454,58 @@ assert_contains "destroy.sh folder mode checks folder IAM policy" \
   "gcloud resource-manager folders get-iam-policy 555666777" "$DESTROY_IAM_CALLS"
 assert_not_contains "destroy.sh folder mode makes zero organization IAM calls" \
   "gcloud organizations" "$DESTROY_IAM_CALLS"
+
+# restore_destroy_iam_permissions fails fast without sleeping when setIAM.sh fails
+FAIL_MOCK_REPO="${TMP_TEST_DIR}/fail_mock_repo"
+mkdir -p "${FAIL_MOCK_REPO}/scripts" "${FAIL_MOCK_REPO}/fast/stages-aw/0-bootstrap"
+cat > "${FAIL_MOCK_REPO}/fast/stages-aw/0-bootstrap/setIAM.sh" << 'EOF'
+#!/bin/bash
+echo "setIAM.sh $*" >> "$TEST_LOG"
+echo "ERROR: permission denied"
+exit 1
+EOF
+chmod +x "${FAIL_MOCK_REPO}/fast/stages-aw/0-bootstrap/setIAM.sh"
+
+: > "$DESTROY_LOG"
+ORG_FAIL_STATUS=0
+ORG_FAIL_OUT=$(TEST_LOG="$DESTROY_LOG" bash -c '
+  source "$1"
+  source "$2"
+  SCRIPT_DIR="$3"
+  ORGANIZATION_ID="123456789012"
+  DEPLOYER_EMAIL_ADDRESS="admin@example.com"
+  DEPLOY_ORG_IAM="true"
+  sleep() { echo "sleep $*" >> "$TEST_LOG"; }
+  gcloud() { echo "gcloud $*" >> "$TEST_LOG"; }
+  restore_destroy_iam_permissions
+' _ "$COMMON_FUNCTIONS" "$DESTROY_FUNCS" "${FAIL_MOCK_REPO}/scripts" 2>&1) || ORG_FAIL_STATUS=$?
+assert_equals "restore_destroy_iam_permissions org branch exits non-zero when setIAM.sh fails" \
+  "1" "$ORG_FAIL_STATUS"
+assert_not_contains "restore_destroy_iam_permissions org branch does not sleep on setIAM.sh failure" \
+  "sleep" "$(cat "$DESTROY_LOG")"
+assert_not_contains "restore_destroy_iam_permissions org branch does not log success on failure" \
+  "updated successfully" "$ORG_FAIL_OUT"
+
+: > "$DESTROY_LOG"
+FOLDER_FAIL_STATUS=0
+FOLDER_FAIL_OUT=$(TEST_LOG="$DESTROY_LOG" bash -c '
+  source "$1"
+  source "$2"
+  SCRIPT_DIR="$3"
+  ORGANIZATION_ID="123456789012"
+  DEPLOYER_EMAIL_ADDRESS="enclave-admin@example.com"
+  DEPLOY_ORG_IAM="false"
+  TARGET_ENCLAVE_FOLDER_ID="folders/555666777"
+  sleep() { echo "sleep $*" >> "$TEST_LOG"; }
+  gcloud() { echo "gcloud $*" >> "$TEST_LOG"; }
+  restore_destroy_iam_permissions
+' _ "$COMMON_FUNCTIONS" "$DESTROY_FUNCS" "${FAIL_MOCK_REPO}/scripts" 2>&1) || FOLDER_FAIL_STATUS=$?
+assert_equals "restore_destroy_iam_permissions folder branch exits non-zero when setIAM.sh fails" \
+  "1" "$FOLDER_FAIL_STATUS"
+assert_not_contains "restore_destroy_iam_permissions folder branch does not sleep on setIAM.sh failure" \
+  "sleep" "$(cat "$DESTROY_LOG")"
+assert_not_contains "restore_destroy_iam_permissions folder branch does not log success on failure" \
+  "updated successfully" "$FOLDER_FAIL_OUT"
 
 # Stage 0 retry block routes through restore_destroy_iam_permissions instead of
 # calling setIAM.sh directly at organization scope.

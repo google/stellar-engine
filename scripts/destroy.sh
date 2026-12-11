@@ -902,7 +902,11 @@ restore_destroy_iam_permissions() {
 
   if [[ "${DEPLOY_ORG_IAM:-true}" == "true" ]]; then
     log_info "Restoring IAM permissions for destroy operations..."
-    iam_output=$("$setiam_script" "${DEPLOYER_EMAIL_ADDRESS}" "${ORGANIZATION_ID}" 2>&1)
+    if ! iam_output=$("$setiam_script" "${DEPLOYER_EMAIL_ADDRESS}" "${ORGANIZATION_ID}" 2>&1); then
+      echo "$iam_output"
+      log_error "Failed to restore IAM permissions via setIAM.sh"
+      exit 1
+    fi
     echo "$iam_output"
 
     if echo "$iam_output" | grep -q "No new roles to add"; then
@@ -932,7 +936,11 @@ restore_destroy_iam_permissions() {
   elif [[ -n "${TARGET_ENCLAVE_FOLDER_ID:-}" ]]; then
     local target_folder_num="${TARGET_ENCLAVE_FOLDER_ID#folders/}"
     log_info "Restoring folder-scoped IAM permissions on ${TARGET_ENCLAVE_FOLDER_ID} for destroy operations..."
-    iam_output=$("$setiam_script" --folder "${TARGET_ENCLAVE_FOLDER_ID}" "${DEPLOYER_EMAIL_ADDRESS}" 2>&1)
+    if ! iam_output=$("$setiam_script" --folder "${TARGET_ENCLAVE_FOLDER_ID}" "${DEPLOYER_EMAIL_ADDRESS}" 2>&1); then
+      echo "$iam_output"
+      log_error "Failed to restore folder-scoped IAM permissions via setIAM.sh"
+      exit 1
+    fi
     echo "$iam_output"
 
     if echo "$iam_output" | grep -q "No new roles to add"; then
