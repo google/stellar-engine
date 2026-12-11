@@ -71,6 +71,11 @@ if [[ "${1:-}" == "organizations" && "${2:-}" == "get-iam-policy" ]]; then
 elif [[ "${1:-}" == "organizations" && "${2:-}" == "set-iam-policy" ]]; then
   cat /dev/stdin > "$POLICY_OUT"
   cat "$POLICY_OUT"
+elif [[ "${1:-}" == "resource-manager" && "${2:-}" == "folders" && "${3:-}" == "get-iam-policy" ]]; then
+  cat "$POLICY_IN"
+elif [[ "${1:-}" == "resource-manager" && "${2:-}" == "folders" && "${3:-}" == "set-iam-policy" ]]; then
+  cat /dev/stdin > "$POLICY_OUT"
+  cat "$POLICY_OUT"
 else
   echo "Unexpected gcloud invocation: $*" >&2
   exit 1
@@ -200,6 +205,59 @@ assert_contains "idempotent run reports no new roles" \
   "No new roles to add" "$SETIAM_OUTPUT"
 assert_equals "idempotent run skips set-iam-policy" \
   "organizations get-iam-policy 123456789012 --format=json" "$SETIAM_CALLS"
+
+# 6. Folder mode rejects invalid folder IDs and malformed flags before calling gcloud.
+echo '{"bindings": []}' > "$POLICY_IN"
+for bad_folder in "not-a-folder" "folders/abc" "organizations/123456789012" "123;id"; do
+  run_setiam --folder "$bad_folder" "admin@example.com"
+  assert_equals "folder mode rejects invalid folder ID: ${bad_folder}" "1" "$SETIAM_STATUS"
+  assert_equals "folder mode makes zero gcloud calls for bad folder ID" "" "$SETIAM_CALLS"
+done
+
+run_setiam --unknown "123456789012" "admin@example.com"
+assert_equals "rejects unsupported flag" "1" "$SETIAM_STATUS"
+assert_equals "makes zero gcloud calls for unsupported flag" "" "$SETIAM_CALLS"
+
+# 7. Folder mode binds only folder-valid roles (excluding org-only roles) plus
+# roles/resourcemanager.folderAdmin on the target folder.
+echo '{"etag": "BwFolderEtag==", "version": 3, "bindings": []}' > "$POLICY_IN"
+run_setiam --folder "folders/999888777" "enclave-admin@example.com"
+assert_equals "folder mode with folders/ prefix exits 0" "0" "$SETIAM_STATUS"
+assert_contains "folder mode queries folder IAM policy" \
+  "resource-manager folders get-iam-policy 999888777 --format=json" "$SETIAM_CALLS"
+assert_contains "folder mode sets folder IAM policy" \
+  "resource-manager folders set-iam-policy 999888777 /dev/stdin --format=json" "$SETIAM_CALLS"
+
+ORG_CALL_COUNT=$(grep -c '^organizations ' <<< "$SETIAM_CALLS" || true)
+assert_equals "folder mode makes zero organization gcloud calls" "0" "$ORG_CALL_COUNT"
+
+FOLDER_ADMIN_GRANTED=$(
+  jq '[.bindings[] | select(.role == "roles/resourcemanager.folderAdmin" and ((.members | index("user:enclave-admin@example.com")) != null))] | length' \
+    "$POLICY_OUT"
+)
+assert_equals "folder mode grants roles/resourcemanager.folderAdmin" "1" "$FOLDER_ADMIN_GRANTED"
+
+for excluded_role in \
+  "roles/assuredworkloads.admin" \
+  "roles/axt.admin" \
+  "roles/billing.admin" \
+  "roles/iam.organizationRoleAdmin" \
+  "roles/orgpolicy.policyAdmin" \
+  "roles/resourcemanager.organizationAdmin"; do
+  EXCLUDED_COUNT=$(
+    jq --arg role "$excluded_role" '[.bindings[] | select(.role == $role)] | length' "$POLICY_OUT"
+  )
+  assert_equals "folder mode excludes org-only role ${excluded_role}" "0" "$EXCLUDED_COUNT"
+done
+
+# 8. Folder mode also accepts trailing --folder <numeric_id> and is idempotent.
+cp "$POLICY_OUT" "$POLICY_IN"
+run_setiam "enclave-admin@example.com" --folder "999888777"
+assert_equals "folder mode trailing flag idempotent run exits 0" "0" "$SETIAM_STATUS"
+assert_contains "folder mode idempotent run reports no new roles" \
+  "No new roles to add" "$SETIAM_OUTPUT"
+assert_equals "folder mode idempotent run skips set-iam-policy" \
+  "resource-manager folders get-iam-policy 999888777 --format=json" "$SETIAM_CALLS"
 
 echo ""
 echo "Summary: ${TEST_COUNT} tests run, ${FAIL_COUNT} failures."
