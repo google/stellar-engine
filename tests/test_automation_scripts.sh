@@ -422,6 +422,94 @@ check_equals "cached AW inventory invokes gcloud workloads list exactly once per
 check "destroy.sh tfstate find prunes .git/.terraform/.venv/venv/node_modules/__pycache__" \
   grep -q '\-name "\.terraform".*\-name "\.venv".*\-name "venv".*\-name "node_modules".*\-name "__pycache__".*\-prune' "$DESTROY"
 
+# 11. destroy.sh keeps compute.requireOsLogin enforced and instead removes the
+# project metadata resources from state before each stage destroy.
+check_not "destroy.sh does not change compute.requireOsLogin enforcement" \
+  grep -qE 'org-policies.*compute\.requireOsLogin' "$DESTROY"
+
+RELEASE_FUNC="${TMP_TEST_DIR}/release_metadata.sh"
+sed -n '/^release_project_metadata_from_state() {$/,/^}$/p' "$DESTROY" > "$RELEASE_FUNC"
+check "destroy.sh release_project_metadata_from_state is found" [ -s "$RELEASE_FUNC" ]
+
+RELEASE_LOG="${TMP_TEST_DIR}/release.log"
+RELEASE_STATE='google_compute_project_metadata.metadata_automation
+google_compute_project_metadata.metadata_billing[0]
+google_compute_project_metadata.metadata_log_export
+google_compute_project_metadata_item.oslogin["hub"]
+module.env-spoke-projects["Prod"].google_compute_project_metadata_item.default["block-project-ssh-keys"]
+module.log-export-project.google_project.project[0]
+module.organization.google_org_policy_policy.default["compute.requireOsLogin"]'
+set +e
+TEST_RELEASE_LOG="$RELEASE_LOG" TEST_RELEASE_STATE="$RELEASE_STATE" bash -c '
+  source "$1"
+  log_info() { echo "INFO $*" >> "$TEST_RELEASE_LOG"; }
+  log_warn() { echo "WARN $*" >> "$TEST_RELEASE_LOG"; }
+  terraform() {
+    echo "terraform $*" >> "$TEST_RELEASE_LOG"
+    if [[ "$1 $2" == "state list" ]]; then
+      printf "%s\n" "$TEST_RELEASE_STATE"
+    fi
+  }
+  release_project_metadata_from_state -lock=false
+' _ "$RELEASE_FUNC"
+RELEASE_STATUS=$?
+set -e
+check_equals "release_project_metadata_from_state succeeds" "0" "$RELEASE_STATUS"
+check_equals "release_project_metadata_from_state removes every metadata address in one state rm" \
+  'terraform state rm -lock=false google_compute_project_metadata.metadata_automation google_compute_project_metadata.metadata_billing[0] google_compute_project_metadata.metadata_log_export google_compute_project_metadata_item.oslogin["hub"] module.env-spoke-projects["Prod"].google_compute_project_metadata_item.default["block-project-ssh-keys"]' \
+  "$(grep '^terraform state rm' "$RELEASE_LOG")"
+check "release_project_metadata_from_state logs each removed address" \
+  grep -qF 'INFO Removing google_compute_project_metadata.metadata_log_export from state before destroy' "$RELEASE_LOG"
+check_equals "release_project_metadata_from_state logs one line per metadata address" \
+  "5" "$(grep -c '^INFO Removing ' "$RELEASE_LOG")"
+check_not "release_project_metadata_from_state keeps projects and org policies in state" \
+  grep -qE '^terraform state rm.*(google_project\.project|google_org_policy_policy)' "$RELEASE_LOG"
+check_not "release_project_metadata_from_state does not run terraform destroy" \
+  grep -q '^terraform destroy' "$RELEASE_LOG"
+
+RELEASE_EMPTY_LOG="${TMP_TEST_DIR}/release_empty.log"
+set +e
+TEST_RELEASE_LOG="$RELEASE_EMPTY_LOG" bash -c '
+  source "$1"
+  log_info() { echo "INFO $*" >> "$TEST_RELEASE_LOG"; }
+  log_warn() { echo "WARN $*" >> "$TEST_RELEASE_LOG"; }
+  terraform() {
+    echo "terraform $*" >> "$TEST_RELEASE_LOG"
+    if [[ "$1 $2" == "state list" ]]; then
+      echo "module.automation-project.google_project.project[0]"
+    fi
+  }
+  release_project_metadata_from_state
+  terraform() { echo "terraform $*" >> "$TEST_RELEASE_LOG"; return 1; }
+  release_project_metadata_from_state
+' _ "$RELEASE_FUNC"
+RELEASE_EMPTY_STATUS=$?
+set -e
+check_equals "release_project_metadata_from_state succeeds without metadata or state" "0" "$RELEASE_EMPTY_STATUS"
+check_not "release_project_metadata_from_state skips state rm without metadata or state" \
+  grep -q '^terraform state rm' "$RELEASE_EMPTY_LOG"
+
+# Each stage releases the metadata before its first terraform destroy.
+first_line() {
+  { grep -nE "$1" || true; } | { grep -vE '^[0-9]+:[[:space:]]*(#|log_|echo|if promptUser)' || true; } |
+    awk -F: 'NR == 1 { print $1 }'
+}
+STAGE_BLOCKS="${TMP_TEST_DIR}/stage_blocks"
+mkdir -p "$STAGE_BLOCKS"
+sed -n '/^########### Stage 3 - Security/,/^########## Stage 2 - Networking/p' "$DESTROY" > "${STAGE_BLOCKS}/3-security"
+sed -n '/^destroy_networking() {$/,/^}$/p' "$DESTROY" > "${STAGE_BLOCKS}/2-networking"
+sed -n '/^########### Stage 1 - Resman/,/^########### Stage 0 - Bootstrap/p' "$DESTROY" > "${STAGE_BLOCKS}/1-resman"
+sed -n '/^########### Stage 0 - Bootstrap/,$p' "$DESTROY" > "${STAGE_BLOCKS}/0-bootstrap"
+for stage in 3-security 2-networking 1-resman 0-bootstrap; do
+  release_line=$(first_line 'release_project_metadata_from_state' < "${STAGE_BLOCKS}/${stage}")
+  destroy_line=$(first_line 'terraform destroy ' < "${STAGE_BLOCKS}/${stage}")
+  ordered=false
+  if [[ -n "$release_line" && -n "$destroy_line" && "$release_line" -lt "$destroy_line" ]]; then
+    ordered=true
+  fi
+  check_equals "destroy.sh ${stage} releases project metadata before terraform destroy" "true" "$ordered"
+done
+
 echo ""
 echo "Summary: ${TEST_COUNT} shell unit tests run, ${FAIL_COUNT} failures."
 
