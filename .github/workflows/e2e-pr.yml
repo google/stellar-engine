@@ -97,9 +97,9 @@ jobs:
           CHANGED=$(gh api --paginate "repos/${GITHUB_REPOSITORY}/pulls/${PR_NUMBER}/files" \
             --jq '.[].filename' | grep -v '\.md$' || true)
 
-          if [[ -n "${CHANGED}" ]] && ! echo "${CHANGED}" | grep -qv '^fast/stages-aw/2-networking-b-il5-ngfw/'; then
+          if [[ -n "${CHANGED}" ]] && ! grep -qv '^fast/stages-aw/2-networking-b-il5-ngfw/' <<< "${CHANGED}"; then
             echo 'regimes=["il5"]' >> "${GITHUB_OUTPUT}"
-          elif [[ -n "${CHANGED}" ]] && ! echo "${CHANGED}" | grep -qv '^fast/stages-aw/2-networking-a-fedramp/'; then
+          elif [[ -n "${CHANGED}" ]] && ! grep -qv '^fast/stages-aw/2-networking-a-fedramp/' <<< "${CHANGED}"; then
             echo 'regimes=["fedramp-moderate","fedramp-high"]' >> "${GITHUB_OUTPUT}"
           else
             echo 'regimes=["fedramp-moderate","fedramp-high","il5"]' >> "${GITHUB_OUTPUT}"
@@ -153,7 +153,7 @@ jobs:
               --project="${GCP_PROJECT_ID}" \
               --filter="tags='e2e-pr-${REGIME}' AND tags='gh-run-${RUN_ID}'" \
               --limit=1 \
-              --format="value(id)")
+              --format="value(id)" 2>/dev/null || true)
             if [[ -n "${BUILD_ID}" ]]; then
               break
             fi
