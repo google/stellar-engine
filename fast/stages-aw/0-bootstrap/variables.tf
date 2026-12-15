@@ -269,7 +269,7 @@ variable "enclaves" {
       grant_billing_user               = optional(bool, true)
       grant_folder_security_reviewer   = optional(bool, true)
       grant_iam_deny_roles             = optional(bool, false)
-      grant_org_policy_roles           = optional(bool, true)
+      grant_org_policy_roles           = optional(bool, false)
       grant_security_cloudasset_viewer = optional(bool, true)
       networking_lro_role              = optional(string, "roles/compute.orgFirewallPolicyUser")
     }), {})

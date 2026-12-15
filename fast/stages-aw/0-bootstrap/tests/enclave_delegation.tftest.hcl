@@ -284,6 +284,7 @@ run "phase2_full_handoff_and_authoritative_aw_merge" {
         org_handoff_grants = {
           grant_assured_workloads_reader = true
           grant_iam_deny_roles           = true
+          grant_org_policy_roles         = true
           networking_lro_role            = "organizations/123456789012/roles/tenantNetworkAdmin"
         }
       }
@@ -420,6 +421,11 @@ run "phase2_billing_no_iam_skips_inherited_billing_bindings" {
     condition     = length(output.enclaves["dev"].billing_iam_binding_keys) == 0
     error_message = "Expected empty billing_iam_binding_keys when billing IAM is disabled."
   }
+
+  assert {
+    condition     = length(output.enclaves["dev"].org_iam_binding_keys) == 0
+    error_message = "Expected default grant_org_policy_roles = false to emit zero org IAM handoff bindings when only bootstrap and resman SAs are populated."
+  }
 }
 
 run "existing_folder_adoption_disables_security_reviewer_and_org_policy" {
@@ -450,7 +456,6 @@ run "existing_folder_adoption_disables_security_reviewer_and_org_policy" {
         org_handoff_grants = {
           grant_billing_user             = false
           grant_folder_security_reviewer = false
-          grant_org_policy_roles         = false
         }
       }
     }
@@ -472,7 +477,7 @@ run "existing_folder_adoption_disables_security_reviewer_and_org_policy" {
       length(output.enclaves["adopted"].org_iam_binding_keys) == 0 &&
       length(output.enclaves["adopted"].billing_iam_binding_keys) == 0
     )
-    error_message = "Expected disabled folder securityReviewer, org policy, and billing toggles to emit zero bindings."
+    error_message = "Expected disabled folder securityReviewer and billing toggles plus default grant_org_policy_roles = false to emit zero bindings."
   }
 }
 
