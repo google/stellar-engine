@@ -13,7 +13,7 @@
 # limitations under the License.
 
 # Use a hardened base image (e.g., Iron Bank or Google Distroless)
-FROM python:3.11-slim 
+FROM python:3.13-slim 
 
 WORKDIR /app
 COPY requirements.txt .
