@@ -230,6 +230,228 @@ variable "enable_tenant_sod_roles" {
   default     = false
 }
 
+variable "enclaves" {
+  description = "Optional Layer 0b enclaves delegated from Layer 0a (`deploy_org_resources.iam = true`). Each entry creates or adopts an enclave folder, optionally provisions a folder-scoped Access Context Manager policy, and manages targeted least-privilege organization, folder, scoped Access Policy, and billing handoff bindings."
+  type = map(object({
+    billing_account_id = optional(string)
+    enclave_folder = object({
+      compliance_regime               = optional(string, "IL5")
+      display_name                    = optional(string)
+      enable_sovereign_controls       = optional(bool)
+      existing_folder_id              = optional(string)
+      labels                          = optional(map(string), {})
+      location                        = optional(string, "us-east4")
+      parent                          = optional(string)
+      violation_notifications_enabled = optional(bool, true)
+    })
+    enclave_service_accounts = optional(object({
+      bootstrap           = optional(string)
+      bootstrap_ro        = optional(string)
+      extra_billing_users = optional(list(string), [])
+      networking          = optional(string)
+      resman              = optional(string)
+      resman_ro           = optional(string)
+      security            = optional(string)
+      security_ro         = optional(string)
+    }), {})
+    folder_iam_bindings_additive = optional(map(object({
+      member = string
+      role   = string
+      condition = optional(object({
+        expression  = string
+        title       = string
+        description = optional(string)
+      }))
+    })), {})
+    org_handoff_grants = optional(object({
+      grant_assured_workloads_admin    = optional(bool, false)
+      grant_assured_workloads_reader   = optional(bool, false)
+      grant_billing_user               = optional(bool, true)
+      grant_folder_security_reviewer   = optional(bool, true)
+      grant_iam_deny_roles             = optional(bool, false)
+      grant_org_policy_roles           = optional(bool, true)
+      grant_security_cloudasset_viewer = optional(bool, true)
+      networking_lro_role              = optional(string, "roles/compute.orgFirewallPolicyUser")
+    }), {})
+    scoped_access_policy = optional(object({
+      admin_role         = optional(string, "roles/accesscontextmanager.policyEditor")
+      existing_policy_id = optional(string)
+      extra_admins       = optional(list(string), [])
+      extra_readers      = optional(list(string), [])
+      title              = optional(string)
+    }))
+  }))
+  default  = {}
+  nullable = false
+  validation {
+    condition     = length(var.enclaves) == 0 || var.deploy_org_resources.iam
+    error_message = "Configuring enclaves requires deploy_org_resources.iam to be true (run enclave delegation from Layer 0a)."
+  }
+  validation {
+    condition = alltrue([
+      for k in keys(var.enclaves) :
+      can(regex("^[a-z]([a-z0-9-]{0,28}[a-z0-9])?$", k))
+    ])
+    error_message = "Each enclaves map key must be 1 to 30 lowercase alphanumeric characters or hyphens, starting with a letter and ending with a letter or digit."
+  }
+  validation {
+    condition = alltrue([
+      for _, v in var.enclaves : (
+        v != null &&
+        v.enclave_folder != null &&
+        v.enclave_service_accounts != null &&
+        v.folder_iam_bindings_additive != null &&
+        v.org_handoff_grants != null
+      )
+    ])
+    error_message = "Each enclaves entry must define non-null enclave_folder, enclave_service_accounts, folder_iam_bindings_additive, and org_handoff_grants objects."
+  }
+  validation {
+    condition = alltrue([
+      for _, v in var.enclaves : (
+        v == null ||
+        v.billing_account_id == null ||
+        can(regex("^[0-9A-F]{6}-[0-9A-F]{6}-[0-9A-F]{6}$", v.billing_account_id))
+      )
+    ])
+    error_message = "Each enclaves.*.billing_account_id must be null or match XXXXXX-XXXXXX-XXXXXX."
+  }
+  validation {
+    condition = alltrue([
+      for _, v in var.enclaves : (
+        v == null || v.enclave_folder == null ||
+        v.enclave_folder.existing_folder_id == null ||
+        can(regex("^folders/[0-9]+$", v.enclave_folder.existing_folder_id))
+      )
+    ])
+    error_message = "Each enclaves.*.enclave_folder.existing_folder_id must be null or match folders/<digits>."
+  }
+  validation {
+    condition = alltrue([
+      for _, v in var.enclaves : (
+        v == null || v.enclave_folder == null ||
+        v.enclave_folder.existing_folder_id != null || (
+          v.enclave_folder.display_name != null &&
+          length(trimspace(v.enclave_folder.display_name)) >= 1 &&
+          length(v.enclave_folder.display_name) <= 30
+        )
+      )
+    ])
+    error_message = "Each enclaves.*.enclave_folder.display_name (1-30 characters) is required when existing_folder_id is null."
+  }
+  validation {
+    condition = alltrue([
+      for _, v in var.enclaves : (
+        v == null || v.enclave_folder == null ||
+        v.enclave_folder.parent == null ||
+        can(regex("^folders/[0-9]+$", v.enclave_folder.parent))
+      )
+    ])
+    error_message = "Each enclaves.*.enclave_folder.parent must be null or match folders/<digits>."
+  }
+  validation {
+    condition = alltrue([
+      for _, v in var.enclaves : (
+        v == null || v.enclave_folder == null ||
+        v.enclave_folder.existing_folder_id == null ||
+        v.enclave_folder.parent == null
+      )
+    ])
+    error_message = "enclaves.*.enclave_folder.parent cannot be set when adopting existing_folder_id."
+  }
+  validation {
+    condition = alltrue([
+      for _, v in var.enclaves : (
+        v == null || v.enclave_folder == null ||
+        can(regex("^[A-Z][A-Z0-9_]*$", v.enclave_folder.compliance_regime))
+      )
+    ])
+    error_message = "Each enclaves.*.enclave_folder.compliance_regime must be an uppercase Assured Workloads compliance regime identifier."
+  }
+  validation {
+    condition = alltrue(flatten([
+      for _, v in var.enclaves : (
+        v == null || v.enclave_service_accounts == null
+        ? []
+        : [
+          for member in compact(concat(
+            [
+              v.enclave_service_accounts.bootstrap,
+              v.enclave_service_accounts.bootstrap_ro,
+              v.enclave_service_accounts.networking,
+              v.enclave_service_accounts.resman,
+              v.enclave_service_accounts.resman_ro,
+              v.enclave_service_accounts.security,
+              v.enclave_service_accounts.security_ro,
+            ],
+            coalesce(v.enclave_service_accounts.extra_billing_users, [])
+          )) : can(regex("^serviceAccount:[^@[:space:]]+@[^@[:space:]]+\\.[^@[:space:]]+$", member))
+        ]
+      )
+    ]))
+    error_message = "Every principal in enclaves.*.enclave_service_accounts must be formatted as serviceAccount:<email>."
+  }
+  validation {
+    condition = alltrue([
+      for _, v in var.enclaves : (
+        v == null || v.org_handoff_grants == null ||
+        v.org_handoff_grants.networking_lro_role == null ||
+        can(regex("^(roles/[A-Za-z0-9._-]+|organizations/[0-9]+/roles/[A-Za-z0-9_.]{3,64})$", v.org_handoff_grants.networking_lro_role))
+      )
+    ])
+    error_message = "Each enclaves.*.org_handoff_grants.networking_lro_role must be null, a predefined role (roles/<name>), or an organization custom role (organizations/<id>/roles/<name>)."
+  }
+  validation {
+    condition = alltrue([
+      for _, v in var.enclaves : (
+        v == null || v.scoped_access_policy == null ||
+        contains([
+          "roles/accesscontextmanager.policyEditor",
+          "roles/accesscontextmanager.policyAdmin",
+        ], v.scoped_access_policy.admin_role)
+      )
+    ])
+    error_message = "Each enclaves.*.scoped_access_policy.admin_role must be roles/accesscontextmanager.policyEditor or roles/accesscontextmanager.policyAdmin."
+  }
+  validation {
+    condition = alltrue([
+      for _, v in var.enclaves : (
+        v == null || v.scoped_access_policy == null ||
+        v.scoped_access_policy.existing_policy_id == null ||
+        can(regex("^[0-9]+$", v.scoped_access_policy.existing_policy_id))
+      )
+    ])
+    error_message = "Each enclaves.*.scoped_access_policy.existing_policy_id must be a numeric Access Policy ID without the accessPolicies/ prefix."
+  }
+  validation {
+    condition = alltrue([
+      for _, v in var.enclaves : (
+        v == null || v.scoped_access_policy == null ||
+        v.scoped_access_policy.existing_policy_id != null || (
+          v.scoped_access_policy.title != null &&
+          length(trimspace(v.scoped_access_policy.title)) > 0
+        )
+      )
+    ])
+    error_message = "Each enclaves.*.scoped_access_policy.title is required when existing_policy_id is null."
+  }
+  validation {
+    condition = alltrue(flatten([
+      for _, v in var.enclaves : (
+        v == null || v.scoped_access_policy == null
+        ? []
+        : [
+          for member in concat(
+            coalesce(v.scoped_access_policy.extra_admins, []),
+            coalesce(v.scoped_access_policy.extra_readers, [])
+          ) : can(regex("^(?:serviceAccount|user|group):[^@[:space:]]+@[^@[:space:]]+\\.[^@[:space:]]+$", member))
+        ]
+      )
+    ]))
+    error_message = "Every principal in enclaves.*.scoped_access_policy.extra_admins and extra_readers must start with serviceAccount:, user:, or group:."
+  }
+}
+
 variable "env" {
   description = "Short environment identifier combined with prefix for globally unique resource names."
   type        = string
