@@ -34,9 +34,9 @@ Add each reviewed service to the VPC Service Controls restricted services list i
 
 ### Layer 3 encryption controls
 
-Pair `gcp.restrictNonCmekServices` with `cloudkms.allowedProtectionLevels` allowing `is:HSM` and `gcp.restrictCmekCryptoKeyProjects` restricting key origin projects. The `compute-data-managed` pack also allows `is:SOFTWARE` in projects tagged `pqc-kms/software-keys` for post-quantum keys, as the [post-quantum software key exception](../fast/assets/org-policy-packs/README.md#cloud-kms-post-quantum-software-key-exception) describes, so run the `SOFTWARE` block test in a project without that tag.
+Pair `gcp.restrictNonCmekServices` with `cloudkms.allowedProtectionLevels` allowing `HSM` and `gcp.restrictCmekCryptoKeyProjects` restricting key origin projects. The `compute-data-managed` pack also allows `SOFTWARE` in projects tagged `pqc-kms/software-keys` for post-quantum keys, as the [post-quantum software key exception](../fast/assets/org-policy-packs/README.md#cloud-kms-post-quantum-software-key-exception) describes, so run the `SOFTWARE` block test in a project without that tag.
 
-- Prefix every `cloudkms.allowedProtectionLevels` value with `is:`, such as `is:HSM`, because the Organization Policy v2 API rejects bare protection-level names with `INVALID_ARGUMENT`.
+- Write `cloudkms.allowedProtectionLevels` values as bare protection-level names, such as `HSM`, the form Assured Workloads sets on `IL4` and `IL5` folders. Do not add the `is:` prefix, because a prefixed value on a folder below an `IL5` Assured Workloads folder raises an Assured Workloads `ORG_POLICY` violation.
 - Supply `projects/<PROJECT_ID>` values rather than numeric project numbers in `gcp.restrictCmekCryptoKeyProjects` because policy writes accept project numbers without error while runtime CMEK enforcement matches project IDs and silently blocks creation.
 - Verify regional key compatibility for each service because several managed services require single-region Cloud KMS keys rather than multi-region key rings.
 - Grant `roles/cloudkms.cryptoKeyEncrypterDecrypter` to both the service-specific agent and the Compute Engine service agent when services such as Dataflow or Dataproc run worker VMs on CMEK-encrypted disks.
@@ -189,7 +189,7 @@ While a constraint runs in dry-run mode, both commands succeed: the block case w
 | `custom.bigqueryDisallowExternalDatasets` | Create a BigQuery dataset referencing `externalDatasetReference` or `externalCatalogDatasetOptions` | Create a native BigQuery dataset in an approved region |
 | `custom.preventServiceAccountPrivilegeEscalation` | Bind `roles/editor` to `serviceAccount:sa-app@acme-dev-workload.iam.gserviceaccount.com` or a legacy default service account on `acme-dev-workload` | Bind a least-privilege role such as `roles/storage.objectViewer` to the same service account, or bind a required role to a Google-managed service agent |
 | `gcp.restrictServiceUsage` | Call an enabled API excluded from the workload allowlist | Call an allowed API such as `gcloud pubsub topics list --project=acme-dev-workload --limit=5` |
-| `cloudkms.allowedProtectionLevels` | Create a `SOFTWARE` protection-level CryptoKey in `acme-dev-workload` while `is:HSM` is enforced | Create an `HSM` protection-level CryptoKey in `acme-dev-workload` |
+| `cloudkms.allowedProtectionLevels` | Create a `SOFTWARE` protection-level CryptoKey in `acme-dev-workload` while `HSM` is enforced | Create an `HSM` protection-level CryptoKey in `acme-dev-workload` |
 
 ## 5. Policy Simulator and Policy Troubleshooter
 

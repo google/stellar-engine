@@ -842,19 +842,19 @@ run "folder_module_factory_keeps_mixed_kms_rules" {
 
   assert {
     condition = (
-      google_org_policy_policy.default["cloudkms.allowedProtectionLevels"].spec[0].rules[0].values[0].allowed_values == tolist(["is:SOFTWARE"]) &&
+      google_org_policy_policy.default["cloudkms.allowedProtectionLevels"].spec[0].rules[0].values[0].allowed_values == tolist(["SOFTWARE"]) &&
       google_org_policy_policy.default["cloudkms.allowedProtectionLevels"].spec[0].rules[0].condition[0].expression == "resource.matchTag('123456789012/pqc-kms', 'software-keys')" &&
       google_org_policy_policy.default["cloudkms.allowedProtectionLevels"].spec[0].rules[0].condition[0].title == "pqc-software-keys"
     )
-    error_message = "Expected the first rule to allow is:SOFTWARE only under the pqc-kms/software-keys tag condition."
+    error_message = "Expected the first rule to allow SOFTWARE only under the pqc-kms/software-keys tag condition."
   }
 
   assert {
     condition = (
-      google_org_policy_policy.default["cloudkms.allowedProtectionLevels"].spec[0].rules[1].values[0].allowed_values == tolist(["is:HSM"]) &&
+      google_org_policy_policy.default["cloudkms.allowedProtectionLevels"].spec[0].rules[1].values[0].allowed_values == tolist(["HSM"]) &&
       length(google_org_policy_policy.default["cloudkms.allowedProtectionLevels"].spec[0].rules[1].condition) == 0
     )
-    error_message = "Expected the second rule to allow is:HSM without a condition."
+    error_message = "Expected the second rule to allow HSM without a condition."
   }
 }
 

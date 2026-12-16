@@ -504,18 +504,18 @@ run "compute_data_managed_pack_keeps_kms_pqc_tag_condition" {
 
   assert {
     condition = (
-      local._root_folder_org_policies["cloudkms.allowedProtectionLevels"].rules[0].allow.values == ["is:SOFTWARE"] &&
+      local._root_folder_org_policies["cloudkms.allowedProtectionLevels"].rules[0].allow.values == ["SOFTWARE"] &&
       local._root_folder_org_policies["cloudkms.allowedProtectionLevels"].rules[0].condition.expression == "resource.matchTag('123456789012/pqc-kms', 'software-keys')"
     )
-    error_message = "The pack must allow is:SOFTWARE only under the pqc-kms/software-keys tag condition."
+    error_message = "The pack must allow SOFTWARE only under the pqc-kms/software-keys tag condition."
   }
 
   assert {
     condition = (
-      local._root_folder_org_policies["cloudkms.allowedProtectionLevels"].rules[1].allow.values == ["is:HSM"] &&
+      local._root_folder_org_policies["cloudkms.allowedProtectionLevels"].rules[1].allow.values == ["HSM"] &&
       local._root_folder_org_policies["cloudkms.allowedProtectionLevels"].rules[1].condition == null
     )
-    error_message = "The pack must keep an unconditional is:HSM rule."
+    error_message = "The pack must keep an unconditional HSM rule."
   }
 
   assert {

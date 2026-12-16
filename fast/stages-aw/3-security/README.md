@@ -372,6 +372,8 @@ A key without `version_template` is a `GOOGLE_SYMMETRIC_ENCRYPTION` key at `kms_
 
 Cloud KMS offers the [post-quantum key encapsulation and signing algorithms](https://docs.cloud.google.com/kms/docs/algorithms) (`ML_KEM_768`, `ML_KEM_1024`, `KEM_XWING`, `PQ_SIGN_ML_DSA_65`, `PQ_SIGN_ML_DSA_87`, `PQ_SIGN_SLH_DSA_SHA2_128S`) at the `SOFTWARE` protection level only, so set `protection_level = "SOFTWARE"` on those keys and leave the stage default in place for the others. If you adopt the opt-in HSM-only [Compute, Dataflow, and KMS guardrail pack](../../assets/org-policy-packs/README.md#cloud-kms-post-quantum-software-key-exception) (`fast/assets/org-policy-packs/compute-data-managed`), it blocks `SOFTWARE` keys except in a project tagged `pqc-kms/software-keys`, and that tag allows `SOFTWARE` protection for every key in the project, not only the post-quantum keys.
 
+The stage passes every `kms_keys` entry to `modules/kms`, which Stellar Engine [syncs from Cloud Foundation Fabric](../../../docs/upstream-sync.md). That module accepts the `ASYMMETRIC_SIGN` purpose, so post-quantum signing keys such as `PQ_SIGN_ML_DSA_87` work here. It does not accept the `KEY_ENCAPSULATION` purpose yet, so an `ML_KEM_1024` or `KEM_XWING` key in `kms_keys` fails the plan with `Invalid key purpose`. Until a module sync brings that purpose in, create key encapsulation keys with the `google_kms_crypto_key` resource in the tagged post-quantum key project.
+
 Cloud KMS [does not rotate asymmetric keys automatically](https://docs.cloud.google.com/kms/docs/key-rotation), and the [CryptoKey resource](https://docs.cloud.google.com/kms/docs/reference/rest/v1/projects.locations.keyRings.cryptoKeys) supports automatic rotation only for `ENCRYPT_DECRYPT` keys and requires other keys to omit the rotation period. The stage therefore sets no rotation period on keys with any other purpose and fails the plan if such a key sets `rotation_period`; rotate those keys by creating new key versions. An `ENCRYPT_DECRYPT` key without `rotation_period` keeps the 90-day (`7776000s`) default.
 
 ```tfvars
@@ -381,23 +383,23 @@ kms_keys = {
   default = {
     rotation_period = "7776000s"
   }
-  app-kem = {
-    purpose = "KEY_ENCAPSULATION"
+  app-signing = {
+    purpose = "ASYMMETRIC_SIGN"
     version_template = {
-      algorithm        = "ML_KEM_1024"
+      algorithm        = "PQ_SIGN_ML_DSA_87"
       protection_level = "SOFTWARE"
     }
     iam_bindings_additive = {
-      app_decapsulator = {
+      app_signer = {
         member = "serviceAccount:app@my-project.iam.gserviceaccount.com"
-        role   = "roles/cloudkms.decapsulator"
+        role   = "roles/cloudkms.signer"
       }
     }
   }
 }
 ```
 
-Principals that decapsulate need [`roles/cloudkms.decapsulator`](https://docs.cloud.google.com/kms/docs/encapsulate-decapsulate) on the key, and principals that encapsulate need `roles/cloudkms.publicKeyViewer`. The delegated grants to downstream automation accounts cover only the encrypt and decrypt roles, so grant these roles in `kms_keys`.
+Principals that sign need [`roles/cloudkms.signer`](https://docs.cloud.google.com/kms/docs/reference/permissions-and-roles) on the key, and principals that verify signatures need `roles/cloudkms.publicKeyViewer`. The delegated grants to downstream automation accounts cover only the encrypt and decrypt roles, so grant these roles in `kms_keys`.
 
 ### VPC Service Controls configuration
 

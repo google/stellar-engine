@@ -259,11 +259,11 @@ run "post_quantum_software_keys_beside_hsm_default" {
           algorithm = "GOOGLE_SYMMETRIC_ENCRYPTION"
         }
       }
-      pq_kem = {
+      pq_sign_87 = {
         locations = ["us-east4"]
-        purpose   = "KEY_ENCAPSULATION"
+        purpose   = "ASYMMETRIC_SIGN"
         version_template = {
-          algorithm        = "ML_KEM_768"
+          algorithm        = "PQ_SIGN_ML_DSA_87"
           protection_level = "SOFTWARE"
         }
       }
@@ -312,17 +312,17 @@ run "post_quantum_software_keys_beside_hsm_default" {
 
   assert {
     condition = (
-      module.prod-sec-kms["us-east4"].keys["pq_kem"].purpose == "KEY_ENCAPSULATION" &&
-      module.prod-sec-kms["us-east4"].keys["pq_kem"].version_template[0].algorithm == "ML_KEM_768" &&
-      module.prod-sec-kms["us-east4"].keys["pq_kem"].version_template[0].protection_level == "SOFTWARE" &&
-      module.prod-sec-kms["us-east4"].keys["pq_kem"].rotation_period == null
+      module.prod-sec-kms["us-east4"].keys["pq_sign_87"].purpose == "ASYMMETRIC_SIGN" &&
+      module.prod-sec-kms["us-east4"].keys["pq_sign_87"].version_template[0].algorithm == "PQ_SIGN_ML_DSA_87" &&
+      module.prod-sec-kms["us-east4"].keys["pq_sign_87"].version_template[0].protection_level == "SOFTWARE" &&
+      module.prod-sec-kms["us-east4"].keys["pq_sign_87"].rotation_period == null
     )
-    error_message = "Expected the ML-KEM-768 key to plan at SOFTWARE with no rotation period."
+    error_message = "Expected the ML-DSA-87 key to plan at SOFTWARE with no rotation period."
   }
 
   assert {
     condition = (
-      module.dev-sec-kms["us-east4"].keys["pq_kem"].version_template[0].protection_level == "SOFTWARE" &&
+      module.dev-sec-kms["us-east4"].keys["pq_sign_87"].version_template[0].protection_level == "SOFTWARE" &&
       module.dev-sec-kms["us-east4"].keys["default"].version_template[0].protection_level == "HSM"
     )
     error_message = "Expected dev keys to match prod protection levels."
@@ -372,9 +372,9 @@ run "non_symmetric_purpose_requires_version_template" {
   variables {
     kms_protection_level = "HSM"
     kms_keys = {
-      pq_kem = {
+      pq_sign = {
         locations = ["us-east4"]
-        purpose   = "KEY_ENCAPSULATION"
+        purpose   = "ASYMMETRIC_SIGN"
       }
     }
   }

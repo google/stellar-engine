@@ -175,7 +175,7 @@ class TestOrgPolicyGuardrailPacks(unittest.TestCase):
             data["cloudkms.allowedProtectionLevels"].get("rules"),
             [
                 {
-                    "allow": {"values": ["is:SOFTWARE"]},
+                    "allow": {"values": ["SOFTWARE"]},
                     "condition": {
                         "expression": (
                             "resource.matchTag("
@@ -188,7 +188,7 @@ class TestOrgPolicyGuardrailPacks(unittest.TestCase):
                         ),
                     },
                 },
-                {"allow": {"values": ["is:HSM"]}},
+                {"allow": {"values": ["HSM"]}},
             ],
         )
 

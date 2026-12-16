@@ -17,7 +17,7 @@ cloudkms.allowedProtectionLevels:
   rules:
     - allow:
         values:
-          - is:HSM
+          - HSM
 
 gcp.restrictCmekCryptoKeyProjects:
   rules:

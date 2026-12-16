@@ -45,7 +45,7 @@ Regime authorization notes:
 Check that the service meets CMEK and Cloud HSM mandates without creating unencrypted default resources.
 
 * [ ] Confirm whether `gcp.restrictNonCmekServices` enforces CMEK for this service in the target regime.
-* [ ] Verify Cloud HSM support under `cloudkms.allowedProtectionLevels` (`is:HSM`) and `gcp.restrictCmekCryptoKeyProjects` (using project IDs, never project numbers).
+* [ ] Verify Cloud HSM support under `cloudkms.allowedProtectionLevels` (`HSM`) and `gcp.restrictCmekCryptoKeyProjects` (using project IDs, never project numbers).
 * [ ] Record key location limits: note if single-region keys are required (Vertex AI, AlloyDB, and Filestore reject multi-region keys; Filestore Basic tiers lack CMEK).
 * [ ] List every Google-managed service agent that needs `roles/cloudkms.cryptoKeyEncrypterDecrypter`, including Compute Engine agents for Dataflow and Dataproc workers.
 * [ ] Check for auto-created unencrypted default resources (such as default metadata stores or staging buckets) that must be pre-created with CMEK in an approved region.
