@@ -59,6 +59,14 @@ locals {
     for k, v in var.tenants :
     k => coalesce(try(v.locations.gcs, null), var.regions.primary)
   }
+  # Built from inputs, not module outputs, to avoid a dependency cycle with the
+  # buckets, which depend on the teardown grant below.
+  _tenant_self_iac_bucket_names = {
+    for k, _ in local.tenant_envs : k => [
+      "${var.prefix}-${lower("${k}-iac-outputs-0")}",
+      "${var.prefix}-${lower("${k}-iac-0")}",
+    ]
+  }
   tenant_envs = merge([for e, _ in var.envs_folders : {
     for t, v in var.tenants : "${e}-${t}" => {
       env         = e
@@ -585,7 +593,11 @@ module "tenant-self-iac-gcs-outputs" {
     }
   )
   encryption_key = module.tenant-project-keys[each.key].key_ids["gcs"]
-  depends_on     = [module.tenant-project-keys, google_kms_crypto_key_iam_member.tenant_kms]
+  depends_on = [
+    module.tenant-project-keys,
+    google_kms_crypto_key_iam_member.tenant_kms,
+    google_project_iam_member.tenant_self_iac_bucket_teardown,
+  ]
 
 }
 
@@ -610,7 +622,50 @@ module "tenant-self-iac-gcs-states" {
     local.state_bucket_managers
   )
   encryption_key = module.tenant-project-keys[each.key].key_ids["gcs"]
-  depends_on     = [module.tenant-project-keys, google_kms_crypto_key_iam_member.tenant_kms]
+  depends_on = [
+    module.tenant-project-keys,
+    google_kms_crypto_key_iam_member.tenant_kms,
+    google_project_iam_member.tenant_self_iac_bucket_teardown,
+  ]
+}
+
+# Resman reaches the two buckets above only through their own bucket IAM
+# (legacyBucketOwner, objectAdmin), which destroy removes before the bucket.
+# The basic owner role grants no storage.buckets.get, IAM policy or object
+# permissions, so destroy then fails with 403. This project-level grant holds
+# the teardown subset of legacyBucketOwner (no storage.objects.get), is scoped
+# to these buckets, and is destroyed after them through depends_on above.
+resource "google_project_iam_custom_role" "tenant_self_iac_bucket_teardown" {
+  for_each    = local.tenant_envs
+  project     = module.tenant-self-iac-projects[each.key].project_id
+  role_id     = "tenantIacBucketTeardown"
+  title       = "Tenant IaC bucket teardown"
+  description = "Lets Stage 1 destroy the tenant IaC buckets after their bucket IAM is removed."
+  permissions = [
+    "storage.buckets.delete",
+    "storage.buckets.get",
+    "storage.buckets.getIamPolicy",
+    "storage.buckets.setIamPolicy",
+    "storage.objects.delete",
+    "storage.objects.list",
+  ]
+}
+
+resource "google_project_iam_member" "tenant_self_iac_bucket_teardown" {
+  for_each = local.tenant_envs
+  project  = module.tenant-self-iac-projects[each.key].project_id
+  role     = google_project_iam_custom_role.tenant_self_iac_bucket_teardown[each.key].id
+  member   = "serviceAccount:${var.automation.service_accounts.resman}"
+  condition {
+    title       = "tenant_iac_buckets"
+    description = "Tenant IaC outputs and state buckets and their objects."
+    expression = join(" || ", flatten([
+      for b in local._tenant_self_iac_bucket_names[each.key] : [
+        "resource.name == 'projects/_/buckets/${b}'",
+        "resource.name.startsWith('projects/_/buckets/${b}/')",
+      ]
+    ]))
+  }
 }
 
 module "tenant-self-iac-sa" {

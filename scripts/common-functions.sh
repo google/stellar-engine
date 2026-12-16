@@ -298,6 +298,43 @@ terraform_safe() {
     return 0
 }
 
+# Print the backend type that `terraform init` recorded for a working
+# directory (for example "gcs" or "local"), or nothing when the directory has
+# no initialized backend block. Terraform writes this file as indented JSON,
+# so the match ignores whitespace instead of looking at a single line.
+# Usage: terraform_backend_type [directory]
+terraform_backend_type() {
+    local dir="${1:-.}"
+    local data_dir="${TF_DATA_DIR:-.terraform}"
+    [[ "$data_dir" == /* ]] || data_dir="${dir}/${data_dir}"
+    local state_file="${data_dir}/terraform.tfstate"
+
+    [[ -f "$state_file" ]] || return 0
+    tr -d '[:space:]' < "$state_file" \
+        | sed -n 's/.*"backend":{"type":"\([^"]*\)".*/\1/p'
+}
+
+# Return 1 when a Stage 0 working directory must not get -var bootstrap_user.
+# While bootstrap_user is set, fast/stages-aw/0-bootstrap sets its organization
+# policies to null and its essential contacts to {}, so an apply with it
+# against the migrated remote state destroys every organization policy in that
+# state, including the ones import.sh adopted. Only the initial applies on
+# local state may pass it.
+# Usage: bootstrap_user_allowed [directory]
+bootstrap_user_allowed() {
+    local dir="${1:-.}"
+    local backend
+    backend="$(terraform_backend_type "$dir")"
+
+    if [[ -n "$backend" && "$backend" != "local" ]]; then
+        log_error "Refusing to pass bootstrap_user: Terraform in ${dir} uses the '${backend}' backend."
+        log_error "With bootstrap_user set, Stage 0 destroys the organization policies and essential contacts in that state."
+        log_error "bootstrap_user is only for the initial applies on local state. Run 'terraform apply' without it."
+        return 1
+    fi
+    return 0
+}
+
 # Wait for eventual consistency
 wait_for_consistency() {
     local operation="$1"
