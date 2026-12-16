@@ -19,7 +19,7 @@ This standalone blueprint deploys a Cloud KMS post-quantum key encapsulation key
 
 ## 1 What it demonstrates
 
-- A Cloud KMS key with purpose `KEY_ENCAPSULATION`, created through `modules/kms`, with algorithm `ML_KEM_1024` by default or `KEM_XWING` when `kem_algorithm` selects it, as [section 2](#2-key-encapsulation-algorithm) describes.
+- A Cloud KMS key with purpose `KEY_ENCAPSULATION`, created with the `google_kms_crypto_key` resource in a key ring from `modules/kms`, with algorithm `ML_KEM_1024` by default or `KEM_XWING` when `kem_algorithm` selects it, as [section 2](#2-key-encapsulation-algorithm) describes.
 - Client-side encapsulation with the public key once per epoch, and Cloud KMS [decapsulation](https://docs.cloud.google.com/kms/docs/encapsulate-decapsulate) with the private key, which never leaves Cloud KMS.
 - A data bucket and a vault bucket created through `modules/gcs`, both with uniform bucket-level access, public access prevention set to `enforced`, and object versioning.
 - A vault bucket that clients can read but not write, so a principal that can write data cannot replace a vault, with an event-based hold on every new vault by default.
@@ -52,7 +52,7 @@ The blueprint creates these resources in `project_id`:
 One Cloud KMS decapsulation per epoch protects every object of that epoch, and each object still gets its own AES-256-GCM key. The steps are the same for both algorithms; the sizes and the hash differ.
 
 1. A vault administrator runs `vault-init` for a new epoch with the client profile that matches `kem_algorithm`. It downloads the public key of the key version, encapsulates locally to get a ciphertext and a 32-byte shared secret, checks that Cloud KMS decapsulates the ciphertext to the same secret, and writes the ciphertext, the profile and the algorithm to a vault object in the vault bucket. An ML-KEM-1024 public key and ciphertext are 1568 bytes each; an X-Wing public key is 1216 bytes and its ciphertext 1120 bytes.
-2. `vault-init` prints a pin, the epoch with the key version and a SHA-256 fingerprint of the vault. The administrator hands the pin to clients through a channel that vault writers do not control, such as deployment configuration.
+2. `vault-init` prints a pin, the epoch with the key version and a fingerprint of the vault. The fingerprint is a SHA-384 digest of 96 hexadecimal digits for `cnsa2` and a SHA-256 digest of 64 hexadecimal digits for `xwing`. The administrator hands the pin to clients through a channel that vault writers do not control, such as deployment configuration.
 3. A client reads the vault, checks it against its pin, checks that the key version has the algorithm the vault records, sends the ciphertext to Cloud KMS decapsulate, and derives the epoch master key with [HKDF](https://www.rfc-editor.org/rfc/rfc5869), SHA-384 for `cnsa2` and SHA-256 for `xwing`.
 4. The client derives each object key from the master key, the epoch and the object's `gs://` location, and seals the object with [AES-256-GCM](https://csrc.nist.gov/pubs/sp/800/38/d/final) behind an 18-byte header that starts with a magic that names the profile and the epoch byte.
 5. To decrypt, the client reads the profile and epoch from the header, loads that epoch's vault the same way, derives the same object key, and opens the object.
@@ -63,8 +63,8 @@ The reference client lives in the `client/` directory, and [client/README.md](./
 
 The key is software-protected with either algorithm, because Cloud KMS offers no HSM option for post-quantum key encapsulation today. The [algorithms reference](https://docs.cloud.google.com/kms/docs/algorithms#key_encapsulation_algorithms) lists `KEM_XWING`, `ML_KEM_768` and `ML_KEM_1024` under software and no key encapsulation algorithm under HSM. A test on 2026-12-07 confirmed this: `ML_KEM_1024` and `KEM_XWING` keys were created at `SOFTWARE` protection, and creating `KEM_XWING` and `ML_KEM_768` keys at `HSM` protection failed with `ALGORITHM_NOT_SUPPORTED_FOR_PROTECTION_LEVEL`.
 
-- The [compute-data-managed](../../../fast/assets/org-policy-packs/compute-data-managed/managed_policy.yaml) policy pack sets the [`cloudkms.allowedProtectionLevels`](https://docs.cloud.google.com/kms/docs/org-policy-constraints) constraint to `is:HSM` only, so key creation fails in any project under that pack.
-- Deploy this blueprint only in a project with an approved exception to that constraint that also allows `is:SOFTWARE`, scoped to the project rather than the folder. The pack provides such an exception for projects tagged `pqc-kms/software-keys`, as [Cloud KMS post-quantum software key exception](../../../fast/assets/org-policy-packs/README.md#cloud-kms-post-quantum-software-key-exception) describes.
+- The [compute-data-managed](../../../fast/assets/org-policy-packs/compute-data-managed/managed_policy.yaml) policy pack sets the [`cloudkms.allowedProtectionLevels`](https://docs.cloud.google.com/kms/docs/org-policy-constraints) constraint to `HSM` only, so key creation fails in any project under that pack.
+- Deploy this blueprint only in a project with an approved exception to that constraint that also allows `SOFTWARE`, scoped to the project rather than the folder. The pack provides such an exception for projects tagged `pqc-kms/software-keys`, as [Cloud KMS post-quantum software key exception](../../../fast/assets/org-policy-packs/README.md#cloud-kms-post-quantum-software-key-exception) describes.
 - Revisit the exception when Cloud KMS lists key encapsulation algorithms at HSM protection, and move to a new HSM key at that point.
 
 ## 5 Required roles
@@ -74,6 +74,8 @@ Grant the deploying identity these roles on `project_id`:
 - `roles/cloudkms.admin` to create the key ring and key and set their IAM policies.
 - `roles/storage.admin` to create the buckets and set their IAM policies.
 - `roles/serviceusage.serviceUsageAdmin` to enable the Cloud KMS and Cloud Storage APIs.
+
+With `storage_encryption_key` set, the deploying identity also needs `roles/browser` on `project_id` to read the project number, and `roles/cloudkms.admin` on that key or its project to grant the Cloud Storage service agent access.
 
 The blueprint grants these roles to the principals in `client_principals` and `vault_admin_principals`. The bindings are authoritative for each role on the key and the buckets that the blueprint creates.
 
@@ -108,6 +110,7 @@ The buckets keep enough history to recover from mistakes without keeping it fore
 - The data bucket deletes object versions `noncurrent_version_retention_days` days after they become noncurrent, 30 by default, with the [`daysSinceNoncurrentTime` lifecycle condition](https://docs.cloud.google.com/storage/docs/lifecycle). Set it to `null` to keep every version. A kept version opens only while the vault and the Cloud KMS key version of its epoch still exist, so keep both for as long as you keep the version.
 - The vault bucket has versioning and no lifecycle rule, because losing a vault makes every object of its epoch unreadable.
 - With `vault_protection.event_based_hold` set to `true`, the default, every new vault gets an event-based hold. Per [object holds](https://docs.cloud.google.com/storage/docs/object-holds), an object under a hold cannot be deleted or replaced. Releasing a hold needs `storage.objects.update`, as [Use object holds](https://docs.cloud.google.com/storage/docs/holding-objects) lists, which no role in this blueprint grants.
+- `storage_encryption_key` sets a default customer-managed encryption key (CMEK) on both buckets. Set it where the [`gcp.restrictNonCmekServices`](https://docs.cloud.google.com/kms/docs/cmek-org-policy) constraint covers `storage.googleapis.com`, as on IL5 Assured Workloads folders, because bucket creation fails there with `Error 412` until the bucket has a default CMEK. Give it the ID of an existing symmetric `ENCRYPT_DECRYPT` key in `location`, at the protection level your regime requires. The key encapsulation key `kem-0` cannot serve, because Cloud Storage accepts only a symmetric key as a bucket CMEK. The blueprint grants the Cloud Storage service agent of `project_id` `roles/cloudkms.cryptoKeyEncrypterDecrypter` on that key. The CMEK protects the stored bytes at rest, and the envelope still seals every object before upload.
 - `vault_protection.retention_period` adds a bucket [retention policy](https://docs.cloud.google.com/storage/docs/bucket-lock) in seconds, which prevents deleting any vault version until it reaches that age. The blueprint leaves the policy unlocked, because locking is permanent.
 
 ## 8 Audit logging
@@ -121,7 +124,7 @@ Cloud KMS records each `Decapsulate` call as a Data Access audit log entry of ty
 ## 9 Deployment steps
 
 1. Confirm the protection level exception in [section 4](#4-protection-level) is in place for `project_id`.
-2. Copy the sample variables file and set `project_id`, `prefix`, `environment`, `location` and the principal lists. Leave `kem_algorithm` at its `ML_KEM_1024` default for CNSA 2.0, or set it to `KEM_XWING`:
+2. Copy the sample variables file and set `project_id`, `prefix`, `environment`, `location` and the principal lists. Leave `kem_algorithm` at its `ML_KEM_1024` default for CNSA 2.0, or set it to `KEM_XWING`. Where an organization policy requires CMEK for Cloud Storage, as on IL5, also set `storage_encryption_key` as [section 7](#7-bucket-hardening) describes:
 
 ```bash
 cp terraform.tfvars.sample terraform.tfvars
@@ -173,8 +176,9 @@ terraform destroy
 | [kem_algorithm](variables.tf#L47) | Cloud KMS key encapsulation algorithm of the key. `ML_KEM_1024`, the default, is the CNSA 2.0 key establishment algorithm. `KEM_XWING` is the X-Wing hybrid of ML-KEM-768 and X25519, which is not a CNSA 2.0 algorithm. Choose it before the first apply: a key version keeps the algorithm it was created with, so changing it later does not convert existing versions. | <code>string</code> |  | <code>&#34;ML_KEM_1024&#34;</code> |
 | [name](variables.tf#L67) | Purpose token in resource names. The key ring is `<prefix>-<environment>-<name>`, the data bucket is `<prefix>-<environment>-<name>-0` and the vault bucket is `<prefix>-<environment>-<name>-vault-0`. | <code>string</code> |  | <code>&#34;pqc-envelope&#34;</code> |
 | [noncurrent_version_retention_days](variables.tf#L78) | Days after which the data bucket deletes noncurrent object versions. Set null to keep them. A kept version opens only while its epoch vault and key version exist. | <code>number</code> |  | <code>30</code> |
-| [vault_admin_principals](variables.tf#L109) | IAM principals that create epoch vaults with vault-init. Each gets `roles/cloudkms.publicKeyViewer` and `roles/cloudkms.decapsulator` on the key, and `roles/storage.objectCreator` and `roles/storage.objectViewer` on the vault bucket. Use `user:`, `group:`, `serviceAccount:`, `domain:`, `principal://` or `principalSet://` identifiers. | <code>list&#40;string&#41;</code> |  | <code>&#91;&#93;</code> |
-| [vault_protection](variables.tf#L125) | Protection of the vault bucket against deleting or replacing vaults. `event_based_hold` places an event-based hold on every new vault, which only a principal with `storage.objects.update` can release. `retention_period` adds an unlocked bucket retention policy in seconds. | <code>object&#40;&#123;&#8230;&#125;&#41;</code> |  | <code>&#123;&#125;</code> |
+| [storage_encryption_key](variables.tf#L109) | Cloud KMS key ID of an existing symmetric `ENCRYPT_DECRYPT` key that becomes the default customer-managed encryption key (CMEK) of both buckets, such as `projects/my-kms-project/locations/us-east4/keyRings/my-ring/cryptoKeys/my-key`. Set it where `gcp.restrictNonCmekServices` covers `storage.googleapis.com`, as on IL5 Assured Workloads folders. The key must be in the bucket location, and the blueprint grants the Cloud Storage service agent `roles/cloudkms.cryptoKeyEncrypterDecrypter` on it. The key encapsulation key cannot serve, because Cloud Storage CMEK needs a symmetric key. | <code>string</code> |  | <code>null</code> |
+| [vault_admin_principals](variables.tf#L125) | IAM principals that create epoch vaults with vault-init. Each gets `roles/cloudkms.publicKeyViewer` and `roles/cloudkms.decapsulator` on the key, and `roles/storage.objectCreator` and `roles/storage.objectViewer` on the vault bucket. Use `user:`, `group:`, `serviceAccount:`, `domain:`, `principal://` or `principalSet://` identifiers. | <code>list&#40;string&#41;</code> |  | <code>&#91;&#93;</code> |
+| [vault_protection](variables.tf#L141) | Protection of the vault bucket against deleting or replacing vaults. `event_based_hold` places an event-based hold on every new vault, which only a principal with `storage.objects.update` can release. `retention_period` adds an unlocked bucket retention policy in seconds. | <code>object&#40;&#123;&#8230;&#125;&#41;</code> |  | <code>&#123;&#125;</code> |
 
 ## Outputs
 
@@ -182,6 +186,6 @@ terraform destroy
 |---|---|:---:|
 | [bucket_name](outputs.tf#L15) | Name of the data bucket that stores the sealed objects. |  |
 | [key_id](outputs.tf#L20) | Fully qualified ID of the key encapsulation key. |  |
-| [key_version_name_pattern](outputs.tf#L25) | Key version resource name with a `{version}` placeholder. Replace it with the version number, which is 1 for the version created at deploy. |  |
-| [vault_bucket_name](outputs.tf#L30) | Name of the vault bucket that stores one vault per epoch. |  |
+| [key_version_name_pattern](outputs.tf#L26) | Key version resource name with a `{version}` placeholder. Replace it with the version number, which is 1 for the version created at deploy. |  |
+| [vault_bucket_name](outputs.tf#L31) | Name of the vault bucket that stores one vault per epoch. |  |
 <!-- END TFDOC -->

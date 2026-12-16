@@ -6,6 +6,11 @@ location    = "us-east4"
 # ML_KEM_1024 (CNSA 2.0, the default) or KEM_XWING.
 kem_algorithm = "ML_KEM_1024"
 
+# Default CMEK for both buckets. Set it where gcp.restrictNonCmekServices
+# covers storage.googleapis.com, as on IL5 Assured Workloads folders. Use an
+# existing symmetric ENCRYPT_DECRYPT key in the bucket location.
+# storage_encryption_key = "projects/my-kms-project/locations/us-east4/keyRings/my-ring/cryptoKeys/my-key"
+
 client_principals = [
   "serviceAccount:envelope-client@my-project.iam.gserviceaccount.com",
 ]

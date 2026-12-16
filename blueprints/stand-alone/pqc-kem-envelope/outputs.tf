@@ -19,12 +19,13 @@ output "bucket_name" {
 
 output "key_id" {
   description = "Fully qualified ID of the key encapsulation key."
-  value       = module.kms.key_ids[local.key_name]
+  value       = google_kms_crypto_key.kem.id
+  depends_on  = [google_kms_crypto_key_iam_binding.kem]
 }
 
 output "key_version_name_pattern" {
   description = "Key version resource name with a `{version}` placeholder. Replace it with the version number, which is 1 for the version created at deploy."
-  value       = "${module.kms.key_ids[local.key_name]}/cryptoKeyVersions/{version}"
+  value       = "${google_kms_crypto_key.kem.id}/cryptoKeyVersions/{version}"
 }
 
 output "vault_bucket_name" {

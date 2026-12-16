@@ -55,6 +55,14 @@ locals {
   }
   key_name = "kem-0"
   services = toset(["cloudkms.googleapis.com", "storage.googleapis.com"])
+  # Built from the project number so the member stays known at plan time.
+  storage_service_agent = (
+    var.storage_encryption_key == null ? null : join("", [
+      "serviceAccount:service-",
+      data.google_project.current[0].number,
+      "@gs-project-accounts.iam.gserviceaccount.com",
+    ])
+  )
   vault_bucket_iam = {
     for role, members in local._vault_bucket_iam :
     role => distinct(members) if length(members) > 0
@@ -75,26 +83,61 @@ module "kms" {
     location = var.location
     name     = local.base_name
   }
-  keys = {
-    (local.key_name) = {
-      # Cloud KMS offers KEY_ENCAPSULATION keys at SOFTWARE protection only.
-      purpose = "KEY_ENCAPSULATION"
-      version_template = {
-        algorithm        = var.kem_algorithm
-        protection_level = "SOFTWARE"
-      }
-      iam = local.key_iam
-    }
-  }
   depends_on = [google_project_service.default]
 }
 
-module "gcs" {
-  source     = "../../../modules/gcs"
+# modules/kms, which is synced from Cloud Foundation Fabric, does not accept
+# the KEY_ENCAPSULATION purpose yet, so the module creates the key ring and
+# these resources create the key and its authoritative role bindings.
+resource "google_kms_crypto_key" "kem" {
+  key_ring = module.kms.keyring.id
+  name     = local.key_name
+  purpose  = "KEY_ENCAPSULATION"
+
+  # Cloud KMS offers KEY_ENCAPSULATION keys at SOFTWARE protection only.
+  version_template {
+    algorithm        = var.kem_algorithm
+    protection_level = "SOFTWARE"
+  }
+}
+
+resource "google_kms_crypto_key_iam_binding" "kem" {
+  for_each      = local.key_iam
+  crypto_key_id = google_kms_crypto_key.kem.id
+  role          = each.key
+  members       = each.value
+}
+
+# Default CMEK for both buckets. Cloud Storage accepts only a symmetric
+# ENCRYPT_DECRYPT key here, so the key encapsulation key cannot serve.
+data "google_project" "current" {
+  count      = var.storage_encryption_key == null ? 0 : 1
   project_id = var.project_id
-  prefix     = "${var.prefix}-${var.environment}"
-  name       = "${var.name}-0"
-  location   = var.location
+}
+
+# Reading the service account after enabling storage.googleapis.com creates
+# the Cloud Storage service agent on a new project before the IAM grant runs.
+data "google_storage_project_service_account" "default" {
+  count      = var.storage_encryption_key == null ? 0 : 1
+  project    = var.project_id
+  depends_on = [google_project_service.default]
+}
+
+resource "google_kms_crypto_key_iam_member" "storage_cmek" {
+  count         = var.storage_encryption_key == null ? 0 : 1
+  crypto_key_id = var.storage_encryption_key
+  role          = "roles/cloudkms.cryptoKeyEncrypterDecrypter"
+  member        = local.storage_service_agent
+  depends_on    = [data.google_storage_project_service_account.default]
+}
+
+module "gcs" {
+  source         = "../../../modules/gcs"
+  project_id     = var.project_id
+  prefix         = "${var.prefix}-${var.environment}"
+  name           = "${var.name}-0"
+  location       = var.location
+  encryption_key = var.storage_encryption_key
 
   # CIS Compliance Benchmark 5.1
   public_access_prevention = "enforced"
@@ -106,17 +149,21 @@ module "gcs" {
   lifecycle_rules = local.data_lifecycle_rules
   force_destroy   = var.bucket_force_destroy
   iam             = local.data_bucket_iam
-  depends_on      = [google_project_service.default]
+  depends_on = [
+    google_kms_crypto_key_iam_member.storage_cmek,
+    google_project_service.default,
+  ]
 }
 
 # Vaults live apart from the data so that clients, which can create data
 # objects, cannot create or replace a vault.
 module "gcs-vault" {
-  source     = "../../../modules/gcs"
-  project_id = var.project_id
-  prefix     = "${var.prefix}-${var.environment}"
-  name       = "${var.name}-vault-0"
-  location   = var.location
+  source         = "../../../modules/gcs"
+  project_id     = var.project_id
+  prefix         = "${var.prefix}-${var.environment}"
+  name           = "${var.name}-vault-0"
+  location       = var.location
+  encryption_key = var.storage_encryption_key
 
   # CIS Compliance Benchmark 5.1
   public_access_prevention = "enforced"
@@ -133,5 +180,8 @@ module "gcs-vault" {
   )
   force_destroy = var.bucket_force_destroy
   iam           = local.vault_bucket_iam
-  depends_on    = [google_project_service.default]
+  depends_on = [
+    google_kms_crypto_key_iam_member.storage_cmek,
+    google_project_service.default,
+  ]
 }

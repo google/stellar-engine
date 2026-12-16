@@ -33,22 +33,22 @@ run "plan_ml_kem_1024_key_and_bucket" {
   command = plan
 
   assert {
-    condition     = module.kms.keys["kem-0"].purpose == "KEY_ENCAPSULATION"
+    condition     = google_kms_crypto_key.kem.purpose == "KEY_ENCAPSULATION"
     error_message = "Expected the key purpose to be KEY_ENCAPSULATION."
   }
 
   assert {
-    condition     = module.kms.keys["kem-0"].version_template[0].algorithm == "ML_KEM_1024"
+    condition     = google_kms_crypto_key.kem.version_template[0].algorithm == "ML_KEM_1024"
     error_message = "Expected the default key version template algorithm to be ML_KEM_1024, the CNSA 2.0 key establishment algorithm."
   }
 
   assert {
-    condition     = module.kms.keys["kem-0"].version_template[0].protection_level == "SOFTWARE"
+    condition     = google_kms_crypto_key.kem.version_template[0].protection_level == "SOFTWARE"
     error_message = "Expected SOFTWARE protection, the only level Cloud KMS offers for KEY_ENCAPSULATION."
   }
 
   assert {
-    condition     = module.kms.keys["kem-0"].rotation_period == null
+    condition     = google_kms_crypto_key.kem.rotation_period == null
     error_message = "Expected no rotation period on the asymmetric key."
   }
 
@@ -132,6 +132,26 @@ run "plan_ml_kem_1024_key_and_bucket" {
 
   assert {
     condition = (
+      toset(keys(google_kms_crypto_key_iam_binding.kem)) == toset(keys(local.key_iam))
+      && alltrue([
+        for role, binding in google_kms_crypto_key_iam_binding.kem :
+        binding.role == role && binding.members == toset(local.key_iam[role])
+      ])
+    )
+    error_message = "Expected one authoritative binding on the key for each role in key_iam."
+  }
+
+  assert {
+    condition = (
+      length(google_kms_crypto_key_iam_member.storage_cmek) == 0
+      && length(module.gcs.bucket.encryption) == 0
+      && length(module.gcs-vault.bucket.encryption) == 0
+    )
+    error_message = "Expected no default CMEK and no Cloud Storage service agent grant when storage_encryption_key is unset."
+  }
+
+  assert {
+    condition = (
       local.data_bucket_iam["roles/storage.objectCreator"] == tolist([
         "serviceAccount:client@test-workload-0.iam.gserviceaccount.com",
         "group:clients@example.com",
@@ -180,7 +200,7 @@ run "apply_outputs" {
   }
 
   override_resource {
-    target = module.kms.google_kms_crypto_key.default
+    target = google_kms_crypto_key.kem
     values = {
       id = "projects/test-workload-0/locations/us-east4/keyRings/test-dev-pqc-envelope/cryptoKeys/kem-0"
     }
@@ -216,9 +236,9 @@ run "plan_xwing_key" {
 
   assert {
     condition = (
-      module.kms.keys["kem-0"].purpose == "KEY_ENCAPSULATION"
-      && module.kms.keys["kem-0"].version_template[0].algorithm == "KEM_XWING"
-      && module.kms.keys["kem-0"].version_template[0].protection_level == "SOFTWARE"
+      google_kms_crypto_key.kem.purpose == "KEY_ENCAPSULATION"
+      && google_kms_crypto_key.kem.version_template[0].algorithm == "KEM_XWING"
+      && google_kms_crypto_key.kem.version_template[0].protection_level == "SOFTWARE"
     )
     error_message = "Expected a SOFTWARE KEM_XWING key encapsulation key when kem_algorithm is KEM_XWING."
   }
@@ -276,6 +296,60 @@ run "plan_without_principals_skips_iam" {
     )
     error_message = "Expected no IAM bindings when no principals are given."
   }
+
+  assert {
+    condition     = length(google_kms_crypto_key_iam_binding.kem) == 0
+    error_message = "Expected no key bindings when no principals are given."
+  }
+}
+
+run "plan_storage_cmek_on_both_buckets" {
+  command = plan
+
+  variables {
+    storage_encryption_key = "projects/test-kms-0/locations/us-east4/keyRings/test-ring/cryptoKeys/gcs"
+  }
+
+  override_data {
+    target = data.google_project.current
+    values = {
+      number = "123456789012"
+    }
+  }
+
+  assert {
+    condition = (
+      module.gcs.bucket.encryption[0].default_kms_key_name == var.storage_encryption_key
+      && module.gcs-vault.bucket.encryption[0].default_kms_key_name == var.storage_encryption_key
+    )
+    error_message = "Expected storage_encryption_key to be the default CMEK of the data bucket and the vault bucket."
+  }
+
+  assert {
+    condition = (
+      google_kms_crypto_key_iam_member.storage_cmek[0].crypto_key_id == var.storage_encryption_key
+      && google_kms_crypto_key_iam_member.storage_cmek[0].role == "roles/cloudkms.cryptoKeyEncrypterDecrypter"
+      && google_kms_crypto_key_iam_member.storage_cmek[0].member == "serviceAccount:service-123456789012@gs-project-accounts.iam.gserviceaccount.com"
+    )
+    error_message = "Expected the Cloud Storage service agent of the project to get cryptoKeyEncrypterDecrypter on the CMEK key."
+  }
+
+  assert {
+    condition     = google_kms_crypto_key.kem.purpose == "KEY_ENCAPSULATION"
+    error_message = "Expected the key encapsulation key to stay separate from the bucket CMEK key."
+  }
+}
+
+run "reject_storage_encryption_key_that_is_not_a_key_id" {
+  command = plan
+
+  variables {
+    storage_encryption_key = "projects/test-kms-0/locations/us-east4/keyRings/test-ring"
+  }
+
+  expect_failures = [
+    var.storage_encryption_key,
+  ]
 }
 
 run "plan_vault_retention_and_kept_versions" {

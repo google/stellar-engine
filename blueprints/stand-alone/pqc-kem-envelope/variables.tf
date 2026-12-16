@@ -106,6 +106,22 @@ variable "project_id" {
   }
 }
 
+variable "storage_encryption_key" {
+  description = "Cloud KMS key ID of an existing symmetric `ENCRYPT_DECRYPT` key that becomes the default customer-managed encryption key (CMEK) of both buckets, such as `projects/my-kms-project/locations/us-east4/keyRings/my-ring/cryptoKeys/my-key`. Set it where `gcp.restrictNonCmekServices` covers `storage.googleapis.com`, as on IL5 Assured Workloads folders. The key must be in the bucket location, and the blueprint grants the Cloud Storage service agent `roles/cloudkms.cryptoKeyEncrypterDecrypter` on it. The key encapsulation key cannot serve, because Cloud Storage CMEK needs a symmetric key."
+  type        = string
+  default     = null
+  validation {
+    condition = (
+      var.storage_encryption_key == null
+      || can(regex(
+        "^projects/[^/]+/locations/[^/]+/keyRings/[^/]+/cryptoKeys/[^/]+$",
+        var.storage_encryption_key
+      ))
+    )
+    error_message = "storage_encryption_key must be a Cloud KMS key ID such as projects/<project>/locations/<location>/keyRings/<key ring>/cryptoKeys/<key>, or null."
+  }
+}
+
 variable "vault_admin_principals" {
   description = "IAM principals that create epoch vaults with vault-init. Each gets `roles/cloudkms.publicKeyViewer` and `roles/cloudkms.decapsulator` on the key, and `roles/storage.objectCreator` and `roles/storage.objectViewer` on the vault bucket. Use `user:`, `group:`, `serviceAccount:`, `domain:`, `principal://` or `principalSet://` identifiers."
   type        = list(string)
