@@ -58,7 +58,7 @@ For more information, please see the individual README files in each blueprint's
 
 Note: do not deploy [VPC Peering Project](./stand-alone/vpc-peering-project/) inside a landing zone already managed by Stellar Engine Stage 2 networking.
 
-Note: [Post-Quantum Envelope](./stand-alone/pqc-kem-envelope/) creates a `SOFTWARE` Cloud KMS key, so its project needs an exception to the HSM-only `cloudkms.allowedProtectionLevels` policy in the `compute-data-managed` policy pack.
+Note: [Post-Quantum Envelope](./stand-alone/pqc-kem-envelope/) creates a `SOFTWARE` Cloud KMS key, so its project needs an exception to the HSM-only `cloudkms.allowedProtectionLevels` policy in the `compute-data-managed` policy pack. In an IL5 Assured Workloads folder, also set its `storage_encryption_key` variable, because Cloud Storage buckets there need a default CMEK.
 
 <br>
 
