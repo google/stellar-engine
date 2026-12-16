@@ -281,10 +281,11 @@ def _lint_restrict_service_usage_rule(rule, raw_key, rel_path):
 def lint_hsm_only_kms_protection_levels(spec, rel_path):
     """Checks an HSM-only cloudkms.allowedProtectionLevels policy.
 
-    Unconditional rules may allow only is:HSM. The single conditional rule may
-    allow only is:SOFTWARE and only where the pqc-kms/software-keys tag is
+    Unconditional rules may allow only HSM. The single conditional rule may
+    allow only SOFTWARE and only where the pqc-kms/software-keys tag is
     bound, because Cloud KMS offers post-quantum algorithms only at SOFTWARE
-    protection level.
+    protection level. Values must be the bare names: an "is:" prefixed value
+    raises an Assured Workloads violation below an IL5 folder.
     """
     errors = []
     rules = spec.get("rules") if isinstance(spec, dict) else None
@@ -306,16 +307,16 @@ def lint_hsm_only_kms_protection_levels(spec, rel_path):
             conditional.append(rule)
         else:
             unconditional.append(rule)
-    if [r["allow"].get("values") for r in unconditional] != [["is:HSM"]]:
+    if [r["allow"].get("values") for r in unconditional] != [["HSM"]]:
         errors.append(
-            f"{rel_path}: exactly one unconditional rule must allow only is:HSM"
+            f"{rel_path}: exactly one unconditional rule must allow only HSM"
         )
     if len(conditional) > 1:
         errors.append(f"{rel_path}: at most one conditional rule is allowed")
     for rule in conditional:
-        if rule["allow"].get("values") != ["is:SOFTWARE"]:
+        if rule["allow"].get("values") != ["SOFTWARE"]:
             errors.append(
-                f"{rel_path}: conditional rule must allow only is:SOFTWARE"
+                f"{rel_path}: conditional rule must allow only SOFTWARE"
             )
         condition = rule.get("condition")
         expression = (
@@ -752,11 +753,11 @@ class TestOrgPolicyPackLint(unittest.TestCase):
         self.assertNotIn("inherit_from_parent", spec)
         self.assertEqual(
             [r for r in spec["rules"] if "condition" not in r],
-            [{"allow": {"values": ["is:HSM"]}}],
+            [{"allow": {"values": ["HSM"]}}],
         )
         conditional = [r for r in spec["rules"] if "condition" in r]
         self.assertEqual(len(conditional), 1)
-        self.assertEqual(conditional[0]["allow"], {"values": ["is:SOFTWARE"]})
+        self.assertEqual(conditional[0]["allow"], {"values": ["SOFTWARE"]})
         self.assertEqual(
             conditional[0]["condition"]["expression"],
             "resource.matchTag('<ORGANIZATION_ID>/pqc-kms', 'software-keys')",
@@ -883,19 +884,29 @@ class TestOrgPolicyLintRejectsDefects(unittest.TestCase):
                 "'software-keys')"
             )
         }
-        hsm_rule = {"allow": {"values": ["is:HSM"]}}
+        hsm_rule = {"allow": {"values": ["HSM"]}}
         cases = {
             "org-wide software": {
-                "rules": [{"allow": {"values": ["is:HSM", "is:SOFTWARE"]}}]
+                "rules": [{"allow": {"values": ["HSM", "SOFTWARE"]}}]
             },
             "unconditional software rule": {
-                "rules": [hsm_rule, {"allow": {"values": ["is:SOFTWARE"]}}]
+                "rules": [hsm_rule, {"allow": {"values": ["SOFTWARE"]}}]
             },
             "allow all": {"rules": [{"allow": {"all": True}}]},
+            "prefixed hsm": {"rules": [{"allow": {"values": ["is:HSM"]}}]},
+            "prefixed software": {
+                "rules": [
+                    {
+                        "allow": {"values": ["is:SOFTWARE"]},
+                        "condition": tag_condition,
+                    },
+                    hsm_rule,
+                ]
+            },
             "conditional external": {
                 "rules": [
                     {
-                        "allow": {"values": ["is:EXTERNAL"]},
+                        "allow": {"values": ["EXTERNAL"]},
                         "condition": tag_condition,
                     },
                     hsm_rule,
@@ -904,7 +915,7 @@ class TestOrgPolicyLintRejectsDefects(unittest.TestCase):
             "always-true condition": {
                 "rules": [
                     {
-                        "allow": {"values": ["is:SOFTWARE"]},
+                        "allow": {"values": ["SOFTWARE"]},
                         "condition": {"expression": "true"},
                     },
                     hsm_rule,
@@ -913,7 +924,7 @@ class TestOrgPolicyLintRejectsDefects(unittest.TestCase):
             "widened tag condition": {
                 "rules": [
                     {
-                        "allow": {"values": ["is:SOFTWARE"]},
+                        "allow": {"values": ["SOFTWARE"]},
                         "condition": {
                             "expression": (
                                 tag_condition["expression"]
@@ -928,7 +939,7 @@ class TestOrgPolicyLintRejectsDefects(unittest.TestCase):
             "missing hsm rule": {
                 "rules": [
                     {
-                        "allow": {"values": ["is:SOFTWARE"]},
+                        "allow": {"values": ["SOFTWARE"]},
                         "condition": tag_condition,
                     }
                 ]

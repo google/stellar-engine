@@ -17,9 +17,9 @@ cloudkms.allowedProtectionLevels:
   rules:
     - allow:
         values:
-          - is:SOFTWARE
+          - SOFTWARE
       condition:
         expression: resource.matchTag('<ORGANIZATION_ID>/pqc-kms', 'software-keys')
     - allow:
         values:
-          - is:HSM
+          - HSM
