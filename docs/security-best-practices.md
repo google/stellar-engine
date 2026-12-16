@@ -232,7 +232,7 @@ Use these pages to plan and track the move to post-quantum cryptography:
 
 - The [CNSA 2.0 cryptography mapping](./pqc-cnsa2-mapping.md) lists every place Stellar Engine chooses an algorithm, compares each choice with NSA CNSA 2.0, and names the change that addresses it.
 - The [crypto inventory runbook](./runbooks/crypto-inventory.md) lists Cloud KMS keys, SSL policies, Cloud VPN tunnels, and CA Service certificate authorities with their algorithms through one read-only command, and explains how to act on each flag.
-- The [KMS module post-quantum keys](../modules/kms/README.md#post-quantum-keys) example creates ML-KEM, X-Wing, and ML-DSA keys at the `SOFTWARE` protection level, the only level Cloud KMS lists for those algorithms.
+- Stage 3 creates [post-quantum signing keys](../fast/stages-aw/3-security/README.md#protection-level-and-post-quantum-keys) such as ML-DSA-87 at the `SOFTWARE` protection level, the only level Cloud KMS lists for the post-quantum algorithms. The synced `kms` module does not accept the `KEY_ENCAPSULATION` purpose yet, so create ML-KEM keys with the `google_kms_crypto_key` resource.
 - The [Cloud KMS post-quantum software key exception](../fast/assets/org-policy-packs/README.md#cloud-kms-post-quantum-software-key-exception) in the `compute-data-managed` policy pack allows `SOFTWARE` beside `HSM` only in a project tagged `pqc-kms/software-keys`.
 - [Load balancer TLS](#load-balancer-tls) covers the `post_quantum_key_exchange` setting on SSL policies and the test that guards it.
 
