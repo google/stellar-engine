@@ -27,7 +27,7 @@ data "google_project" "current" {
 # }
 
 resource "google_service_account" "gke" {
-  account_id = substr("gke-${var.main_project_id}", 0, 30)
+  account_id = trimsuffix(substr("gke-${var.main_project_id}", 0, 30), "-")
   project    = var.main_project_id
 }
 
