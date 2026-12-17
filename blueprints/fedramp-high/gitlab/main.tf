@@ -27,7 +27,7 @@ resource "google_service_account" "gitlab_sa" {
 }
 
 resource "google_service_account" "gitlab_node_sa" {
-  account_id   = substr("gitlab-node-${var.project_id}", 0, 30)
+  account_id = trimsuffix(substr("gitlab-node-${var.project_id}", 0, 30), "-")
   display_name = "gitlab-gke-node-sa"
 }
 resource "google_project_iam_member" "gke_cluster_admin" {
