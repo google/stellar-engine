@@ -98,6 +98,12 @@ module "postgres" {
 
   encryption_key_name = var.kms_key_name
 
+  # CIS Compliance Benchmark 6.4 / NIST 800-53r5 SC-8: enforce TLS on all
+  # direct database connections.
+  ssl = {
+    mode = "ENCRYPTED_ONLY"
+  }
+
   backup_configuration = {
     enabled  = true
     location = var.region
