@@ -241,6 +241,10 @@ class TestCicdWorkflowHardening(unittest.TestCase):
                 )
                 parsed = yaml.safe_load(rendered)
                 uses_refs = [
+                    job["uses"]
+                    for job in parsed["jobs"].values()
+                    if "uses" in job
+                ] + [
                     step["uses"]
                     for job in parsed["jobs"].values()
                     for step in job.get("steps", [])
