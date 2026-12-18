@@ -186,6 +186,34 @@ locals {
       ]
     }
   }
+  # Policy files load through yamldecode() without templating, so a pack
+  # placeholder such as <ORGANIZATION_ID> would reach the API verbatim.
+  _org_policy_placeholder_keys = sort([
+    for k, v in local.org_policies : k
+    if anytrue([
+      for s in flatten([
+        for r in v.rules : concat(
+          try(r.allow.values[*], []),
+          try(r.deny.values[*], []),
+          try([r.condition.expression], []),
+        )
+      ]) : can(regex("<[A-Z][A-Z0-9_]*>", s))
+    ])
+  ])
+}
+
+# Fail the plan when a loaded org policy still carries a template placeholder.
+resource "terraform_data" "org_policy_placeholder_validation" {
+  lifecycle {
+    precondition {
+      condition = length(local._org_policy_placeholder_keys) == 0
+      error_message = join(" ", [
+        "Org policy rule values or condition expressions contain an",
+        "unreplaced <PLACEHOLDER>; copy the pack and replace it first:",
+        "${join(", ", local._org_policy_placeholder_keys)}.",
+      ])
+    }
+  }
 }
 
 # TODO: add a check block to ensure our custom roles exist in the factory files
