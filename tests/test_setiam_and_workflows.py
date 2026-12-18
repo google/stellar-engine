@@ -230,6 +230,30 @@ class TestCicdWorkflowHardening(unittest.TestCase):
                     )
                     self.assertIn("rm -f tfplan.binary", apply_yaml)
 
+    def test_github_workflow_templates_pin_all_actions_to_full_commit_shas(
+        self,
+    ):
+        pinned_action_re = re.compile(r"^[^@\s]+@[0-9a-f]{40}$")
+        for tpl_path in _GITHUB_TEMPLATES:
+            with self.subTest(template=str(tpl_path.relative_to(_REPO_ROOT))):
+                rendered = _render_template(
+                    tpl_path.read_text(encoding="utf-8"), []
+                )
+                parsed = yaml.safe_load(rendered)
+                uses_refs = [
+                    step["uses"]
+                    for job in parsed["jobs"].values()
+                    for step in job.get("steps", [])
+                    if "uses" in step
+                ]
+                self.assertGreaterEqual(len(uses_refs), 10)
+                for ref in uses_refs:
+                    self.assertRegex(
+                        ref,
+                        pinned_action_re,
+                        f"Unpinned GitHub Action reference: {ref}",
+                    )
+
     def test_gitlab_workflows_separate_mr_plan_and_protected_apply(self):
         var_cases = (
             [],
