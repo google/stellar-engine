@@ -79,6 +79,11 @@ run "default_self_signed_https_load_balancer_and_secret_manager" {
   }
 
   assert {
+    condition     = google_compute_region_ssl_policy.default.post_quantum_key_exchange == "ENABLED"
+    error_message = "Regional SSL policy must set post_quantum_key_exchange to ENABLED so X25519MLKEM768 is never deferred."
+  }
+
+  assert {
     condition     = tls_self_signed_cert.default[0].subject[0].common_name == "gitlab.example.com"
     error_message = "Self-signed certificate common_name must be the hostname without scheme."
   }

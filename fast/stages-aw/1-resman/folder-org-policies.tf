@@ -66,8 +66,15 @@ locals {
       for v in values(yamldecode(file(f.path))) : (
         v == null ? true : (
           !can(keys(v)) ? false : (
+            # rules must be a sequence of mappings. Rules of different shapes,
+            # such as one with a condition and one without, decode to a tuple
+            # that tolist() rejects, so check each element instead.
             contains(keys(v), "rules")
-            ? (v.rules != null && can(tolist(v.rules)))
+            ? (
+              v.rules != null &&
+              !can(keys(v.rules)) &&
+              can([for r in v.rules : keys(r)])
+            )
             : true
           )
         )
@@ -134,6 +141,37 @@ locals {
       )
     )
   ]
+  # Policy files and inline maps reach the API without templating, so a pack
+  # placeholder such as <ORGANIZATION_ID> must be replaced before planning.
+  _fop_placeholder_keys = distinct([
+    for e in concat(
+      flatten([
+        for f in local._fop_valid_files : [
+          for k, v in yamldecode(file(f.path)) : {
+            name  = "${f.scope}/${f.dir}: ${k}"
+            rules = try(v.rules[*], [])
+          }
+        ]
+      ]),
+      flatten([
+        for t, policies in local._fop_tenant_org_policies : [
+          for k, v in policies : {
+            name  = "tenants.${t}.org_policies: ${k}"
+            rules = try(v.rules[*], [])
+          }
+        ]
+      ]),
+    ) : e.name
+    if anytrue([
+      for s in flatten([
+        for r in e.rules : concat(
+          try(r.allow.values[*], []),
+          try(r.deny.values[*], []),
+          try([r.condition.expression], []),
+        )
+      ]) : can(regex("<[A-Z][A-Z0-9_]*>", s))
+    ])
+  ])
   _fop_enabled = (
     length(local._fop_bases) > 0 ||
     anytrue([
@@ -180,7 +218,7 @@ resource "terraform_data" "folder_org_policy_validation" {
       condition = length(local._fop_invalid_yaml_files) == 0
       error_message = join(" ", [
         "Folder org policy factory files must decode to YAML mappings",
-        "with object values and list rules:",
+        "with object values and rules given as a list of mappings:",
         "${join(", ", local._fop_invalid_yaml_files)}.",
       ])
     }
@@ -190,6 +228,14 @@ resource "terraform_data" "folder_org_policy_validation" {
         "Folder org policies must not manage Assured Workloads internal",
         "regulatory constraints or organization-only constraints:",
         "${join(", ", local._fop_blocked_keys)}.",
+      ])
+    }
+    precondition {
+      condition = length(local._fop_placeholder_keys) == 0
+      error_message = join(" ", [
+        "Folder org policy rule values or condition expressions contain an",
+        "unreplaced <PLACEHOLDER>; replace it in the copied pack first:",
+        "${join(", ", local._fop_placeholder_keys)}.",
       ])
     }
     precondition {

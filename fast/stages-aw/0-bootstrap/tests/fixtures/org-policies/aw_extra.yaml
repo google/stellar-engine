@@ -13,6 +13,12 @@
 # limitations under the License.
 
 ---
+cloudkms.allowedProtectionLevels:
+  rules:
+    - allow:
+        values:
+          - HSM
+
 gcp.restrictCmekCryptoKeyProjects:
   rules:
     - allow:
