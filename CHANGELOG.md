@@ -1,6 +1,16 @@
 # Changelog
 
 
+## [8.0.2](https://github.com/google/stellar-engine/compare/v8.0.1...v8.0.2) (2026-12-19)
+
+
+### Bug Fixes
+
+* **docs:** update artifact template headers and clean up reference files ([#820](https://github.com/google/stellar-engine/issues/820)) ([18269c0](https://github.com/google/stellar-engine/commit/18269c06227c57ea9356fbeb6117865cf3b9508a))
+  * Updates compliance artifact spreadsheet templates with neutral classification headers and removes obsolete metadata while preserving eMASS ingestion row offsets for FedRAMP High and DoD IL5 deployments ([#820](https://github.com/google/stellar-engine/issues/820)).
+* **stages-aw:** pin GitHub Actions to commit SHAs in FAST workflow templates ([#817](https://github.com/google/stellar-engine/issues/817)) ([f7c8c33](https://github.com/google/stellar-engine/commit/f7c8c33b5fbdb610425e1fdfe6f6fc124b6341e5))
+  * Pins GitHub Actions references to immutable commit SHAs in FAST workflow templates to protect generated CI/CD deployment pipelines from upstream tag-retargeting supply-chain risks ([#817](https://github.com/google/stellar-engine/issues/817)).
+
 ## [8.0.1](https://github.com/google/stellar-engine/compare/v8.0.0...v8.0.1) (2026-12-09)
 
 
