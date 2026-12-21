@@ -117,6 +117,14 @@ run "default_gcs_location_follows_region_and_data_disk_defaults_pd_balanced" {
     condition     = local.gitlab_attached_disks.data.initialize_params.type == "pd-balanced"
     error_message = "Default data_disk.type must wire pd-balanced into local.gitlab_attached_disks."
   }
+
+  assert {
+    condition = (
+      module.db.instances["primary"].settings[0].ip_configuration[0].ssl_mode
+      == "ENCRYPTED_ONLY"
+    )
+    error_message = "Cloud SQL must enforce TLS (ENCRYPTED_ONLY)."
+  }
 }
 
 run "respects_custom_gcs_location_and_data_disk_type" {

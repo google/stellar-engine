@@ -93,6 +93,14 @@ run "plan_default_uses_private_services_access" {
   }
 
   assert {
+    condition = (
+      module.postgres.instances["primary"].settings[0].ip_configuration[0].ssl_mode
+      == "ENCRYPTED_ONLY"
+    )
+    error_message = "Expected Cloud SQL to enforce TLS (ENCRYPTED_ONLY)."
+  }
+
+  assert {
     condition     = output.psc_dns_name == null && output.psc_service_attachment_link == null
     error_message = "Expected the Private Service Connect outputs to be null by default."
   }
@@ -139,6 +147,14 @@ run "plan_psc_config_uses_private_service_connect" {
       == false
     )
     error_message = "Expected the instance to have no public IPv4 address."
+  }
+
+  assert {
+    condition = (
+      module.postgres.instances["primary"].settings[0].ip_configuration[0].ssl_mode
+      == "ENCRYPTED_ONLY"
+    )
+    error_message = "Expected Cloud SQL to enforce TLS (ENCRYPTED_ONLY) with Private Service Connect."
   }
 }
 
