@@ -32,6 +32,7 @@ gitlab_rails['db_encoding'] = 'utf8'
 gitlab_rails['db_host'] = '${cloudsql.host}'
 gitlab_rails['db_port'] = 5432
 gitlab_rails['db_password'] = '${cloudsql.password}'
+gitlab_rails['db_sslmode'] = 'require'
 
 # https://docs.gitlab.com/ee/administration/object_storage.html#google-cloud-storage-gcs
 # Consolidated object storage configuration

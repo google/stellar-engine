@@ -85,6 +85,7 @@ run_pr() {
   (
     cd "${WORK}"
     TARGET=v2.0.0 CONFLICTS="$2" PROVIDER_MAJOR_CHANGE=false \
+      GIT_AUTHOR_NAME="bot" GIT_AUTHOR_EMAIL="bot@example.com" \
       REPORT="${TMP}/report.md" bash tools/cff-sync-pr.sh >/dev/null 2>&1
   )
 }
@@ -149,7 +150,8 @@ rm -f "${GH_PR_NUMBER_FILE}"
 (
   cd "${WORK}"
   SYNC_BRANCH=chore/cff-sync-paths TARGET=v2.0.0 CONFLICTS=0 \
-    PROVIDER_MAJOR_CHANGE=false REPORT="${TMP}/report.md" \
+    PROVIDER_MAJOR_CHANGE=false GIT_AUTHOR_NAME="bot" \
+    GIT_AUTHOR_EMAIL="bot@example.com" REPORT="${TMP}/report.md" \
     bash tools/cff-sync-pr.sh >"${TMP}/paths.txt" 2>&1
 )
 PATHS_HEAD="$(git -C "${TMP}/remote.git" rev-parse --verify --quiet \
@@ -171,10 +173,17 @@ printf 'v4\n' >"${WORK}/modules/alpha/main.tf"
   cd "${WORK}"
   GITHUB_REPOSITORY=google/stellar-engine SYNC_BRANCH=chore/cff-sync-owner \
     TARGET=v2.0.0 CONFLICTS=0 PROVIDER_MAJOR_CHANGE=false \
+    GIT_AUTHOR_NAME="bot" GIT_AUTHOR_EMAIL="bot@example.com" \
     REPORT="${TMP}/report.md" bash tools/cff-sync-pr.sh >/dev/null 2>&1
 )
 assert_true "prefixes --head with the repository owner" \
   'grep "^pr list" "${GH_LOG}" | grep -q -- "--head google:chore/cff-sync-owner"'
+
+# 7. Fails fast when bot git identity environment variables are missing.
+assert_true "requires GIT_AUTHOR_NAME and GIT_AUTHOR_EMAIL" \
+  '! (cd "${WORK}" && env -u GIT_AUTHOR_NAME -u GIT_AUTHOR_EMAIL \
+    TARGET=v2.0.0 CONFLICTS=0 PROVIDER_MAJOR_CHANGE=false \
+    REPORT="${TMP}/report.md" bash tools/cff-sync-pr.sh >/dev/null 2>&1)'
 
 echo ""
 echo "Summary: ${TEST_COUNT} tests run, ${FAIL_COUNT} failures."
