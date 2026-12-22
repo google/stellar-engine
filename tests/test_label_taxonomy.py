@@ -635,107 +635,81 @@ class TestLabelTaxonomy(unittest.TestCase):
             ),
             {"Enhancement"},
         )
-        self.assertEqual(
-            run_triage(
+        issue_cases = (
+            (
+                "587",
+                "feat(cli): support REST transport and proxy CA bundles",
+                "Operators running the `stellar` CLI behind proxies.",
                 {
-                    "EVENT_NAME": "issues",
-                    "ISSUE_NUMBER": "587",
-                    "ISSUE_TITLE": (
-                        "feat(cli): support REST transport and proxy CA bundles"
-                    ),
-                    "ISSUE_BODY": (
-                        "Operators running the `stellar` CLI behind proxies."
-                    ),
-                    "EXISTING_LABELS_OVERRIDE": "",
-                }
+                    "Enhancement",
+                    "Level of Effort - Medium",
+                    "Priority - Medium",
+                    "Scope - Fast",
+                },
             ),
-            {
-                "Enhancement",
-                "Level of Effort - Medium",
-                "Priority - Medium",
-                "Scope - Fast",
-            },
-        )
-        self.assertEqual(
-            run_triage(
+            (
+                "586",
+                "bug(2-networking-b-il5-ngfw): remove unused profile",
+                "Stage 2b NGFW bootstrap fix.",
                 {
-                    "EVENT_NAME": "issues",
-                    "ISSUE_NUMBER": "586",
-                    "ISSUE_TITLE": (
-                        "bug(2-networking-b-il5-ngfw): remove unused profile"
-                    ),
-                    "ISSUE_BODY": "Stage 2b NGFW bootstrap fix.",
-                    "EXISTING_LABELS_OVERRIDE": "",
-                }
+                    "Bug",
+                    "Framework - IL5",
+                    "Level of Effort - Low",
+                    "Priority - Medium",
+                    "Scope - Fast",
+                },
             ),
-            {
-                "Bug",
-                "Framework - IL5",
-                "Level of Effort - Low",
-                "Priority - Medium",
-                "Scope - Fast",
-            },
-        )
-        self.assertEqual(
-            run_triage(
+            (
+                "588",
+                "feat(docs,fast): add guardrail packs and ATO guides",
+                "Add 4-tenant-factory documentation.",
                 {
-                    "EVENT_NAME": "issues",
-                    "ISSUE_NUMBER": "588",
-                    "ISSUE_TITLE": (
-                        "feat(docs,fast): add guardrail packs and ATO guides"
-                    ),
-                    "ISSUE_BODY": "Add 4-tenant-factory documentation.",
-                    "EXISTING_LABELS_OVERRIDE": "",
-                }
+                    "Documentation",
+                    "Enhancement",
+                    "Level of Effort - Medium",
+                    "Priority - Medium",
+                    "Scope - Fast",
+                },
             ),
-            {
-                "Documentation",
-                "Enhancement",
-                "Level of Effort - Medium",
-                "Priority - Medium",
-                "Scope - Fast",
-            },
-        )
-        self.assertEqual(
-            run_triage(
+            (
+                "589",
+                "feat(blueprints): add HA VPN on modules/net-vpn-ha",
+                "Targets IL5.",
                 {
-                    "EVENT_NAME": "issues",
-                    "ISSUE_NUMBER": "589",
-                    "ISSUE_TITLE": (
-                        "feat(blueprints): add HA VPN on modules/net-vpn-ha"
-                    ),
-                    "ISSUE_BODY": "Targets IL5.",
-                    "EXISTING_LABELS_OVERRIDE": "",
-                }
+                    "Enhancement",
+                    "Framework - IL5",
+                    "Level of Effort - High",
+                    "Priority - Medium",
+                    "Scope - Blueprint",
+                    "Scope - Module",
+                },
             ),
-            {
-                "Enhancement",
-                "Framework - IL5",
-                "Level of Effort - High",
-                "Priority - Medium",
-                "Scope - Blueprint",
-                "Scope - Module",
-            },
-        )
-        self.assertEqual(
-            run_triage(
+            (
+                "600",
+                "docs(4-tenant-factory): clarify tenant schema",
+                "Update README examples.",
                 {
-                    "EVENT_NAME": "issues",
-                    "ISSUE_NUMBER": "600",
-                    "ISSUE_TITLE": (
-                        "docs(4-tenant-factory): clarify tenant schema"
-                    ),
-                    "ISSUE_BODY": "Update README examples.",
-                    "EXISTING_LABELS_OVERRIDE": "",
-                }
+                    "Documentation",
+                    "Level of Effort - Low",
+                    "Priority - Low",
+                    "Scope - Fast",
+                },
             ),
-            {
-                "Documentation",
-                "Level of Effort - Low",
-                "Priority - Low",
-                "Scope - Fast",
-            },
         )
+        for num, title, body, expected in issue_cases:
+            with self.subTest(issue=num):
+                self.assertEqual(
+                    run_triage(
+                        {
+                            "EVENT_NAME": "issues",
+                            "ISSUE_NUMBER": num,
+                            "ISSUE_TITLE": title,
+                            "ISSUE_BODY": body,
+                            "EXISTING_LABELS_OVERRIDE": "",
+                        }
+                    ),
+                    expected,
+                )
 
         self.assertEqual(
             run_triage(
@@ -831,18 +805,13 @@ class TestLabelTaxonomy(unittest.TestCase):
 
         with tempfile.TemporaryDirectory() as tmp:
             tmp_path = pathlib.Path(tmp)
-            posts_dir = tmp_path / "posts"
-            posts_dir.mkdir()
+            post_body = tmp_path / "816.json"
             fake_gh = tmp_path / "gh"
             fake_gh.write_text(
                 "#!/bin/sh\n"
                 'case "$*" in\n'
                 '  *"--method POST"*"issues/816/labels"*) '
-                f'cat > "{posts_dir}/816.json" ;;\n'
-                '  *"--method POST"*"issues/767/labels"*) '
-                f'cat > "{posts_dir}/767.json" ;;\n'
-                '  *"--method POST"*"issues/797/labels"*) '
-                f'cat > "{posts_dir}/797.json" ;;\n'
+                f'cat > "{post_body}" ;;\n'
                 '  *"/pulls/816"*) '
                 'printf "%s\\n" \'{"title":"fix(blueprints): address IL5 '
                 'security issues","body":"","additions":23,"deletions":16,'
@@ -850,19 +819,6 @@ class TestLabelTaxonomy(unittest.TestCase):
                 '"head":{"ref":"fix/373-blueprints-il5-fedramp-high"}}\' ;;\n'
                 '  *"/issues/816/labels"*) '
                 'printf "%s\\n" "Scope - Blueprint" ;;\n'
-                '  *"/issues?state=open&per_page=100"*) '
-                'printf "%s\\n" \'[{"number":816,"pull_request":{},'
-                '"title":"ignored","body":"","labels":[]},'
-                '{"number":767,"title":"[Bug] 2-networking-b-il5-ngfw: '
-                'bind ILB VIPs","body":"",'
-                '"labels":[{"name":"Bug"},{"name":"Scope - Fast"}]},'
-                '{"number":797,"title":"[Feature Request] Protected B '
-                'every blueprint is FedRAMP High or IL5 only",'
-                '"body":"","labels":[{"name":"Enhancement"},'
-                '{"name":"Priority - Medium"},'
-                '{"name":"Level of Effort - High"}]},'
-                '{"number":387,"title":"Feature Request: duplicate",'
-                '"body":"","labels":[{"name":"Duplicate"}]}]\' ;;\n'
                 "esac\n",
                 encoding="utf-8",
             )
@@ -884,7 +840,7 @@ class TestLabelTaxonomy(unittest.TestCase):
                 text=True,
             )
             self.assertEqual(
-                json.loads((posts_dir / "816.json").read_text("utf-8")),
+                json.loads(post_body.read_text("utf-8")),
                 {
                     "labels": [
                         "Bug",
@@ -895,17 +851,6 @@ class TestLabelTaxonomy(unittest.TestCase):
                     ]
                 },
             )
-            self.assertEqual(
-                json.loads((posts_dir / "767.json").read_text("utf-8")),
-                {
-                    "labels": [
-                        "Framework - IL5",
-                        "Level of Effort - Low",
-                        "Priority - Medium",
-                    ]
-                },
-            )
-            self.assertFalse((posts_dir / "797.json").exists())
 
 
 if __name__ == "__main__":

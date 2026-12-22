@@ -19,14 +19,14 @@ name: Labeler
 # and the GitHub Issues Labels API to fail with 403 Forbidden. Running on
 # `workflow_run` after the `Pull Request` validation workflow completes executes
 # in the base repository context with `pull-requests: write` permission. A
-# periodic `schedule` and manual `workflow_dispatch` sweep also reconciles open
-# pull requests whose `pull_request` workflows did not run (for example, due to
-# merge conflicts or pending approval) and open issues missing triage labels.
-# This is safe because the workflow never checks out or executes code from a
-# pull request head ref, never downloads workflow artifacts, resolves metadata
-# strictly via the GitHub REST API, passes all event fields through environment
-# variables rather than template interpolation, and only posts fixed curated
-# label names to the GitHub Labels endpoint.
+# periodic `schedule` and manual `workflow_dispatch` sweep reconciles open pull
+# requests whose `pull_request` workflows did not run (for example, due to
+# merge conflicts or pending approval). This is safe because the workflow never
+# checks out or executes code from a pull request head ref, never downloads
+# workflow artifacts, resolves metadata strictly via the GitHub REST API, passes
+# all event fields through environment variables rather than template
+# interpolation, and only posts fixed curated label names to the GitHub Labels
+# endpoint.
 on: # zizmor: ignore[dangerous-triggers]
   workflow_run:
     workflows:
@@ -87,25 +87,11 @@ jobs:
           if [[ "${EVENT_NAME:-workflow_run}" == "schedule" || "${EVENT_NAME:-workflow_run}" == "workflow_dispatch" ]]; then
             pr_numbers="$(
               gh api --paginate "repos/${GITHUB_REPOSITORY}/pulls?state=open&per_page=100" \
-                | jq -r 'if type == "array" then
-                    .[]
-                    | select(
-                        ((.labels // [])
-                          | any(.name | startswith("Priority - "))
-                            and any(.name | startswith("Level of Effort - ")))
-                        | not
-                      )
-                    | .number | tostring | select(test("^[0-9]+$"))
-                  else empty end' \
-                | sort -un \
-                || true
+                | jq -r 'if type == "array" then .[] | select(((.labels // []) | any(.name | startswith("Priority - ")) and any(.name | startswith("Level of Effort - "))) | not) | .number | tostring | select(test("^[0-9]+$")) else empty end' \
+                | sort -un || true
             )"
             if [[ -n "$pr_numbers" ]]; then
-              {
-                echo "pr_number<<__PR_NUMBERS_EOF__"
-                printf '%s\n' "$pr_numbers"
-                echo "__PR_NUMBERS_EOF__"
-              } >> "$GITHUB_OUTPUT"
+              printf 'pr_number<<__PR_NUMBERS_EOF__\n%s\n__PR_NUMBERS_EOF__\n' "$pr_numbers" >> "$GITHUB_OUTPUT"
             fi
             exit 0
           fi
@@ -133,11 +119,7 @@ jobs:
           fi
 
       - name: Apply PR Labels
-        if: >-
-          (github.event_name == 'workflow_run' ||
-           github.event_name == 'schedule' ||
-           github.event_name == 'workflow_dispatch') &&
-          steps.resolve-pr.outputs.pr_number != ''
+        if: github.event_name != 'issues' && steps.resolve-pr.outputs.pr_number != ''
         uses: actions/labeler@bf12e9b00b37c5c0ca2b87b79b2daf7891dbda13 # v7.0.0
         with:
           configuration-path: .github/labeler.yml
@@ -145,11 +127,7 @@ jobs:
           pr-number: ${{ steps.resolve-pr.outputs.pr_number }}
 
       - name: Infer Curated Triage Labels
-        if: >-
-          github.event_name == 'issues' ||
-          github.event_name == 'schedule' ||
-          github.event_name == 'workflow_dispatch' ||
-          (github.event_name == 'workflow_run' && steps.resolve-pr.outputs.pr_number != '')
+        if: github.event_name == 'issues' || steps.resolve-pr.outputs.pr_number != ''
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
           GITHUB_REPOSITORY: ${{ github.repository }}
@@ -166,32 +144,37 @@ jobs:
             [[ "$subject" =~ $pattern ]] && inferred+=("$label") || true
           }
 
-          add_scope_labels() {
-            local raw_scope="$1" token=""
-            local -a scope_tokens=()
-            IFS=',' read -r -a scope_tokens <<< "$raw_scope"
-            for token in "${scope_tokens[@]+"${scope_tokens[@]}"}"; do
-              token="${token#"${token%%[![:space:]]*}"}"
-              token="${token%"${token##*[![:space:]]}"}"
-              [[ -n "$token" ]] || continue
-              add_if "$token" '^modules(/|$)' "Scope - Module"
-              add_if "$token" '^(fast|stages-aw|0-bootstrap|1-resman|2-networking[^/]*|3-security|4-tenant-factory|cli|scripts)(/|$)' "Scope - Fast"
-              add_if "$token" '^(blueprints|gitlab|gke|beyondcorp|gem4gov|gem4gov-cli|gemini-enterprise|fedramp-high|fedramp-moderate|il4|il5)(/|$)' "Scope - Blueprint"
-              add_if "$token" '^docs(/|$)' "Documentation"
-              add_if "$token" '^(security|3-security)(/|$)' "Security"
-            done
-          }
-
           triage_item() {
-            local kind="$1" item_number="$2" title="$3" raw_body="$4"
-            local pr_additions="$5" pr_deletions="$6" pr_changed_files="$7" head_ref="$8"
-            local has_preset_existing="${9:-0}" preset_existing="${10:-}"
-            local body="" cleaned="" text="" re_cc="" cc_type="" cc_scope="" is_breaking=0
-            local changed_paths="" existing="" all_labels="" lines=0 files=0 scope_count=0 lbl=""
+            local kind="$1" item_number="$2"
+            local pr_json="" title="" raw_body="" head_ref="" changed_paths="" existing="" all_labels=""
+            local body="" cleaned="" text="" re_cc="" cc_type="" cc_scope="" lbl=""
+            local pr_additions=0 pr_deletions=0 pr_changed_files=0 is_breaking=0 lines=0 files=0 scope_count=0
             local -a to_add=()
             inferred=()
 
             [[ "$item_number" =~ ^[0-9]+$ ]] || return 0
+
+            if [[ "$kind" == "pr" ]]; then
+              if [[ "${DRY_RUN:-0}" == "1" ]] && [[ -n "${PR_TITLE+x}" || -n "${PR_BODY+x}" ]]; then
+                title="${PR_TITLE:-}"
+                raw_body="${PR_BODY:-}"
+                pr_additions="${PR_ADDITIONS:-0}"
+                pr_deletions="${PR_DELETIONS:-0}"
+                pr_changed_files="${PR_CHANGED_FILES:-0}"
+                head_ref="${PR_HEAD_REF:-}"
+              else
+                pr_json="$(gh api "repos/${GITHUB_REPOSITORY}/pulls/${item_number}")"
+                title="$(jq -r '.title // ""' <<< "$pr_json")"
+                raw_body="$(jq -r '.body // ""' <<< "$pr_json")"
+                pr_additions="$(jq -r '.additions // 0' <<< "$pr_json")"
+                pr_deletions="$(jq -r '.deletions // 0' <<< "$pr_json")"
+                pr_changed_files="$(jq -r '.changed_files // 0' <<< "$pr_json")"
+                head_ref="$(jq -r '.head.ref // ""' <<< "$pr_json")"
+              fi
+            else
+              title="${ISSUE_TITLE:-}"
+              raw_body="${ISSUE_BODY:-}"
+            fi
 
             body="${raw_body//$'\r'/}"
             cleaned="$(
@@ -214,16 +197,23 @@ jobs:
               [[ "${BASH_REMATCH[4]}" == "!" ]] && is_breaking=1 || true
             fi
 
+            if [[ ! "$cc_scope" =~ ^deps$ ]]; then
+              add_if "$cc_type" '^fix$' "Bug"
+            fi
+            add_if "$cc_type" '^(feat|refactor|perf)$' "Enhancement"
+            add_if "$cc_type" '^docs$' "Documentation"
+            add_if "$cc_scope" '(^|,)[[:space:]]*modules(/|,|$)' "Scope - Module"
+            add_if "$cc_scope" '(^|,)[[:space:]]*(fast|stages-aw|0-bootstrap|1-resman|2-networking[^/,]*|3-security|4-tenant-factory|cli|scripts)(/|,|$)' "Scope - Fast"
+            add_if "$cc_scope" '(^|,)[[:space:]]*(blueprints|gitlab|gke|beyondcorp|gem4gov|gem4gov-cli|gemini-enterprise|fedramp-high|fedramp-moderate|il4|il5)(/|,|$)' "Scope - Blueprint"
+            add_if "$cc_scope" '(^|,)[[:space:]]*docs(/|,|$)' "Documentation"
+            add_if "$cc_scope" '(^|,)[[:space:]]*(security|3-security)(/|,|$)' "Security"
+
             if [[ "$kind" == "pr" ]]; then
               if [[ ! "$cc_scope" =~ ^deps$ ]]; then
-                add_if "$cc_type" '^fix$' "Bug"
                 add_if "$body" '[-*][[:space:]]+\[x\][[:space:]]+Bug[[:space:]]+fix' "Bug"
                 add_if "$body" '[-*][[:space:]]+\[x\][[:space:]]+New[[:space:]]+feature' "Enhancement"
                 add_if "$body" '[-*][[:space:]]+\[x\][[:space:]]+Documentation[[:space:]]+update' "Documentation"
               fi
-              add_if "$cc_type" '^(feat|refactor|perf)$' "Enhancement"
-              add_if "$cc_type" '^docs$' "Documentation"
-              add_scope_labels "$cc_scope"
 
               # actions/labeler only reads head-branch from pull_request payloads,
               # so match the curated .github/labeler.yml head-branch rules here.
@@ -247,11 +237,10 @@ jobs:
                 fi
               fi
             else
-              add_if "$title" '^[[:space:]]*(\[bug\]|(bug|fix)(\([^)]+\))?!?:)' "Bug"
-              add_if "$title" '^[[:space:]]*(\[(feature([[:space:]]+request)?|enhancement|feat)\]|(feature([[:space:]]+request)?|enhancement|feat|refactor|perf)(\([^)]+\))?!?:)' "Enhancement"
-              add_if "$title" '^[[:space:]]*(\[(documentation|docs)\]|(documentation|docs)(\([^)]+\))?!?:)' "Documentation"
+              add_if "$title" '^[[:space:]]*(\[bug\]|bug(\([^)]+\))?!?:)' "Bug"
+              add_if "$title" '^[[:space:]]*(\[(feature([[:space:]]+request)?|enhancement|feat)\]|(feature([[:space:]]+request)?|enhancement)(\([^)]+\))?!?:)' "Enhancement"
+              add_if "$title" '^[[:space:]]*(\[(documentation|docs)\]|documentation(\([^)]+\))?!?:)' "Documentation"
               add_if "$title" '^[[:space:]]*(\[question\]|question(\([^)]+\))?:)' "Question"
-              add_scope_labels "$cc_scope"
 
               add_if "$body" '[-*][[:space:]]+\[x\][[:space:]]+Stage[[:space:]]+[01234]' "Scope - Fast"
               add_if "$body" '[-*][[:space:]]+\[x\][[:space:]]+Stage[[:space:]]+3' "Security"
@@ -274,8 +263,6 @@ jobs:
 
             if [[ "${DRY_RUN:-0}" == "1" && -n "${EXISTING_LABELS_OVERRIDE+x}" ]]; then
               existing="$EXISTING_LABELS_OVERRIDE"
-            elif [[ "$has_preset_existing" == "1" ]]; then
-              existing="$preset_existing"
             else
               existing="$(gh api "repos/${GITHUB_REPOSITORY}/issues/${item_number}/labels?per_page=100" --paginate --jq '.[].name')"
             fi
@@ -312,7 +299,6 @@ jobs:
                   fi
                 fi
               fi
-              all_labels="$(printf '%s\n' "$existing" "${inferred[@]+"${inferred[@]}"}" | sed '/^$/d' | sort -u)"
               if ! has_prefix "Priority - "; then
                 if (( is_breaking == 1 )) || { has_label "Security" && { has_label "Bug" || { [[ "$kind" == "pr" ]] && { has_prefix "Dependencies - " || [[ "$cc_scope" =~ ^deps$ ]]; }; }; }; }; then
                   inferred+=("Priority - High")
@@ -339,58 +325,11 @@ jobs:
               | gh api --method POST "repos/${GITHUB_REPOSITORY}/issues/${item_number}/labels" --input - >/dev/null
           }
 
-          triage_pr_by_number() {
-            local pr_num="$1" pr_json="" title="" raw_body=""
-            local pr_additions=0 pr_deletions=0 pr_changed_files=0 head_ref=""
-            [[ "$pr_num" =~ ^[0-9]+$ ]] || return 0
-            if [[ "${DRY_RUN:-0}" == "1" ]] && [[ -n "${PR_TITLE+x}" || -n "${PR_BODY+x}" ]]; then
-              title="${PR_TITLE:-}"
-              raw_body="${PR_BODY:-}"
-              pr_additions="${PR_ADDITIONS:-0}"
-              pr_deletions="${PR_DELETIONS:-0}"
-              pr_changed_files="${PR_CHANGED_FILES:-0}"
-              head_ref="${PR_HEAD_REF:-}"
-            else
-              pr_json="$(gh api "repos/${GITHUB_REPOSITORY}/pulls/${pr_num}")"
-              title="$(jq -r '.title // ""' <<< "$pr_json")"
-              raw_body="$(jq -r '.body // ""' <<< "$pr_json")"
-              pr_additions="$(jq -r '.additions // 0' <<< "$pr_json")"
-              pr_deletions="$(jq -r '.deletions // 0' <<< "$pr_json")"
-              pr_changed_files="$(jq -r '.changed_files // 0' <<< "$pr_json")"
-              head_ref="$(jq -r '.head.ref // ""' <<< "$pr_json")"
-            fi
-            triage_item "pr" "$pr_num" "$title" "$raw_body" "$pr_additions" "$pr_deletions" "$pr_changed_files" "$head_ref" 0 ""
-          }
-
-          if [[ "$EVENT_NAME" == "workflow_run" ]]; then
-            triage_pr_by_number "${PR_NUMBER:-}"
-          elif [[ "$EVENT_NAME" == "issues" ]]; then
-            triage_item "issue" "${ISSUE_NUMBER:-}" "${ISSUE_TITLE:-}" "${ISSUE_BODY:-}" 0 0 0 "" 0 ""
-          elif [[ "$EVENT_NAME" == "schedule" || "$EVENT_NAME" == "workflow_dispatch" ]]; then
+          if [[ "$EVENT_NAME" == "issues" ]]; then
+            triage_item "issue" "${ISSUE_NUMBER:-}"
+          elif [[ "$EVENT_NAME" == "workflow_run" || "$EVENT_NAME" == "schedule" || "$EVENT_NAME" == "workflow_dispatch" ]]; then
             while IFS= read -r pr_num; do
               [[ "$pr_num" =~ ^[0-9]+$ ]] || continue
-              triage_pr_by_number "$pr_num"
+              triage_item "pr" "$pr_num"
             done <<< "${PR_NUMBER:-}"
-
-            while IFS= read -r issue_json; do
-              [[ -n "$issue_json" ]] || continue
-              issue_num="$(jq -r '.number // ""' <<< "$issue_json")"
-              issue_title="$(jq -r '.title // ""' <<< "$issue_json")"
-              issue_body="$(jq -r '.body // ""' <<< "$issue_json")"
-              issue_labels="$(jq -r '(.labels // [])[].name' <<< "$issue_json")"
-              triage_item "issue" "$issue_num" "$issue_title" "$issue_body" 0 0 0 "" 1 "$issue_labels"
-            done < <(
-              gh api --paginate "repos/${GITHUB_REPOSITORY}/issues?state=open&per_page=100" \
-                | jq -c 'if type == "array" then
-                    .[]
-                    | select(
-                        .pull_request == null
-                        and ((.labels // []) | any(.name == "Duplicate" or .name == "Won\u0027t Fix") | not)
-                        and (((.labels // [])
-                              | any(.name | startswith("Priority - "))
-                                and any(.name | startswith("Level of Effort - ")))
-                            | not)
-                      )
-                  else empty end'
-            )
           fi
