@@ -96,9 +96,8 @@ The `.github/workflows/cff-sync.yml` workflow runs the sync every Monday against
 
 The workflow needs repository configuration that only maintainers can set.
 
-- Pull requests that the default `GITHUB_TOKEN` opens do not trigger other workflows, so CI does not run on them. Create a GitHub App with the `contents: write` and `pull-requests: write` permissions, install it on the repository, and store its client ID in the `CFF_SYNC_APP_CLIENT_ID` variable and its private key in the `CFF_SYNC_APP_PRIVATE_KEY` secret.
-- Without the app, the workflow falls back to `GITHUB_TOKEN`. That fallback needs the "Allow GitHub Actions to create and approve pull requests" repository setting, and a maintainer then closes and reopens the pull request to start CI.
-- Commits from the workflow carry a bot identity, so maintainers decide how those commits satisfy the Google CLA check.
+- Pull requests that the default `GITHUB_TOKEN` opens do not trigger other workflows, so CI does not run on them. The workflow authenticates as `stellar-engine-bot` using the `RELEASE_PAT` secret (a personal access token with `contents: write` and `pull-requests: write` permissions, shared with `.github/workflows/release.yml`).
+- Commits from the workflow carry the `stellar-engine-bot <stellar-engine-bot@google.com>` bot identity (`GIT_AUTHOR_NAME` and `GIT_AUTHOR_EMAIL`) so those commits satisfy the Google CLA check.
 
 ## 6. Sync cadence
 
