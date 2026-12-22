@@ -85,11 +85,12 @@ validate_env_vars() {
 }
 
 deploy_networking() {
+  local bp="${BOOTSTRAP_PREFIX:-${PREFIX}-prod}"
   if handle_prompt_if "Would you like to pull the remote tfvars files created in Stages 0 and 1?"; then
-    gcloud storage cp gs://"${PREFIX}"-prod-iac-core-outputs-0/providers/2-networking-providers.tf ./
-    gcloud storage cp gs://"${PREFIX}"-prod-iac-core-outputs-0/tfvars/0-globals.auto.tfvars.json ./
-    gcloud storage cp gs://"${PREFIX}"-prod-iac-core-outputs-0/tfvars/0-bootstrap.auto.tfvars.json ./
-    gcloud storage cp gs://"${PREFIX}"-prod-iac-core-outputs-0/tfvars/1-resman.auto.tfvars.json ./
+    gcloud storage cp gs://"${bp}"-iac-core-outputs-0/providers/2-networking-providers.tf ./
+    gcloud storage cp gs://"${bp}"-iac-core-outputs-0/tfvars/0-globals.auto.tfvars.json ./
+    gcloud storage cp gs://"${bp}"-iac-core-outputs-0/tfvars/0-bootstrap.auto.tfvars.json ./
+    gcloud storage cp gs://"${bp}"-iac-core-outputs-0/tfvars/1-resman.auto.tfvars.json ./
   fi
 
   handle_prompt "Would you like to perform the terraform init?" "terraform init" || true
@@ -177,40 +178,195 @@ deploy_networking() {
   fi
 }
 
-############ Prerequisites ############
-log_info "Welcome to the Stellar Engine automated deployment!"
-log_info "This is designed for the initial deployment."
-log_warn "For a redeployment, please make sure you change the prefix and run the destroy.sh script prior to redeployment."
-echo
-log_info "Prerequisites:"
-echo "• Large enough quota for your billing projects: https://support.google.com/code/contact/billing_quota_increase"
-echo "• Super Admin privileges - if not, please contact your organization administrator."
- 
-echo -e "\n#######################################################"
-echo "#######################################################"
-echo "#######################################################"
+# Check for and optionally delete conflicting organization-level custom roles
+# and logging sinks only when Stage 0 manages those organization resources.
+cleanup_existing_org_bootstrap_resources() {
+  local manage_roles="${DEPLOY_ORG_CUSTOM_ROLES:-true}"
+  local manage_sinks="${DEPLOY_ORG_LOGGING_SINKS:-true}"
 
-if promptUser "Continue with prerequisites setup?"; then
-  # Source config.env early to get the correct PREFIX for deployment file checks
-  if [[ -f "$SCRIPT_DIR"/config.env ]]; then
-    # shellcheck source=experimental/config.env.sample
-    source "$SCRIPT_DIR"/config.env || true
+  if [[ "$manage_roles" != "true" && "$manage_sinks" != "true" ]]; then
+    log_info "Skipping organization-level custom role and logging sink cleanup (enclave folder mode)"
+    return 0
   fi
 
-  # Check for old deployment files across ALL stages (anything that's not the current PREFIX)
-  current_prefix="${PREFIX:-unknown}"
-  log_info "Checking for old deployment files (not matching current prefix: '$current_prefix')..."
-  old_files_found=false
-  stages_with_old_files=()
-  old_prefixes_found=()
+  log_info "Checking for organization-level resources from previous deployments..."
+  local org_resources_found=false
+  local custom_roles=""
+  local custom_logging_sinks=""
+
+  if [[ "$manage_roles" == "true" ]]; then
+    # Filter out standard roles that we expect to be there or will be managed by Terraform
+    # storage_viewer is snake_case here on purpose: its role file is the only one
+    # without a `name:`, so modules/organization/iam.tf falls back to the filename.
+    local standard_roles="gcveNetworkAdmin|organizationAdminViewer|organizationIamAdmin|serviceProjectNetworkAdmin|storage_viewer|tagViewer|tenantNetworkAdmin"
+    custom_roles=$(gcloud iam roles list --organization="${ORGANIZATION_ID}" --format="value(name)" 2>/dev/null | grep -vE "$standard_roles" || echo "")
+    if [[ -n "$custom_roles" ]]; then
+      log_warn "Found existing custom IAM roles at organization level:"
+      # shellcheck disable=SC2001
+      echo "$custom_roles" | sed 's/^/  - /'
+      org_resources_found=true
+    fi
+  else
+    log_info "Skipping organization custom IAM role check (deploy_org_resources.custom_roles = false)"
+  fi
+
+  if [[ "$manage_sinks" == "true" ]]; then
+    local all_logging_sinks
+    all_logging_sinks=$(gcloud logging sinks list --organization="${ORGANIZATION_ID}" --format="value(name)" 2>/dev/null || echo "")
+    custom_logging_sinks=$(echo "$all_logging_sinks" | grep -v -E "^_Default$|^_Required$" || true)
+
+    if [[ -n "$custom_logging_sinks" ]]; then
+      log_warn "Found existing CUSTOM logging sinks at organization level:"
+      # shellcheck disable=SC2001
+      echo "$custom_logging_sinks" | sed 's/^/  - /'
+      org_resources_found=true
+    elif [[ -n "$all_logging_sinks" ]]; then
+      log_info "Found default logging sinks (_Default, _Required) - these will not be deleted."
+    fi
+  else
+    log_info "Skipping organization logging sink check (deploy_org_resources.logging_sinks = false)"
+  fi
+
+  if [[ "$org_resources_found" == "true" ]]; then
+    log_warn "These organization-level resources may conflict with the new deployment"
+    log_warn "Note: Assured Workloads folders cannot be deleted and will cause soft-delete errors"
+
+    if handle_prompt_if "Would you like to delete the custom organization-level resources listed above?"; then
+      if [[ -n "$custom_roles" ]]; then
+        log_info "Deleting custom IAM roles..."
+        local role role_id
+        while IFS= read -r role; do
+          [[ -n "$role" ]] || continue
+          role_id=$(basename "$role")
+          log_info "  Deleting role: $role_id"
+          if gcloud iam roles delete "$role_id" --organization="${ORGANIZATION_ID}" --quiet 2>/dev/null; then
+            log_info "    Deleted successfully"
+          else
+            log_warn "    Failed to delete (may be in use or already deleted)"
+          fi
+        done <<< "$custom_roles"
+      fi
+
+      if [[ -n "$custom_logging_sinks" ]]; then
+        log_info "Deleting CUSTOM logging sinks..."
+        local sink
+        while IFS= read -r sink; do
+          [[ -n "$sink" ]] || continue
+          log_info "  Deleting sink: $sink"
+          if gcloud logging sinks delete "$sink" --organization="${ORGANIZATION_ID}" --quiet 2>/dev/null; then
+            log_info "    Deleted successfully"
+          else
+            log_warn "    Failed to delete (may be in use or already deleted)"
+          fi
+        done <<< "$custom_logging_sinks"
+      fi
+
+      log_info "Organization-level resource cleanup completed"
+    else
+      log_warn "Skipping organization-level resource cleanup"
+      log_warn "These resources may cause 'already exists' errors during deployment"
+    fi
+  else
+    log_info "No conflicting organization-level resources found"
+  fi
+}
+
+# Import existing organization custom roles and logging sinks into Stage 0 state
+# only when Stage 0 manages those organization-level resources. Importing them
+# in enclave folder mode would adopt Layer 0a resources into Layer 0b state.
+import_existing_org_bootstrap_resources() {
+  local manage_roles="${DEPLOY_ORG_CUSTOM_ROLES:-true}"
+  local manage_sinks="${DEPLOY_ORG_LOGGING_SINKS:-true}"
+
+  if [[ "$manage_roles" == "true" ]]; then
+    log_info "Checking for existing standard custom roles to import..."
+    local -A standard_roles_map=(
+      ["gcveNetworkAdmin"]="gcve_network_admin"
+      ["organizationAdminViewer"]="organization_admin_viewer"
+      ["organizationIamAdmin"]="organization_iam_admin"
+      ["serviceProjectNetworkAdmin"]="service_project_network_admin"
+      ["storage_viewer"]="storage_viewer"
+      ["tagViewer"]="tag_viewer"
+      ["tenantNetworkAdmin"]="tenant_network_admin"
+    )
+
+    local role_name tf_name role_id
+    for role_name in "${!standard_roles_map[@]}"; do
+      tf_name="${standard_roles_map[$role_name]}"
+      role_id="organizations/${ORGANIZATION_ID}/roles/${role_name}"
+
+      if gcloud iam roles describe "$role_name" --organization="${ORGANIZATION_ID}" >/dev/null 2>&1; then
+        if ! terraform state list 2>/dev/null | grep -q "module.organization.google_organization_iam_custom_role.roles\[\"$tf_name\"\]"; then
+          log_info "Importing existing role $role_name into Terraform state..."
+          gcloud iam roles undelete "$role_name" --organization="${ORGANIZATION_ID}" 2>/dev/null || true
+          terraform import "module.organization.google_organization_iam_custom_role.roles[\"$tf_name\"]" "$role_id" || log_warn "Failed to import $role_name - continuing"
+        else
+          log_info "Role $role_name already in Terraform state"
+        fi
+      fi
+    done
+  else
+    log_info "Skipping organization custom role import (deploy_org_resources.custom_roles = false)"
+  fi
+
+  if [[ "$manage_sinks" == "true" ]]; then
+    log_info "Checking for existing logging sinks to import..."
+    local -a logging_sinks=("audit-logs" "vpc-sc" "workspace-audit-logs" "empty-audit-logs")
+
+    local sink_name sink_id
+    for sink_name in "${logging_sinks[@]}"; do
+      sink_id="organizations/${ORGANIZATION_ID}/sinks/${sink_name}"
+
+      if gcloud logging sinks describe "$sink_name" --organization="${ORGANIZATION_ID}" >/dev/null 2>&1; then
+        if ! terraform state list 2>/dev/null | grep -q "module.organization.google_logging_organization_sink.sink\[\"$sink_name\"\]"; then
+          log_info "Importing existing sink $sink_name into Terraform state..."
+          terraform import "module.organization.google_logging_organization_sink.sink[\"$sink_name\"]" "$sink_id" || log_warn "Failed to import $sink_name - continuing"
+        else
+          log_info "Sink $sink_name already in Terraform state"
+        fi
+      fi
+    done
+  else
+    log_info "Skipping organization logging sink import (deploy_org_resources.logging_sinks = false)"
+  fi
+}
+
+# Create the Assured Workloads (or no-compliance) folder before full Stage 0
+# apply unless adopting a pre-created folder via existing_folder_id.
+run_targeted_enclave_folder_apply() {
+  if [[ -n "${EXISTING_ENCLAVE_FOLDER_ID:-}" ]]; then
+    log_info "Adopting pre-created enclave folder ${EXISTING_ENCLAVE_FOLDER_ID}; skipping targeted Assured Workloads folder creation."
+    return 0
+  fi
+
+  log_info "Creating Assured Workloads folder before full apply."
+  if terraform_safe apply -auto-approve -target="google_assured_workloads_workload.primary" -target="module.no-compliance-folder" "$@"; then
+    log_info "Assured Workloads folder created successfully"
+  else
+    log_warn "Targeted apply failed - proceeding to full apply (standard error handling will catch issues)"
+  fi
+}
+
+# Detect and optionally clean up deployment files across all stages that belong
+# to a different prefix or bootstrap env (<prefix>-<env>).
+cleanup_old_deployment_files() {
+  local current_prefix="${PREFIX:-unknown}"
+  local current_bootstrap_prefix="${BOOTSTRAP_PREFIX:-${current_prefix}-prod}"
+  log_info "Checking for old deployment files (not matching current bootstrap prefix: '$current_bootstrap_prefix')..."
+  local old_files_found=false
+  local stages_with_old_files=()
+  local old_prefixes_found=()
+  local stage_dir="" stage_name=""
+  local old_prefix_patterns="" backup_prefix_patterns="" json_prefix_patterns=""
+  local prefix="" file="" old_bootstrap_prefix="" old_prefix="" file_prefix="" cache_file=""
 
   for stage_dir in "${SCRIPT_DIR}"/../fast/stages-aw/*/; do
     if [[ -d "$stage_dir" ]]; then
       stage_name=$(basename "$stage_dir")
 
-      # Look for any terraform/json files with project references that don't match current prefix
-      old_prefix_patterns=$(grep -ho '[a-z0-9]\+-prod-iac-core-[0-9]' "$stage_dir"/*.tf* "$stage_dir"/*.json 2>/dev/null | cut -d'-' -f1 | sort -u | grep -v "^${current_prefix}$" || true)
-      backup_prefix_patterns=$(find "$stage_dir" -name "*.backup" -exec grep -ho '[a-z0-9]\+-prod-iac-core-[0-9]' {} \; 2>/dev/null | cut -d'-' -f1 | sort -u | grep -v "^${current_prefix}$" || true)
+      # Look for any terraform/json files with project references that don't match current bootstrap prefix
+      old_prefix_patterns=$(grep -ho '[a-z0-9]\+-[a-z0-9-]\+-iac-core-[0-9]' "$stage_dir"/*.tf* "$stage_dir"/*.json 2>/dev/null | sed 's/-iac-core-[0-9]$//' | sort -u | grep -v "^${current_bootstrap_prefix}$" || true)
+      backup_prefix_patterns=$(find "$stage_dir" -name "*.backup" -exec grep -ho '[a-z0-9]\+-[a-z0-9-]\+-iac-core-[0-9]' {} \; 2>/dev/null | sed 's/-iac-core-[0-9]$//' | sort -u | grep -v "^${current_bootstrap_prefix}$" || true)
 
       # ALSO check for "prefix": "xyz" in json files (specifically for 0-globals.auto.tfvars.json)
       json_prefix_patterns=$(grep -o '"prefix"[[:space:]]*:[[:space:]]*"[^"]*"' "$stage_dir"/*.json 2>/dev/null | cut -d'"' -f4 | sort -u | grep -v "^${current_prefix}$" || true)
@@ -231,9 +387,9 @@ if promptUser "Continue with prerequisites setup?"; then
 
   if [[ "$old_files_found" == "true" ]]; then
     log_warn "Found old deployment files with prefixes: ${old_prefixes_found[*]} in stages: ${stages_with_old_files[*]}"
-    log_info "These files will cause conflicts with the current '${current_prefix}' deployment"
-    if handle_prompt_if "Would you like to clean up ALL old deployment files (keeping only '${current_prefix}') across all stages?"; then
-      log_info "Cleaning up old deployment files (preserving '${current_prefix}' files)..."
+    log_info "These files will cause conflicts with the current '${current_bootstrap_prefix}' deployment"
+    if handle_prompt_if "Would you like to clean up ALL old deployment files (keeping only '${current_bootstrap_prefix}') across all stages?"; then
+      log_info "Cleaning up old deployment files (preserving '${current_bootstrap_prefix}' files)..."
 
       for stage_dir in "${SCRIPT_DIR}"/../fast/stages-aw/*/; do
         if [[ -d "$stage_dir" ]]; then
@@ -243,54 +399,60 @@ if promptUser "Continue with prerequisites setup?"; then
           cd "$stage_dir" || continue
 
           # Smart handling of terraform files with old prefix references
-          find . -name "*.tf" -exec grep -l '[a-z0-9]\+-prod-iac-core-[0-9]' {} \; 2>/dev/null | while read -r file; do
-            if ! grep -q "${current_prefix}-prod-iac-core" "$file" 2>/dev/null; then
-              old_prefix=$(grep -o '[a-z0-9]\+-prod-iac-core-[0-9]' "$file" | head -1 | cut -d'-' -f1)
+          find . -not -path './.terraform/*' -name "*.tf" -exec grep -l '[a-z0-9]\+-[a-z0-9-]\+-iac-core-[0-9]' {} \; 2>/dev/null | while read -r file; do
+            if ! grep -q "${current_bootstrap_prefix}-iac-core" "$file" 2>/dev/null; then
+              old_bootstrap_prefix=$(grep -o '[a-z0-9]\+-[a-z0-9-]\+-iac-core-[0-9]' "$file" | head -1 | sed 's/-iac-core-[0-9]$//')
+              old_prefix="${old_bootstrap_prefix%%-*}"
 
               # Check if this is a provider file (script-generated, can be updated)
               if [[ "$file" == *"providers.tf" ]]; then
-                log_info "  Updating provider file: $file ($old_prefix -> $current_prefix)"
-                # Update all references to use current prefix
-                sed -i.bak "s/${old_prefix}-prod-iac-core/${current_prefix}-prod-iac-core/g" "$file" 2>/dev/null || true
-                sed -i.bak "s/${old_prefix}-prod-bootstrap/${current_prefix}-prod-bootstrap/g" "$file" 2>/dev/null || true
-                sed -i.bak "s/${old_prefix}-prod-resman/${current_prefix}-prod-resman/g" "$file" 2>/dev/null || true
+                log_info "  Updating provider file: $file ($old_bootstrap_prefix -> $current_bootstrap_prefix)"
+                # Update all references to use current bootstrap prefix / prefix
+                sed -i.bak "s/${old_bootstrap_prefix}-iac-core/${current_bootstrap_prefix}-iac-core/g" "$file" 2>/dev/null || true
+                sed -i.bak "s/${old_bootstrap_prefix}-bootstrap/${current_bootstrap_prefix}-bootstrap/g" "$file" 2>/dev/null || true
+                sed -i.bak "s/${old_bootstrap_prefix}-resman/${current_bootstrap_prefix}-resman/g" "$file" 2>/dev/null || true
                 sed -i.bak "s/${old_prefix}-security/${current_prefix}-security/g" "$file" 2>/dev/null || true
                 rm -f "${file}.bak" 2>/dev/null || true
               else
                 # Other .tf files - backup them as they might contain custom config
-                log_info "  Backing up custom terraform file: $file (contains $old_prefix references)"
-                mv "$file" "${file}.${old_prefix}.backup.$(date +%s)" 2>/dev/null || true
+                log_info "  Backing up custom terraform file: $file (contains $old_bootstrap_prefix references)"
+                mv "$file" "${file}.${old_bootstrap_prefix}.backup.$(date +%s)" 2>/dev/null || true
               fi
             fi
           done
 
           # Remove old tfvars files (these will be regenerated by the script)
-          find . -name "*.json" -exec grep -lE '[a-z0-9]+-prod-iac-core-[0-9]|"prefix"[[:space:]]*:[[:space:]]*"[^"]*"' {} \; 2>/dev/null | while read -r file; do
+          find . -not -path './.terraform/*' -name "*.json" -exec grep -lE '[a-z0-9]+-[a-z0-9-]+-iac-core-[0-9]|"prefix"[[:space:]]*:[[:space:]]*"[^"]*"' {} \; 2>/dev/null | while read -r file; do
             # Check for project ID mismatch
-            if ! grep -q "${current_prefix}-prod-iac-core" "$file" 2>/dev/null; then
-               # Check if it has a prefix key that mismatches
-               file_prefix=$(grep -o '"prefix"[[:space:]]*:[[:space:]]*"[^"]*"' "$file" 2>/dev/null | head -1 | cut -d'"' -f4)
-               
-               # If it has a prefix key AND it doesn't match current prefix, OR if it has old project ID references
-               if [[ -n "$file_prefix" && "$file_prefix" != "$current_prefix" ]] || grep -q '[a-z0-9]\+-prod-iac-core-[0-9]' "$file"; then
-                  log_info "  Removing old tfvars: $file (conflicting prefix/project references)"
-                  rm -f "$file" 2>/dev/null || true
-               fi
+            if ! grep -q "${current_bootstrap_prefix}-iac-core" "$file" 2>/dev/null; then
+              # Check if it has a prefix key that mismatches
+              file_prefix=$(grep -o '"prefix"[[:space:]]*:[[:space:]]*"[^"]*"' "$file" 2>/dev/null | head -1 | cut -d'"' -f4)
+
+              # If it has a prefix key AND it doesn't match current prefix, OR if it has old project ID references
+              if [[ -n "$file_prefix" && "$file_prefix" != "$current_prefix" ]] || grep -q '[a-z0-9]\+-[a-z0-9-]\+-iac-core-[0-9]' "$file"; then
+                log_info "  Removing old tfvars: $file (conflicting prefix/project references)"
+                rm -f "$file" 2>/dev/null || true
+              fi
             fi
           done
 
           # Clean old terraform state backups with old prefix references
-          find . -name "*.backup" -exec grep -l '[a-z0-9]\+-prod-iac-core-[0-9]' {} \; 2>/dev/null | while read -r file; do
-            if ! grep -q "${current_prefix}-prod-iac-core" "$file" 2>/dev/null; then
-              old_prefix=$(grep -o '[a-z0-9]\+-prod-iac-core-[0-9]' "$file" | head -1 | cut -d'-' -f1)
-              log_info "  Removing old state backup: $file (contains $old_prefix references)"
+          find . -not -path './.terraform/*' -name "*.backup" -exec grep -l '[a-z0-9]\+-[a-z0-9-]\+-iac-core-[0-9]' {} \; 2>/dev/null | while read -r file; do
+            if ! grep -q "${current_bootstrap_prefix}-iac-core" "$file" 2>/dev/null; then
+              old_bootstrap_prefix=$(grep -o '[a-z0-9]\+-[a-z0-9-]\+-iac-core-[0-9]' "$file" | head -1 | sed 's/-iac-core-[0-9]$//')
+              log_info "  Removing old state backup: $file (contains $old_bootstrap_prefix references)"
               rm -f "$file" 2>/dev/null || true
             fi
           done
 
           # Clean terraform cache/providers cache that might have old references
           if [[ -d ".terraform" ]]; then
-            if find .terraform -type f -exec grep -l '[a-z0-9]\+-prod-iac-core-[0-9]' {} \; 2>/dev/null | grep -v "${current_prefix}-prod-iac-core" | grep -q .; then
+            if find .terraform -type f -exec grep -l '[a-z0-9]\+-[a-z0-9-]\+-iac-core-[0-9]' {} \; 2>/dev/null | while read -r cache_file; do
+              if ! grep -q "${current_bootstrap_prefix}-iac-core" "$cache_file" 2>/dev/null; then
+                echo "$cache_file"
+                break
+              fi
+            done | grep -q .; then
               log_info "  Cleaning .terraform cache in $stage_name (contains old prefix references)"
               rm -rf .terraform .terraform.lock.hcl 2>/dev/null || true
             fi
@@ -299,14 +461,37 @@ if promptUser "Continue with prerequisites setup?"; then
       done
 
       cd "${SCRIPT_DIR}" || exit
-      log_info "Old deployment files cleanup completed (preserved '${current_prefix}' files)"
+      log_info "Old deployment files cleanup completed (preserved '${current_bootstrap_prefix}' files)"
     else
       log_warn "Skipping cleanup of old deployment files - proceeding with mixed prefixes"
       log_warn "Note: This may cause conflicts during deployment"
     fi
   else
-    log_info "No conflicting deployment files found - all files match current prefix '${current_prefix}'"
+    log_info "No conflicting deployment files found - all files match current bootstrap prefix '${current_bootstrap_prefix}'"
   fi
+}
+
+############ Prerequisites ############
+log_info "Welcome to the Stellar Engine automated deployment!"
+log_info "This is designed for the initial deployment."
+log_warn "For a redeployment, please make sure you change the prefix and run the destroy.sh script prior to redeployment."
+echo
+log_info "Prerequisites:"
+echo "• Large enough quota for your billing projects: https://support.google.com/code/contact/billing_quota_increase"
+echo "• Super Admin privileges - if not, please contact your organization administrator."
+ 
+echo -e "\n#######################################################"
+echo "#######################################################"
+echo "#######################################################"
+
+if promptUser "Continue with prerequisites setup?"; then
+  # Source config.env early to get the correct PREFIX for deployment file checks
+  if [[ -f "$SCRIPT_DIR"/config.env ]]; then
+    # shellcheck source=experimental/config.env.sample
+    source "$SCRIPT_DIR"/config.env || true
+  fi
+  load_bootstrap_enclave_settings "${SCRIPT_DIR}/../fast/stages-aw/0-bootstrap"
+  cleanup_old_deployment_files
 
   # Authentication
   handle_prompt 'Would you like to (re)authenticate with Google Cloud?' "gcloud auth login" "gcloud auth application-default login" || true
@@ -455,12 +640,21 @@ if promptUser "Continue with prerequisites setup?"; then
     log_warn "Please verify the above configuration is correct"
   fi
 
+  # Discover Stage 0 enclave/folder-mode settings before running IAM setup
+  load_bootstrap_enclave_settings "${SCRIPT_DIR}/../fast/stages-aw/0-bootstrap"
+
   # Set Bootstrap Project
   handle_prompt "Would you like to set the bootstrap project as the default project?" "gcloud config set project ${BOOTSTRAP_PROJECT_ID}" || true
 
   # setIAM
   if [[ -f "${SCRIPT_DIR}/../fast/stages-aw/0-bootstrap/setIAM.sh" ]]; then
-      handle_prompt "Would you like to set your IAM permissions?" "${SCRIPT_DIR}/../fast/stages-aw/0-bootstrap/setIAM.sh ${DEPLOYER_EMAIL_ADDRESS} ${ORGANIZATION_ID}" || true
+      if [[ "${DEPLOY_ORG_IAM:-true}" == "true" ]]; then
+          handle_prompt "Would you like to set your IAM permissions?" "${SCRIPT_DIR}/../fast/stages-aw/0-bootstrap/setIAM.sh ${DEPLOYER_EMAIL_ADDRESS} ${ORGANIZATION_ID}" || true
+      elif [[ -n "${TARGET_ENCLAVE_FOLDER_ID:-}" ]]; then
+          handle_prompt "Would you like to set your folder-scoped IAM permissions on ${TARGET_ENCLAVE_FOLDER_ID}?" "${SCRIPT_DIR}/../fast/stages-aw/0-bootstrap/setIAM.sh --folder ${TARGET_ENCLAVE_FOLDER_ID} ${DEPLOYER_EMAIL_ADDRESS}" || true
+      else
+          log_info "Skipping organization-level setIAM.sh (deploy_org_resources.iam = false). Grant folder roles via setIAM.sh --folder <folder_id> ${DEPLOYER_EMAIL_ADDRESS} and Layer 0a handoff grants per docs/multi-enclave.md."
+      fi
   else
       log_warn "setIAM.sh script not found, skipping IAM setup"
   fi
@@ -511,6 +705,7 @@ else
         log_error "config.env is missing required values. Rerun the script and choose the prerequisites setup."
         exit 1
     fi
+    load_bootstrap_enclave_settings "${SCRIPT_DIR}/../fast/stages-aw/0-bootstrap"
 fi
 
 ########### Stage 0 - Bootstrap ############
@@ -520,83 +715,15 @@ echo "#######################################################"
 
 if promptUser "Stage 0 - Bootstrap -"; then
   cd "${SCRIPT_DIR}"/../fast/stages-aw/0-bootstrap || exit
+  load_bootstrap_enclave_settings "${SCRIPT_DIR}/../fast/stages-aw/0-bootstrap"
+  BOOTSTRAP_PREFIX="${BOOTSTRAP_PREFIX:-${PREFIX}-prod}"
 
-  # Check for organization-level resources from previous deployments
-  log_info "Checking for organization-level resources from previous deployments..."
-  org_resources_found=false
-
-  # Check for custom IAM roles
-  # Filter out standard roles that we expect to be there or will be managed by Terraform
-  # storage_viewer is snake_case here on purpose: its role file is the only one
-  # without a `name:`, so modules/organization/iam.tf falls back to the filename.
-  standard_roles="gcveNetworkAdmin|organizationAdminViewer|organizationIamAdmin|serviceProjectNetworkAdmin|storage_viewer|tagViewer|tenantNetworkAdmin"
-  custom_roles=$(gcloud iam roles list --organization="${ORGANIZATION_ID}" --format="value(name)" 2>/dev/null | grep -vE "$standard_roles" || echo "")
-  if [[ -n "$custom_roles" ]]; then
-    log_warn "Found existing custom IAM roles at organization level:"
-    # shellcheck disable=SC2001
-    echo "$custom_roles" | sed 's/^/  - /'
-    org_resources_found=true
-  fi
-
-  # Check for logging sinks
-  all_logging_sinks=$(gcloud logging sinks list --organization="${ORGANIZATION_ID}" --format="value(name)" 2>/dev/null || echo "")
-  custom_logging_sinks=$(echo "$all_logging_sinks" | grep -v -E "^_Default$|^_Required$" || true)
-
-  if [[ -n "$custom_logging_sinks" ]]; then
-    log_warn "Found existing CUSTOM logging sinks at organization level:"
-    echo "$custom_logging_sinks" | sed 's/^/  - /'
-    org_resources_found=true
-  else
-    if [[ -n "$all_logging_sinks" ]]; then
-      log_info "Found default logging sinks (_Default, _Required) - these will not be deleted."
-    fi
-  fi
-
-  if [[ "$org_resources_found" == "true" ]]; then
-    log_warn "These organization-level resources may conflict with the new deployment"
-    log_warn "Note: Assured Workloads folders cannot be deleted and will cause soft-delete errors"
-
-    if handle_prompt_if "Would you like to delete the custom organization-level resources listed above?"; then
-      # Delete custom IAM roles
-      if [[ -n "$custom_roles" ]]; then
-        log_info "Deleting custom IAM roles..."
-        while IFS= read -r role; do
-          role_id=$(basename "$role")
-          log_info "  Deleting role: $role_id"
-          if gcloud iam roles delete "$role_id" --organization="${ORGANIZATION_ID}" --quiet 2>/dev/null; then
-            log_info "    Deleted successfully"
-          else
-            log_warn "    Failed to delete (may be in use or already deleted)"
-          fi
-        done <<< "$custom_roles"
-      fi
-
-      # Delete CUSTOM logging sinks
-      if [[ -n "$custom_logging_sinks" ]]; then
-        log_info "Deleting CUSTOM logging sinks..."
-        while IFS= read -r sink; do
-          log_info "  Deleting sink: $sink"
-          if gcloud logging sinks delete "$sink" --organization="${ORGANIZATION_ID}" --quiet 2>/dev/null; then
-            log_info "    Deleted successfully"
-          else
-            log_warn "    Failed to delete (may be in use or already deleted)"
-          fi
-        done <<< "$custom_logging_sinks"
-      fi
-
-      log_info "Organization-level resource cleanup completed"
-    else
-      log_warn "Skipping organization-level resource cleanup"
-      log_warn "These resources may cause 'already exists' errors during deployment"
-    fi
-  else
-    log_info "No conflicting organization-level resources found"
-  fi
+  cleanup_existing_org_bootstrap_resources
 
   # Check for previous deployment remnants with different prefix
   if [[ -f "terraform.tfstate" ]]; then
     # Extract prefix from existing state file
-    existing_prefix=$(grep -o '[a-z0-9]\+-prod-iac-core-[0-9]' terraform.tfstate 2>/dev/null | head -1 | cut -d'-' -f1 || echo "")
+    existing_prefix=$(grep -o '[a-z0-9]\+-[a-z0-9-]\+-iac-core-[0-9]' terraform.tfstate 2>/dev/null | head -1 | cut -d'-' -f1 || echo "")
     current_prefix="${PREFIX:-unknown}"
 
     if [[ -n "$existing_prefix" ]] && [[ "$existing_prefix" != "$current_prefix" ]]; then
@@ -689,13 +816,17 @@ alert_email = "${LOGGING_ALERTS_EMAIL_ADDRESS}"
 EOF
   fi
 
+  # Re-read terraform.tfvars in case the user generated or edited enclave settings
+  load_bootstrap_enclave_settings "${SCRIPT_DIR}/../fast/stages-aw/0-bootstrap"
+  BOOTSTRAP_PREFIX="${BOOTSTRAP_PREFIX:-${PREFIX}-prod}"
+
   # Clean up any terraform cache from different prefix deployments
   if [[ -d ".terraform" ]] || [[ -f ".terraform.lock.hcl" ]]; then
     # Check if cache is from a different prefix
     cache_needs_cleaning=false
 
     if [[ -f ".terraform/terraform.tfstate" ]]; then
-      cached_prefix=$(grep -o '[a-z0-9]\+-prod-iac-core-[0-9]' .terraform/terraform.tfstate 2>/dev/null | head -1 | cut -d'-' -f1 || echo "")
+      cached_prefix=$(grep -o '[a-z0-9]\+-[a-z0-9-]\+-iac-core-[0-9]' .terraform/terraform.tfstate 2>/dev/null | head -1 | cut -d'-' -f1 || echo "")
       if [[ -n "$cached_prefix" ]] && [[ "$cached_prefix" != "${PREFIX}" ]]; then
         cache_needs_cleaning=true
         log_warn "Terraform cache contains references to old prefix '$cached_prefix'"
@@ -786,54 +917,7 @@ EOF
     log_info "State already migrated to remote backend - skipping initial applies and state migration"
     log_info "Proceeding to org policy import and final terraform apply"
   else
-    # Attempt to import standard custom roles if they exist to avoid "already exists" errors
-    log_info "Checking for existing standard custom roles to import..."
-    declare -A standard_roles_map=(
-        ["gcveNetworkAdmin"]="gcve_network_admin"
-        ["organizationAdminViewer"]="organization_admin_viewer"
-        ["organizationIamAdmin"]="organization_iam_admin"
-        ["serviceProjectNetworkAdmin"]="service_project_network_admin"
-        ["storage_viewer"]="storage_viewer"
-        ["tagViewer"]="tag_viewer"
-        ["tenantNetworkAdmin"]="tenant_network_admin"
-    )
-
-    for role_name in "${!standard_roles_map[@]}"; do
-        tf_name="${standard_roles_map[$role_name]}"
-        role_id="organizations/${ORGANIZATION_ID}/roles/${role_name}"
-        
-        # Check if role exists (active or deleted)
-        if gcloud iam roles describe "$role_name" --organization="${ORGANIZATION_ID}" >/dev/null 2>&1; then
-            # Check if already in state
-            if ! terraform state list 2>/dev/null | grep -q "module.organization.google_organization_iam_custom_role.roles\[\"$tf_name\"\]"; then
-                log_info "Importing existing role $role_name into Terraform state..."
-                # Undelete if necessary (best effort)
-                gcloud iam roles undelete "$role_name" --organization="${ORGANIZATION_ID}" 2>/dev/null || true
-                terraform import "module.organization.google_organization_iam_custom_role.roles[\"$tf_name\"]" "$role_id" || log_warn "Failed to import $role_name - continuing"
-            else
-                log_info "Role $role_name already in Terraform state"
-            fi
-        fi
-    done
-
-    # Attempt to import logging sinks if they exist to avoid "already exists" errors
-    log_info "Checking for existing logging sinks to import..."
-    declare -a logging_sinks=("audit-logs" "vpc-sc" "workspace-audit-logs" "empty-audit-logs")
-
-    for sink_name in "${logging_sinks[@]}"; do
-        sink_id="organizations/${ORGANIZATION_ID}/sinks/${sink_name}"
-        
-        # Check if sink exists
-        if gcloud logging sinks describe "$sink_name" --organization="${ORGANIZATION_ID}" >/dev/null 2>&1; then
-            # Check if already in state
-            if ! terraform state list 2>/dev/null | grep -q "module.organization.google_logging_organization_sink.sink\[\"$sink_name\"\]"; then
-                log_info "Importing existing sink $sink_name into Terraform state..."
-                terraform import "module.organization.google_logging_organization_sink.sink[\"$sink_name\"]" "$sink_id" || log_warn "Failed to import $sink_name - continuing"
-            else
-                log_info "Sink $sink_name already in Terraform state"
-            fi
-        fi
-    done
+    import_existing_org_bootstrap_resources
 
     # Only the applies below, which run on local state before the migration,
     # may pass bootstrap_user. Stop if Terraform already uses a remote backend.
@@ -846,15 +930,7 @@ EOF
     bootstrap_user=$(gcloud config list --format 'value(core.account)')
     log_info "Running terraform apply with bootstrap user: $bootstrap_user"
 
-    # Create the Assured Workloads folder (or no-compliance folder) before the full apply
-    log_info "Creating Assured Workloads folder before full apply."
-
-    # Target the Assured Workloads resource (or no-compliance folder)
-    if terraform_safe apply -auto-approve -target="google_assured_workloads_workload.primary" -target="module.no-compliance-folder" -var bootstrap_user="$bootstrap_user"; then
-      log_info "Assured Workloads folder created successfully"
-    else
-      log_warn "Targeted apply failed - proceeding to full apply (standard error handling will catch issues)"
-    fi
+    run_targeted_enclave_folder_apply -var bootstrap_user="$bootstrap_user"
 
     # Full Terraform Apply
     log_info "Running full terraform apply..."
@@ -886,16 +962,16 @@ EOF
   handle_prompt "Would you like to run the second terraform apply with the bootstrap user?" "${cmd[@]}" || true
 
   # Set Default Project
-  cmd=("gcloud config set project ${PREFIX}-prod-iac-core-0")
-  handle_prompt "Would you like to set the default project to ${PREFIX}-prod-iac-core-0" "${cmd[@]}" || true
+  cmd=("gcloud config set project ${BOOTSTRAP_PREFIX}-iac-core-0")
+  handle_prompt "Would you like to set the default project to ${BOOTSTRAP_PREFIX}-iac-core-0" "${cmd[@]}" || true
 
   # Update Providers
-  cmd=("gcloud storage cp gs://${PREFIX}-prod-iac-core-outputs-0/providers/0-bootstrap-providers.tf ./")
+  cmd=("gcloud storage cp gs://${BOOTSTRAP_PREFIX}-iac-core-outputs-0/providers/0-bootstrap-providers.tf ./")
   handle_prompt "Would you like to update your providers file?" "${cmd[@]}" || true
 
   # Update Application Default Credentials quota project before state migration
-  log_info "Updating Application Default Credentials quota project to ${PREFIX}-prod-iac-core-0..."
-  if ! gcloud auth application-default set-quota-project "${PREFIX}-prod-iac-core-0"; then
+  log_info "Updating Application Default Credentials quota project to ${BOOTSTRAP_PREFIX}-iac-core-0..."
+  if ! gcloud auth application-default set-quota-project "${BOOTSTRAP_PREFIX}-iac-core-0"; then
     log_warn "Failed to set quota project automatically"
     if handle_prompt_if "Would you like to re-authenticate with Application Default Credentials?"; then
       if gcloud auth application-default login; then
@@ -904,7 +980,7 @@ EOF
         log_error "Failed to authenticate with Application Default Credentials"
         log_info "State migration may fail. You can manually run:"
         log_info "  gcloud auth application-default login"
-        log_info "  gcloud auth application-default set-quota-project ${PREFIX}-prod-iac-core-0"
+        log_info "  gcloud auth application-default set-quota-project ${BOOTSTRAP_PREFIX}-iac-core-0"
       fi
     fi
   else
@@ -915,8 +991,8 @@ EOF
   if handle_prompt_if "Would you like to migrate from local state to remote GCS backend?"; then
     # Check if cache needs cleaning for backend switch
     if [[ -f ".terraform/terraform.tfstate" ]]; then
-      cached_backend=$(grep -o '[a-z0-9]\+-prod-iac-core-bootstrap-[0-9]' .terraform/terraform.tfstate 2>/dev/null | head -1 || echo "")
-      expected_backend="${PREFIX}-prod-iac-core-bootstrap-0"
+      cached_backend=$(grep -o '[a-z0-9]\+-[a-z0-9-]\+-iac-core-bootstrap-[0-9]' .terraform/terraform.tfstate 2>/dev/null | head -1 || echo "")
+      expected_backend="${BOOTSTRAP_PREFIX}-iac-core-bootstrap-0"
 
       if [[ -n "$cached_backend" ]] && [[ "$cached_backend" != "$expected_backend" ]]; then
         log_info "Cleaning terraform cache for backend switch from '$cached_backend' to '$expected_backend'..."
@@ -926,11 +1002,11 @@ EOF
 
     # Migrate state from local to remote backend
     if [[ -f "terraform.tfstate" ]]; then
-      log_info "Migrating local state to remote GCS backend ${PREFIX}-prod-iac-core-bootstrap-0..."
+      log_info "Migrating local state to remote GCS backend ${BOOTSTRAP_PREFIX}-iac-core-bootstrap-0..."
       if ! terraform init -migrate-state -force-copy; then
         log_error "State migration failed"
         log_info "Try running: gcloud auth application-default login"
-        log_info "Then: gcloud auth application-default set-quota-project ${PREFIX}-prod-iac-core-0"
+        log_info "Then: gcloud auth application-default set-quota-project ${BOOTSTRAP_PREFIX}-iac-core-0"
         exit 1
       fi
       log_info "State migration completed successfully"
@@ -966,8 +1042,9 @@ echo "#######################################################"
 
 if promptUser "Stage 1 - Resource Manager -"; then
   cd "${SCRIPT_DIR}"/../fast/stages-aw/1-resman || exit
-  if handle_prompt_if "Would you like to provide billing account admin permissions for ${PREFIX}-prod-resman-0@${PREFIX}-prod-iac-core-0.iam.gserviceaccount.com?"; then
-    gcloud billing accounts add-iam-policy-binding "${BILLING_ACCOUNT}" --member=serviceAccount:"${PREFIX}"-prod-resman-0@"${PREFIX}"-prod-iac-core-0.iam.gserviceaccount.com  --role=roles/billing.admin
+  BOOTSTRAP_PREFIX="${BOOTSTRAP_PREFIX:-${PREFIX}-prod}"
+  if handle_prompt_if "Would you like to provide billing account admin permissions for ${BOOTSTRAP_PREFIX}-resman-0@${BOOTSTRAP_PREFIX}-iac-core-0.iam.gserviceaccount.com?"; then
+    gcloud billing accounts add-iam-policy-binding "${BILLING_ACCOUNT}" --member=serviceAccount:"${BOOTSTRAP_PREFIX}"-resman-0@"${BOOTSTRAP_PREFIX}"-iac-core-0.iam.gserviceaccount.com  --role=roles/billing.admin
   fi
 
   # Generate new tfvars - this will not work indented
@@ -1010,9 +1087,9 @@ EOF
 
   # Copy remote tfvars
   cmd=(
-    "gcloud storage cp gs://${PREFIX}-prod-iac-core-outputs-0/providers/1-resman-providers.tf ./"
-    "gcloud storage cp gs://${PREFIX}-prod-iac-core-outputs-0/tfvars/0-globals.auto.tfvars.json ./"
-    "gcloud storage cp gs://${PREFIX}-prod-iac-core-outputs-0/tfvars/0-bootstrap.auto.tfvars.json ./"
+    "gcloud storage cp gs://${BOOTSTRAP_PREFIX}-iac-core-outputs-0/providers/1-resman-providers.tf ./"
+    "gcloud storage cp gs://${BOOTSTRAP_PREFIX}-iac-core-outputs-0/tfvars/0-globals.auto.tfvars.json ./"
+    "gcloud storage cp gs://${BOOTSTRAP_PREFIX}-iac-core-outputs-0/tfvars/0-bootstrap.auto.tfvars.json ./"
   )
   handle_prompt "Would you like to pull the remote tfvars files created in Stage 0?" "${cmd[@]}" || true
 
@@ -1028,9 +1105,10 @@ echo "#######################################################"
 echo "#######################################################"
 
 if promptUser "Stage 2 - Networking -"; then
+  BOOTSTRAP_PREFIX="${BOOTSTRAP_PREFIX:-${PREFIX}-prod}"
   # Add external billing account
-  if handle_prompt_if "Would you like to provide billing account admin permissions for ${PREFIX}-prod-resman-net-0@${PREFIX}-prod-iac-core-0.iam.gserviceaccount.com?"; then
-    gcloud billing accounts add-iam-policy-binding "${BILLING_ACCOUNT}" --member=serviceAccount:"${PREFIX}"-prod-resman-net-0@"${PREFIX}"-prod-iac-core-0.iam.gserviceaccount.com  --role=roles/billing.admin
+  if handle_prompt_if "Would you like to provide billing account admin permissions for ${PREFIX}-prod-resman-net-0@${BOOTSTRAP_PREFIX}-iac-core-0.iam.gserviceaccount.com?"; then
+    gcloud billing accounts add-iam-policy-binding "${BILLING_ACCOUNT}" --member=serviceAccount:"${PREFIX}"-prod-resman-net-0@"${BOOTSTRAP_PREFIX}"-iac-core-0.iam.gserviceaccount.com  --role=roles/billing.admin
   fi
 
   # Choose networking paradigm
@@ -1074,21 +1152,22 @@ echo "#######################################################"
 echo "#######################################################"
 
 if promptUser "Stage 3 - Security -"; then
+  BOOTSTRAP_PREFIX="${BOOTSTRAP_PREFIX:-${PREFIX}-prod}"
   # Ensure we are in the correct project context (Automation Project)
-  gcloud config set project "${PREFIX}-prod-iac-core-0" || true
+  gcloud config set project "${BOOTSTRAP_PREFIX}-iac-core-0" || true
 
   cd "${SCRIPT_DIR}"/../fast/stages-aw/3-security || exit
 
   # Add external billing account
-  if handle_prompt_if "Would you like to provide billing account admin permissions for ${PREFIX}-security-0@${PREFIX}-prod-iac-core-0.iam.gserviceaccount.com?"; then
-    gcloud billing accounts add-iam-policy-binding "${BILLING_ACCOUNT}" --member=serviceAccount:"${PREFIX}"-security-0@"${PREFIX}"-prod-iac-core-0.iam.gserviceaccount.com  --role=roles/billing.admin
+  if handle_prompt_if "Would you like to provide billing account admin permissions for ${PREFIX}-security-0@${BOOTSTRAP_PREFIX}-iac-core-0.iam.gserviceaccount.com?"; then
+    gcloud billing accounts add-iam-policy-binding "${BILLING_ACCOUNT}" --member=serviceAccount:"${PREFIX}"-security-0@"${BOOTSTRAP_PREFIX}"-iac-core-0.iam.gserviceaccount.com  --role=roles/billing.admin
   fi
 
   if handle_prompt_if "Would you like to pull the remote tfvars files created in Stages 0 and 1?"; then
-    gcloud storage cp gs://"${PREFIX}"-prod-iac-core-outputs-0/providers/3-security-providers.tf ./
-    gcloud storage cp gs://"${PREFIX}"-prod-iac-core-outputs-0/tfvars/0-globals.auto.tfvars.json ./
-    gcloud storage cp gs://"${PREFIX}"-prod-iac-core-outputs-0/tfvars/0-bootstrap.auto.tfvars.json ./
-    gcloud storage cp gs://"${PREFIX}"-prod-iac-core-outputs-0/tfvars/1-resman.auto.tfvars.json ./
+    gcloud storage cp gs://"${BOOTSTRAP_PREFIX}"-iac-core-outputs-0/providers/3-security-providers.tf ./
+    gcloud storage cp gs://"${BOOTSTRAP_PREFIX}"-iac-core-outputs-0/tfvars/0-globals.auto.tfvars.json ./
+    gcloud storage cp gs://"${BOOTSTRAP_PREFIX}"-iac-core-outputs-0/tfvars/0-bootstrap.auto.tfvars.json ./
+    gcloud storage cp gs://"${BOOTSTRAP_PREFIX}"-iac-core-outputs-0/tfvars/1-resman.auto.tfvars.json ./
   fi
 
     handle_prompt "Would you like to perform the terraform init?" "terraform init" || true
