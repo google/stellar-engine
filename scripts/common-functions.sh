@@ -665,3 +665,217 @@ safe_delete() {
             ;;
     esac
 }
+
+# ==============================================================================
+# Multi-Enclave / Folder-Mode Discovery Helpers
+# ==============================================================================
+
+# Normalize a folder reference ("123456789012" or "folders/123456789012") to
+# "folders/<digits>". Prints nothing when empty or malformed.
+normalize_folder_resource() {
+    local raw="${1:-}"
+    raw="${raw//\"/}"
+    raw="${raw//[[:space:]]/}"
+    if [[ "$raw" =~ ^[0-9]+$ ]]; then
+        printf 'folders/%s' "$raw"
+    elif [[ "$raw" =~ ^folders/[0-9]+$ ]]; then
+        printf '%s' "$raw"
+    fi
+}
+
+# Extract a quoted string attribute from an HCL block in a tfvars file.
+# Usage: _parse_hcl_block_string <file> <block_name> <attr_name>
+_parse_hcl_block_string() {
+    local tfvars_file="$1"
+    local block_name="$2"
+    local attr_name="$3"
+    [[ -f "$tfvars_file" ]] || return 0
+    awk -v block="$block_name" -v attr="$attr_name" '
+        /^[[:space:]]*(#|\/\/)/ { next }
+        $0 ~ "^[[:space:]]*" block "[[:space:]]*=[[:space:]]*\\{" { in_block=1; next }
+        in_block && $0 ~ "^[[:space:]]*\\}" { in_block=0; next }
+        in_block && $0 ~ "^[[:space:]]*" attr "[[:space:]]*=" {
+            line=$0
+            sub(/^[^=]*=[[:space:]]*/, "", line)
+            sub(/[[:space:]]*(#|\/\/).*$/, "", line)
+            if (line ~ /^"[^"]*"/) {
+                sub(/^"/, "", line)
+                sub(/".*$/, "", line)
+                print line
+            }
+            exit
+        }
+    ' "$tfvars_file" 2>/dev/null || true
+}
+
+# Extract a boolean attribute ("true" or "false") from an HCL block in a tfvars
+# file. Prints nothing if absent or null.
+# Usage: _parse_hcl_block_bool <file> <block_name> <attr_name>
+_parse_hcl_block_bool() {
+    local tfvars_file="$1"
+    local block_name="$2"
+    local attr_name="$3"
+    [[ -f "$tfvars_file" ]] || return 0
+    awk -v block="$block_name" -v attr="$attr_name" '
+        /^[[:space:]]*(#|\/\/)/ { next }
+        $0 ~ "^[[:space:]]*" block "[[:space:]]*=[[:space:]]*\\{" { in_block=1; next }
+        in_block && $0 ~ "^[[:space:]]*\\}" { in_block=0; next }
+        in_block && $0 ~ "^[[:space:]]*" attr "[[:space:]]*=" {
+            line=$0
+            sub(/^[^=]*=[[:space:]]*/, "", line)
+            sub(/[[:space:]]*(#|\/\/).*$/, "", line)
+            gsub(/[[:space:],]/, "", line)
+            if (line == "true" || line == "false") {
+                print line
+            }
+            exit
+        }
+    ' "$tfvars_file" 2>/dev/null || true
+}
+
+# Extract a top-level quoted string variable from a tfvars file.
+# Usage: _parse_hcl_top_string <file> <var_name>
+_parse_hcl_top_string() {
+    local tfvars_file="$1"
+    local var_name="$2"
+    [[ -f "$tfvars_file" ]] || return 0
+    awk -v name="$var_name" '
+        BEGIN { depth=0 }
+        /^[[:space:]]*(#|\/\/)/ { next }
+        {
+            if (depth == 0 && $0 ~ "^[[:space:]]*" name "[[:space:]]*=") {
+                line=$0
+                sub(/^[^=]*=[[:space:]]*/, "", line)
+                sub(/[[:space:]]*(#|\/\/).*$/, "", line)
+                if (line ~ /^"[^"]*"/) {
+                    sub(/^"/, "", line)
+                    sub(/".*$/, "", line)
+                    print line
+                    exit
+                }
+            }
+            stripped=$0
+            gsub(/"[^"]*"/, "", stripped)
+            sub(/(#|\/\/).*$/, "", stripped)
+            depth += gsub(/\{/, "{", stripped)
+            depth -= gsub(/\}/, "}", stripped)
+        }
+    ' "$tfvars_file" 2>/dev/null || true
+}
+
+# Discover Stage 0 enclave/folder-mode settings from explicit overrides
+# (environment or config.env), 0-bootstrap/terraform.tfvars, and
+# 0-bootstrap.auto.tfvars.json. Defaults preserve single-org prod behavior.
+# Usage: load_bootstrap_enclave_settings [bootstrap_dir]
+load_bootstrap_enclave_settings() {
+    local bootstrap_dir="${1:-${SCRIPT_DIR:-.}/../fast/stages-aw/0-bootstrap}"
+    local tfvars_file="${bootstrap_dir}/terraform.tfvars"
+    local auto_json="${bootstrap_dir}/0-bootstrap.auto.tfvars.json"
+    local default_org_flag="true"
+
+    # Preserve explicit caller overrides across re-reads of terraform.tfvars.
+    if [[ "${_ENCLAVE_OVERRIDES_CAPTURED:-false}" != "true" ]]; then
+        _OVERRIDE_ENCLAVE_ENV="${ENCLAVE_ENV:-${ENV:-}}"
+        _OVERRIDE_DEPLOY_ORG_CUSTOM_ROLES="${DEPLOY_ORG_CUSTOM_ROLES:-}"
+        _OVERRIDE_DEPLOY_ORG_IAM="${DEPLOY_ORG_IAM:-}"
+        _OVERRIDE_DEPLOY_ORG_LOGGING_SINKS="${DEPLOY_ORG_LOGGING_SINKS:-}"
+        _OVERRIDE_DEPLOY_ORG_POLICIES="${DEPLOY_ORG_POLICIES:-}"
+        _OVERRIDE_DEPLOY_ORG_POLICY_CUSTOM_CONSTRAINTS="${DEPLOY_ORG_POLICY_CUSTOM_CONSTRAINTS:-}"
+        _OVERRIDE_EXISTING_ENCLAVE_FOLDER_ID="${EXISTING_ENCLAVE_FOLDER_ID:-${EXISTING_FOLDER_ID:-}}"
+        _OVERRIDE_PROVISIONED_RESOURCES_PARENT="${PROVISIONED_RESOURCES_PARENT:-}"
+        _ENCLAVE_OVERRIDES_CAPTURED="true"
+    fi
+
+    if [[ "${FOLDER_MODE:-false}" == "true" ]]; then
+        default_org_flag="false"
+    fi
+
+    local tf_env=""
+    local tf_custom_roles=""
+    local tf_iam=""
+    local tf_logging_sinks=""
+    local tf_org_policies=""
+    local tf_custom_constraints=""
+    local tf_existing_folder=""
+    local tf_parent_folder=""
+
+    if [[ -f "$auto_json" ]] && command -v jq >/dev/null 2>&1; then
+        tf_custom_roles=$(jq -r 'if .deploy_org_resources.custom_roles == null then "" else (.deploy_org_resources.custom_roles | tostring) end' "$auto_json" 2>/dev/null || true)
+        tf_iam=$(jq -r 'if .deploy_org_resources.iam == null then "" else (.deploy_org_resources.iam | tostring) end' "$auto_json" 2>/dev/null || true)
+        tf_logging_sinks=$(jq -r 'if .deploy_org_resources.logging_sinks == null then "" else (.deploy_org_resources.logging_sinks | tostring) end' "$auto_json" 2>/dev/null || true)
+        tf_org_policies=$(jq -r 'if .deploy_org_resources.org_policies == null then "" else (.deploy_org_resources.org_policies | tostring) end' "$auto_json" 2>/dev/null || true)
+        if [[ -n "${PREFIX:-}" ]]; then
+            local auto_proj_id=""
+            auto_proj_id=$(jq -r '.automation.project_id // empty' "$auto_json" 2>/dev/null || true)
+            if [[ "$auto_proj_id" == "${PREFIX}-"*"-iac-core-0" ]]; then
+                local derived_env="${auto_proj_id#"${PREFIX}-"}"
+                derived_env="${derived_env%-iac-core-0}"
+                [[ -n "$derived_env" ]] && tf_env="$derived_env"
+            fi
+        fi
+    fi
+
+    if [[ -f "$tfvars_file" ]]; then
+        local parsed_val=""
+        parsed_val=$(_parse_hcl_top_string "$tfvars_file" "env")
+        [[ -n "$parsed_val" ]] && tf_env="$parsed_val"
+
+        parsed_val=$(_parse_hcl_block_bool "$tfvars_file" "deploy_org_resources" "custom_roles")
+        [[ -n "$parsed_val" ]] && tf_custom_roles="$parsed_val"
+
+        parsed_val=$(_parse_hcl_block_bool "$tfvars_file" "deploy_org_resources" "iam")
+        [[ -n "$parsed_val" ]] && tf_iam="$parsed_val"
+
+        parsed_val=$(_parse_hcl_block_bool "$tfvars_file" "deploy_org_resources" "logging_sinks")
+        [[ -n "$parsed_val" ]] && tf_logging_sinks="$parsed_val"
+
+        parsed_val=$(_parse_hcl_block_bool "$tfvars_file" "deploy_org_resources" "org_policies")
+        [[ -n "$parsed_val" ]] && tf_org_policies="$parsed_val"
+
+        parsed_val=$(_parse_hcl_block_bool "$tfvars_file" "deploy_org_resources" "org_policy_custom_constraints")
+        [[ -n "$parsed_val" ]] && tf_custom_constraints="$parsed_val"
+
+        parsed_val=$(_parse_hcl_block_string "$tfvars_file" "assured_workloads" "existing_folder_id")
+        [[ -n "$parsed_val" ]] && tf_existing_folder="$parsed_val"
+
+        parsed_val=$(_parse_hcl_block_string "$tfvars_file" "assured_workloads" "provisioned_resources_parent")
+        [[ -n "$parsed_val" ]] && tf_parent_folder="$parsed_val"
+    fi
+
+    local raw_env="${_OVERRIDE_ENCLAVE_ENV:-${tf_env:-prod}}"
+    if [[ "$raw_env" =~ ^[a-z]([a-z0-9-]{0,4}[a-z0-9])?$ ]]; then
+        ENCLAVE_ENV="$raw_env"
+    else
+        log_warn "Ignoring invalid env '${raw_env}'; defaulting to 'prod'."
+        ENCLAVE_ENV="prod"
+    fi
+
+    if [[ -n "${PREFIX:-}" ]]; then
+        # shellcheck disable=SC2034 # Consumed by sourcing scripts (deploy.sh, destroy.sh).
+        BOOTSTRAP_PREFIX="${PREFIX}-${ENCLAVE_ENV}"
+    else
+        # shellcheck disable=SC2034 # Consumed by sourcing scripts (deploy.sh, destroy.sh).
+        BOOTSTRAP_PREFIX=""
+    fi
+
+    DEPLOY_ORG_CUSTOM_ROLES="${_OVERRIDE_DEPLOY_ORG_CUSTOM_ROLES:-${tf_custom_roles:-$default_org_flag}}"
+    DEPLOY_ORG_IAM="${_OVERRIDE_DEPLOY_ORG_IAM:-${tf_iam:-$default_org_flag}}"
+    DEPLOY_ORG_LOGGING_SINKS="${_OVERRIDE_DEPLOY_ORG_LOGGING_SINKS:-${tf_logging_sinks:-$default_org_flag}}"
+    DEPLOY_ORG_POLICIES="${_OVERRIDE_DEPLOY_ORG_POLICIES:-${tf_org_policies:-$default_org_flag}}"
+    DEPLOY_ORG_POLICY_CUSTOM_CONSTRAINTS="${_OVERRIDE_DEPLOY_ORG_POLICY_CUSTOM_CONSTRAINTS:-${tf_custom_constraints:-$DEPLOY_ORG_POLICIES}}"
+
+    EXISTING_ENCLAVE_FOLDER_ID=$(normalize_folder_resource "${_OVERRIDE_EXISTING_ENCLAVE_FOLDER_ID:-$tf_existing_folder}")
+    PROVISIONED_RESOURCES_PARENT=$(normalize_folder_resource "${_OVERRIDE_PROVISIONED_RESOURCES_PARENT:-$tf_parent_folder}")
+    # shellcheck disable=SC2034 # Consumed by sourcing scripts (deploy.sh, destroy.sh).
+    TARGET_ENCLAVE_FOLDER_ID="${EXISTING_ENCLAVE_FOLDER_ID:-${PROVISIONED_RESOURCES_PARENT:-}}"
+
+    if [[ "$DEPLOY_ORG_CUSTOM_ROLES" == "false" || "$DEPLOY_ORG_IAM" == "false" || \
+          "$DEPLOY_ORG_LOGGING_SINKS" == "false" || "$DEPLOY_ORG_POLICIES" == "false" || \
+          "$DEPLOY_ORG_POLICY_CUSTOM_CONSTRAINTS" == "false" || -n "$EXISTING_ENCLAVE_FOLDER_ID" ]]; then
+        # shellcheck disable=SC2034 # Consumed by sourcing scripts (deploy.sh, destroy.sh).
+        IS_ENCLAVE_FOLDER_MODE="true"
+    else
+        # shellcheck disable=SC2034 # Consumed by sourcing scripts (deploy.sh, destroy.sh).
+        IS_ENCLAVE_FOLDER_MODE="false"
+    fi
+}

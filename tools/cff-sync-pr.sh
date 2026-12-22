@@ -23,12 +23,15 @@
 #   CONFLICTS              Number of conflicting files.
 #   PROVIDER_MAJOR_CHANGE  true when the release needs a new provider major.
 #   REPORT                 Path of the Markdown report from the sync.
+#   GIT_AUTHOR_NAME        Git author and committer name for the sync bot.
+#   GIT_AUTHOR_EMAIL       Git author and committer email for the sync bot.
 #   SYNC_BRANCH            Branch to push. Default: chore/cff-sync.
 #   BASE_BRANCH            Branch to merge into. Default: main.
 
 set -euo pipefail
 
-: "${TARGET:?}" "${CONFLICTS:?}" "${PROVIDER_MAJOR_CHANGE:?}" "${REPORT:?}"
+: "${TARGET:?}" "${CONFLICTS:?}" "${PROVIDER_MAJOR_CHANGE:?}" "${REPORT:?}" \
+  "${GIT_AUTHOR_NAME:?}" "${GIT_AUTHOR_EMAIL:?}"
 SYNC_BRANCH="${SYNC_BRANCH:-chore/cff-sync}"
 BASE_BRANCH="${BASE_BRANCH:-main}"
 TITLE="chore(modules): sync Cloud Foundation Fabric modules and tooling to ${TARGET}"
@@ -36,8 +39,8 @@ TITLE="chore(modules): sync Cloud Foundation Fabric modules and tooling to ${TAR
 REPO_ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 cd "${REPO_ROOT}"
 
-BOT_NAME="${GIT_AUTHOR_NAME:-github-actions[bot]}"
-BOT_EMAIL="${GIT_AUTHOR_EMAIL:-41898283+github-actions[bot]@users.noreply.github.com}"
+BOT_NAME="${GIT_AUTHOR_NAME}"
+BOT_EMAIL="${GIT_AUTHOR_EMAIL}"
 # GitHub limits pull request bodies to 65536 characters.
 MAX_REPORT_CHARS=50000
 

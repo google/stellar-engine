@@ -119,7 +119,7 @@ jobs:
   repo-tests:
     name: Repository Tests
     runs-on: ubuntu-latest
-    timeout-minutes: 30
+    timeout-minutes: 45
     permissions:
       contents: read
     steps:
@@ -191,6 +191,33 @@ jobs:
         with:
           terraform_version: 1.13.3
           terraform_wrapper: false
+
+      - name: Run unit tests
+        run: uv run --locked pytest
+
+  pqc-kem-envelope-client-tests:
+    name: PQC KEM Envelope Client Tests
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    permissions:
+      contents: read
+    defaults:
+      run:
+        working-directory: blueprints/stand-alone/pqc-kem-envelope/client
+    steps:
+      - name: Checkout Repository
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          persist-credentials: false
+
+      - name: Set up uv
+        uses: astral-sh/setup-uv@1db35dd8eee11c5894872e0b383ae6c406cf738d # v10.4.0
+
+      - name: Install dependencies
+        run: uv sync --locked
+
+      - name: Type check (pyright)
+        run: uv run --locked pyright
 
       - name: Run unit tests
         run: uv run --locked pytest
