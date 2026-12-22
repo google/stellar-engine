@@ -114,7 +114,7 @@ variable "storage_encryption_key" {
     condition = (
       var.storage_encryption_key == null
       || can(regex(
-        "^projects/[^/]+/locations/[^/]+/keyRings/[^/]+/cryptoKeys/[^/]+$",
+        "^projects/[^/\\s]+/locations/[^/\\s]+/keyRings/[^/\\s]+/cryptoKeys/[^/\\s]+$",
         var.storage_encryption_key
       ))
     )

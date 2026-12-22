@@ -187,5 +187,5 @@ terraform destroy
 | [bucket_name](outputs.tf#L15) | Name of the data bucket that stores the sealed objects. |  |
 | [key_id](outputs.tf#L20) | Fully qualified ID of the key encapsulation key. |  |
 | [key_version_name_pattern](outputs.tf#L26) | Key version resource name with a `{version}` placeholder. Replace it with the version number, which is 1 for the version created at deploy. |  |
-| [vault_bucket_name](outputs.tf#L31) | Name of the vault bucket that stores one vault per epoch. |  |
+| [vault_bucket_name](outputs.tf#L32) | Name of the vault bucket that stores one vault per epoch. |  |
 <!-- END TFDOC -->

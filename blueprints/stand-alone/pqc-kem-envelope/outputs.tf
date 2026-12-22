@@ -26,6 +26,7 @@ output "key_id" {
 output "key_version_name_pattern" {
   description = "Key version resource name with a `{version}` placeholder. Replace it with the version number, which is 1 for the version created at deploy."
   value       = "${google_kms_crypto_key.kem.id}/cryptoKeyVersions/{version}"
+  depends_on  = [google_kms_crypto_key_iam_binding.kem]
 }
 
 output "vault_bucket_name" {
