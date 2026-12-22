@@ -192,7 +192,7 @@ locals {
     for k, v in local.org_policies : k
     if anytrue([
       for s in flatten([
-        for r in v.rules : concat(
+        for r in try(v.rules, []) : concat(
           try(r.allow.values[*], []),
           try(r.deny.values[*], []),
           try([r.condition.expression], []),
