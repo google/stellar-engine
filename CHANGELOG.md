@@ -1,6 +1,28 @@
 # Changelog
 
 
+## [8.1.0](https://github.com/google/stellar-engine/compare/v8.0.1...v8.1.0) (2026-12-22)
+
+
+### Features
+
+* **blueprints:** post-quantum envelope encryption with ML-KEM-1024 ([#809](https://github.com/google/stellar-engine/issues/809)) ([6017bd9](https://github.com/google/stellar-engine/commit/6017bd98700f1734ddfa16dcf8950f29a8883bc3))
+  * Adds a post-quantum envelope encryption blueprint and reference client, enabling deployments to protect Cloud Storage objects using ML-KEM-1024 key encapsulation through Cloud KMS in compliance with CNSA 2.0 requirements ([#809](https://github.com/google/stellar-engine/issues/809)).
+* post-quantum cryptography support with CNSA 2.0 algorithms ([#808](https://github.com/google/stellar-engine/issues/808)) ([746557d](https://github.com/google/stellar-engine/commit/746557d2af32172aa651d1815e4311995b713730))
+  * Adds post-quantum cryptography support across Cloud KMS settings, organization policy packs, and load balancer SSL policies to enable deployments to adopt CNSA 2.0 signing algorithms and hybrid post-quantum TLS key exchange in [#808](https://github.com/google/stellar-engine/issues/808).
+
+
+### Bug Fixes
+
+* **blueprints:** enforce TLS on Cloud SQL instances in postgresql and gitlab ([#818](https://github.com/google/stellar-engine/issues/818)) ([792933b](https://github.com/google/stellar-engine/commit/792933baf650e9f1f3731bbe4ef40f8efa89f51f))
+  * Enforces TLS encryption on Cloud SQL instances in the PostgreSQL and GitLab blueprints and configures GitLab Rails to require SSL connections, rejecting unencrypted database traffic across deployments in [#818](https://github.com/google/stellar-engine/issues/818).
+* **docs:** update artifact template headers and clean up reference files ([#820](https://github.com/google/stellar-engine/issues/820)) ([18269c0](https://github.com/google/stellar-engine/commit/18269c06227c57ea9356fbeb6117865cf3b9508a))
+  * Updates compliance artifact spreadsheet templates with neutral classification headers and removes obsolete metadata while preserving eMASS ingestion row offsets for FedRAMP High and DoD IL5 deployments ([#820](https://github.com/google/stellar-engine/issues/820)).
+* **scripts:** guard org-level mutations and support enclave mode in deploy.sh, destroy.sh, and setIAM.sh ([#802](https://github.com/google/stellar-engine/issues/802)) ([67b9a2e](https://github.com/google/stellar-engine/commit/67b9a2ecf768a26015f6eeaff2f447dece9b10a7))
+  * Guards organization-level mutations and enables folder-scoped IAM assignment across deployment scripts to prevent unintended organization changes and folder deletions during multi-enclave deployments [#802](https://github.com/google/stellar-engine/issues/802)].
+* **stages-aw:** pin GitHub Actions to commit SHAs in FAST workflow templates ([#817](https://github.com/google/stellar-engine/issues/817)) ([f7c8c33](https://github.com/google/stellar-engine/commit/f7c8c33b5fbdb610425e1fdfe6f6fc124b6341e5))
+  * Pins GitHub Actions references to immutable commit SHAs in FAST workflow templates to protect generated CI/CD deployment pipelines from upstream tag-retargeting supply-chain risks ([#817](https://github.com/google/stellar-engine/issues/817)).
+
 ## [8.0.1](https://github.com/google/stellar-engine/compare/v8.0.0...v8.0.1) (2026-12-09)
 
 
