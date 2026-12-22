@@ -39,22 +39,8 @@ jobs:
     if: github.repository == 'google/stellar-engine'
     runs-on: ubuntu-latest
     permissions:
-      contents: write
-      pull-requests: write
+      contents: read
     steps:
-      # Pull requests opened with the default GITHUB_TOKEN do not trigger
-      # other workflows, so the job prefers a GitHub App token when the
-      # repository configures one.
-      - name: Create GitHub App Token
-        id: app-token
-        if: vars.CFF_SYNC_APP_CLIENT_ID != ''
-        uses: actions/create-github-app-token@f418cff399f7aef4c2f0ad47e25ca7a6abbdd6fc # v3.4.0
-        with:
-          client-id: ${{ vars.CFF_SYNC_APP_CLIENT_ID }}
-          private-key: ${{ secrets.CFF_SYNC_APP_PRIVATE_KEY }}
-          permission-contents: write
-          permission-pull-requests: write
-
       - name: Checkout Repository
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
         with:
@@ -64,7 +50,7 @@ jobs:
 
       # The sync formats tracked Python files with the repository ruff.
       - name: Set up uv
-        uses: astral-sh/setup-uv@1db35dd8eee11c5894872e0b383ae6c406cf738d # v10.4.0
+        uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951 # v10.4.2
 
       - name: Run Sync
         id: sync
@@ -81,7 +67,9 @@ jobs:
       - name: Open or Update Pull Request
         if: steps.sync.outputs.changed != '0'
         env:
-          GH_TOKEN: ${{ steps.app-token.outputs.token || github.token }}
+          GH_TOKEN: ${{ secrets.RELEASE_PAT }}
+          GIT_AUTHOR_NAME: stellar-engine-bot
+          GIT_AUTHOR_EMAIL: stellar-engine-bot@google.com
           TARGET: ${{ steps.sync.outputs.target }}
           CONFLICTS: ${{ steps.sync.outputs.conflicts }}
           PROVIDER_MAJOR_CHANGE: ${{ steps.sync.outputs.provider_major_change }}

@@ -46,6 +46,11 @@ module "db" {
   databases = [
     "gitlabhq_production"
   ]
+  # CIS Compliance Benchmark 6.4 / NIST 800-53r5 SC-8: enforce TLS on all
+  # direct database connections.
+  ssl = {
+    mode = "ENCRYPTED_ONLY"
+  }
   tier = var.cloudsql_config.tier
   users = {
     # generate password for user1

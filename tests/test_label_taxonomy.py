@@ -231,6 +231,8 @@ class TestLabelTaxonomy(unittest.TestCase):
         self.assertIn("issues", triggers)
         self.assertIn("opened", triggers["issues"]["types"])
         self.assertIn("edited", triggers["issues"]["types"])
+        self.assertIn("schedule", triggers)
+        self.assertIn("workflow_dispatch", triggers)
         self.assertEqual(workflow.get("permissions"), {})
 
         label_job = workflow["jobs"]["label"]
@@ -249,6 +251,18 @@ class TestLabelTaxonomy(unittest.TestCase):
         )
         self.assertIn(
             "github.event.workflow_run.event == 'pull_request'",
+            label_job.get("if", ""),
+        )
+        self.assertIn(
+            "github.event_name == 'schedule' &&",
+            label_job.get("if", ""),
+        )
+        self.assertIn(
+            "github.repository == 'google/stellar-engine'",
+            label_job.get("if", ""),
+        )
+        self.assertIn(
+            "github.event_name == 'workflow_dispatch'",
             label_job.get("if", ""),
         )
         self.assertIs(
@@ -390,6 +404,26 @@ class TestLabelTaxonomy(unittest.TestCase):
             ),
             "",
         )
+        self.assertEqual(
+            run_resolve(
+                {"EVENT_NAME": "schedule"},
+                gh_stdout=(
+                    '[{"number":821,"labels":[]},'
+                    '{"number":816,"labels":[{"name":"Scope - Blueprint"}]},'
+                    '{"number":824,"labels":[{"name":"Priority - Low"},'
+                    '{"name":"Level of Effort - Low"}]},'
+                    '{"number":821,"labels":[]}]'
+                ),
+            ),
+            "pr_number<<__PR_NUMBERS_EOF__\n816\n821\n__PR_NUMBERS_EOF__",
+        )
+        self.assertEqual(
+            run_resolve(
+                {"EVENT_NAME": "workflow_dispatch"},
+                gh_stdout="[]",
+            ),
+            "",
+        )
 
         def run_triage(env_overrides):
             env = {
@@ -519,6 +553,20 @@ class TestLabelTaxonomy(unittest.TestCase):
                     "EXISTING_LABELS_OVERRIDE": "Bug",
                 }
             ),
+            {"Level of Effort - Low", "Priority - Medium"},
+        )
+        self.assertEqual(
+            run_triage(
+                {
+                    "EVENT_NAME": "issues",
+                    "ISSUE_NUMBER": "100",
+                    "ISSUE_TITLE": "[Bug] unexpected error",
+                    "ISSUE_BODY": bug_template,
+                    "EXISTING_LABELS_OVERRIDE": (
+                        "Bug\nLevel of Effort - Medium\nPriority - High"
+                    ),
+                }
+            ),
             set(),
         )
 
@@ -542,6 +590,8 @@ class TestLabelTaxonomy(unittest.TestCase):
             ),
             {
                 "Framework - FedRAMP High",
+                "Level of Effort - Low",
+                "Priority - High",
                 "Scope - Blueprint",
                 "Scope - Fast",
                 "Security",
@@ -566,9 +616,100 @@ class TestLabelTaxonomy(unittest.TestCase):
             {
                 "Enhancement",
                 "Gemini - Government",
+                "Level of Effort - Medium",
+                "Priority - Medium",
                 "Scope - Fast",
             },
         )
+        self.assertEqual(
+            run_triage(
+                {
+                    "EVENT_NAME": "issues",
+                    "ISSUE_NUMBER": "387",
+                    "ISSUE_TITLE": (
+                        "Feature Request: Support regulated multi-tenancy"
+                    ),
+                    "ISSUE_BODY": "",
+                    "EXISTING_LABELS_OVERRIDE": "Duplicate",
+                }
+            ),
+            {"Enhancement"},
+        )
+        issue_cases = (
+            (
+                "587",
+                "feat(cli): support REST transport and proxy CA bundles",
+                "Operators running the `stellar` CLI behind proxies.",
+                {
+                    "Enhancement",
+                    "Level of Effort - Medium",
+                    "Priority - Medium",
+                    "Scope - Fast",
+                },
+            ),
+            (
+                "586",
+                "bug(2-networking-b-il5-ngfw): remove unused profile",
+                "Stage 2b NGFW bootstrap fix.",
+                {
+                    "Bug",
+                    "Framework - IL5",
+                    "Level of Effort - Low",
+                    "Priority - Medium",
+                    "Scope - Fast",
+                },
+            ),
+            (
+                "588",
+                "feat(docs,fast): add guardrail packs and ATO guides",
+                "Add 4-tenant-factory documentation.",
+                {
+                    "Documentation",
+                    "Enhancement",
+                    "Level of Effort - Medium",
+                    "Priority - Medium",
+                    "Scope - Fast",
+                },
+            ),
+            (
+                "589",
+                "feat(blueprints): add HA VPN on modules/net-vpn-ha",
+                "Targets IL5.",
+                {
+                    "Enhancement",
+                    "Framework - IL5",
+                    "Level of Effort - High",
+                    "Priority - Medium",
+                    "Scope - Blueprint",
+                    "Scope - Module",
+                },
+            ),
+            (
+                "600",
+                "docs(4-tenant-factory): clarify tenant schema",
+                "Update README examples.",
+                {
+                    "Documentation",
+                    "Level of Effort - Low",
+                    "Priority - Low",
+                    "Scope - Fast",
+                },
+            ),
+        )
+        for num, title, body, expected in issue_cases:
+            with self.subTest(issue=num):
+                self.assertEqual(
+                    run_triage(
+                        {
+                            "EVENT_NAME": "issues",
+                            "ISSUE_NUMBER": num,
+                            "ISSUE_TITLE": title,
+                            "ISSUE_BODY": body,
+                            "EXISTING_LABELS_OVERRIDE": "",
+                        }
+                    ),
+                    expected,
+                )
 
         self.assertEqual(
             run_triage(
@@ -658,6 +799,55 @@ class TestLabelTaxonomy(unittest.TestCase):
                         "Level of Effort - Low",
                         "Priority - Medium",
                         "Scope - Fast",
+                    ]
+                },
+            )
+
+        with tempfile.TemporaryDirectory() as tmp:
+            tmp_path = pathlib.Path(tmp)
+            post_body = tmp_path / "816.json"
+            fake_gh = tmp_path / "gh"
+            fake_gh.write_text(
+                "#!/bin/sh\n"
+                'case "$*" in\n'
+                '  *"--method POST"*"issues/816/labels"*) '
+                f'cat > "{post_body}" ;;\n'
+                '  *"/pulls/816"*) '
+                'printf "%s\\n" \'{"title":"fix(blueprints): address IL5 '
+                'security issues","body":"","additions":23,"deletions":16,'
+                '"changed_files":4,'
+                '"head":{"ref":"fix/373-blueprints-il5-fedramp-high"}}\' ;;\n'
+                '  *"/issues/816/labels"*) '
+                'printf "%s\\n" "Scope - Blueprint" ;;\n'
+                "esac\n",
+                encoding="utf-8",
+            )
+            fake_gh.chmod(fake_gh.stat().st_mode | stat.S_IXUSR)
+            path_env = os.environ.get("PATH", "")
+            env = {
+                **os.environ,
+                "PATH": f"{tmp}:{path_env}",
+                "GITHUB_REPOSITORY": "google/stellar-engine",
+                "EVENT_NAME": "schedule",
+                "PR_NUMBER": "816",
+                "DRY_RUN": "0",
+            }
+            subprocess.run(
+                ["bash", "-e", "-o", "pipefail", "-c", run_script],
+                env=env,
+                capture_output=True,
+                check=True,
+                text=True,
+            )
+            self.assertEqual(
+                json.loads(post_body.read_text("utf-8")),
+                {
+                    "labels": [
+                        "Bug",
+                        "Framework - FedRAMP High",
+                        "Framework - IL5",
+                        "Level of Effort - Low",
+                        "Priority - Medium",
                     ]
                 },
             )

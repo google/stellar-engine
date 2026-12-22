@@ -14,6 +14,7 @@ The main entry point for deploying the Stellar Engine environment.
 - Runs the `0-bootstrap`, `1-resman`, `2-networking`, and `3-security` Terraform stages in order.
 - Captures all output automatically to timestamped files in `logs/deploy/`.
 - Checks for common configuration issues and cloud resource states.
+- Automatically reads Stage 0 `env`, `deploy_org_resources`, `assured_workloads.existing_folder_id`, and `assured_workloads.provisioned_resources_parent` settings (or `FOLDER_MODE=true` / `ENV=<env>` in `config.env`) to skip organization-level custom role/log-sink cleanup and imports, use folder-scoped `setIAM.sh --folder`, skip targeted AW folder creation when adopting an existing folder, and target `<prefix>-<env>-iac-core-0` resources.
 
 ### destroy.sh
 A safe and reliable script for tearing down the environment.
@@ -26,6 +27,7 @@ A safe and reliable script for tearing down the environment.
 - Performs an optional deep clean of all local Terraform state (`terraform.tfstate`, `.terraform/`) and configuration (`*-providers.tf`, `*.auto.tfvars.json`) across all stages to leave a clean environment for redeployment.
 - Deletes projects and folders in parallel to reduce destruction time.
 - Scopes Assured Workloads discovery to configured locations (`AW_REGION`, `REGION`, and `0-bootstrap` tfvars, defaulting to `us-east4`) and filters deletions to workloads matching `PREFIX` or the enclave folder IDs. Set `SCAN_ALL_AW_REGIONS=true` to check all 44 documented Assured Workloads locations.
+- Guards organization-level mutations (org custom constraints, org-level `setIAM.sh`, org-level `roles/assuredworkloads.admin` grants) and preserves pre-created enclave folders (`assured_workloads.existing_folder_id`) when running in multi-enclave folder mode.
 - Supports both GNU/Linux and macOS (BSD) environments.
 - Verifies prefixes and prompts for confirmation before destructive actions.
 
