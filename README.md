@@ -61,6 +61,8 @@ See each blueprint's `README.md` file for prerequisites, inputs, and deployment 
 
 Stellar Engine provides generalized authorization templates that map NIST SP 800-53r5 controls to the deployed Terraform architecture. Request the authorization package templates through the [artifact request form](https://forms.gle/zdv7Gip4opmdhBqk7), and review the [Path to Authorization](/docs/path-to-authorization.md) guide before tailoring them to your system boundary.
 
+The [CNSA 2.0 cryptography mapping](./docs/pqc-cnsa2-mapping.md) lists every place Stellar Engine chooses a cryptographic algorithm and how each choice compares with NSA CNSA 2.0, to answer assessor questions about quantum-resistant cryptography.
+
 ## 9. Detailed deployment guide
 
 The Detailed Deployment Guide walks you through deploying a compliant Google Cloud landing zone across FedRAMP Moderate, FedRAMP High, IL4, and IL5 environments. Deployment runs across four sequential stages:
