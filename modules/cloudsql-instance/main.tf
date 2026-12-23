@@ -100,7 +100,7 @@ resource "google_sql_database_instance" "primary" {
     tier                        = var.tier
     edition                     = var.edition
     deletion_protection_enabled = var.gcp_deletion_protection
-    disk_autoresize             = var.disk_size == null
+    disk_autoresize             = var.disk_autoresize
     disk_autoresize_limit       = var.disk_autoresize_limit
     disk_size                   = var.disk_size
     disk_type                   = var.disk_type
@@ -311,7 +311,7 @@ resource "google_sql_database_instance" "replicas" {
     tier                        = coalesce(each.value.tier, var.tier)
     edition                     = var.edition
     deletion_protection_enabled = var.gcp_deletion_protection
-    disk_autoresize             = var.disk_size == null
+    disk_autoresize             = var.disk_autoresize
     disk_autoresize_limit       = var.disk_autoresize_limit
     disk_size                   = var.disk_size
     disk_type                   = var.disk_type
@@ -322,6 +322,17 @@ resource "google_sql_database_instance" "replicas" {
     connector_enforcement       = var.connector_enforcement
     time_zone                   = var.time_zone
 
+    dynamic "insights_config" {
+      for_each = var.insights_config != null ? [1] : []
+      content {
+        query_insights_enabled          = true
+        query_string_length             = var.insights_config.query_string_length
+        record_application_tags         = var.insights_config.record_application_tags
+        record_client_address           = var.insights_config.record_client_address
+        query_plans_per_minute          = var.insights_config.query_plans_per_minute
+        enhanced_query_insights_enabled = var.insights_config.enhanced_query_insights_enabled
+      }
+    }
 
     ip_configuration {
       ipv4_enabled = (
