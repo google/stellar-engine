@@ -156,3 +156,12 @@ resource "google_billing_account_iam_member" "billing_ext_viewer" {
   role               = "roles/billing.viewer"
   member             = each.key
 }
+
+# delegated Layer 0b enclave billing users
+
+resource "google_billing_account_iam_member" "enclave_billing_user" {
+  for_each           = local._enclave_billing_iam_bindings
+  billing_account_id = each.value.billing_account_id
+  role               = each.value.role
+  member             = each.value.member
+}

@@ -221,6 +221,55 @@ output "custom_roles" {
   value       = local.custom_roles
 }
 
+output "enclaves" {
+  description = "Delegated Layer 0b enclave folders, scoped Access Policies, handoff IAM binding keys, and recommended Layer 0b tfvars snippets."
+  value = {
+    for k, v in var.enclaves : k => {
+      assured_workload_name       = try(module.enclave-folders[k].assured_workload.name, null)
+      billing_iam_binding_keys    = sort(keys(local._enclave_billing_iam_bindings_by_enclave[k]))
+      enclave_folder_id           = module.enclave-folders[k].id
+      folder_iam_binding_keys     = sort(keys(local._enclave_folder_iam_bindings_additive[k]))
+      org_iam_authoritative_roles = sort(keys(local._enclave_org_iam_authoritative_by_enclave[k]))
+      org_iam_binding_keys = sort(concat(
+        keys(local._enclave_org_iam_bindings_additive_by_enclave[k]),
+        v.org_handoff_grants.grant_iam_deny_roles && v.enclave_service_accounts.bootstrap != null ? ["bootstrap_iam_deny_admin"] : [],
+        v.org_handoff_grants.grant_iam_deny_roles && v.enclave_service_accounts.bootstrap_ro != null ? ["bootstrap_ro_iam_deny_reviewer"] : [],
+      ))
+      scoped_access_policy_iam_binding_keys = sort(keys(local._enclave_scoped_access_policy_iam_bindings[k]))
+      scoped_access_policy_id               = try(module.enclave-access-policies[k].id, null)
+      stage0_bootstrap_tfvars = merge(
+        {
+          assured_workloads = {
+            existing_folder_id = module.enclave-folders[k].id
+            location           = lower(v.enclave_folder.location)
+            regime             = v.enclave_folder.compliance_regime
+          }
+          deploy_org_resources = {
+            audit_config                  = false
+            custom_roles                  = false
+            iam                           = false
+            logging_settings              = false
+            logging_sinks                 = false
+            org_policies                  = false
+            org_policy_custom_constraints = false
+            workforce_identity_pool       = false
+          }
+        },
+        length(local.custom_roles) > 0 ? {
+          existing_custom_roles = local.custom_roles
+        } : {}
+      )
+      stage3_security_vpc_sc_tfvars = {
+        access_policy           = try(module.enclave-access-policies[k].id, null)
+        project_id_search_scope = module.enclave-folders[k].id
+        resource_discovery = {
+          parent = module.enclave-folders[k].id
+        }
+      }
+    }
+  }
+}
+
 output "kms_protection_level" {
   description = "KMS protection level."
   value       = local.kms_protection_level

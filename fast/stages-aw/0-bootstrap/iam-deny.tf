@@ -295,10 +295,10 @@ locals {
     var.iam_deny_guardrails.enabled &&
     var.iam_deny_guardrails.provision_org_iam_roles
   )
-  _org_deny_admin_members = (
+  _org_deny_admin_members = toset(distinct(concat(
     !local._provision_org_deny_roles
-    ? toset([])
-    : toset(distinct(concat(
+    ? []
+    : concat(
       compact([
         module.automation-tf-bootstrap-sa.iam_email,
         module.automation-tf-resman-sa.iam_email,
@@ -309,19 +309,21 @@ locals {
         ),
       ]),
       var.iam_deny_guardrails.additional_deny_admin_members
-    )))
-  )
-  _org_deny_reviewer_members = (
+    ),
+    local._enclave_org_deny_admin_members
+  )))
+  _org_deny_reviewer_members = toset(distinct(concat(
     !local._provision_org_deny_roles
-    ? toset([])
-    : toset(distinct(concat(
+    ? []
+    : concat(
       [
         module.automation-tf-bootstrap-r-sa.iam_email,
         module.automation-tf-resman-r-sa.iam_email,
       ],
       var.iam_deny_guardrails.additional_deny_reviewer_members
-    )))
-  )
+    ),
+    local._enclave_org_deny_reviewer_members
+  )))
 }
 
 resource "google_organization_iam_member" "deny_admin" {

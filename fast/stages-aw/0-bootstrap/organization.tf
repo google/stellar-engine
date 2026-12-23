@@ -539,17 +539,22 @@ module "organization" {
     ))
   }
   # machine (service accounts) IAM bindings
-  iam = !var.deploy_org_resources.iam ? {} : merge(
-    {
-      for k, v in local.iam : k => distinct(concat(v, lookup(var.iam, k, [])))
-    },
-    {
-      for k, v in var.iam : k => v if lookup(local.iam, k, null) == null
-    }
-  )
+  iam = !var.deploy_org_resources.iam ? {} : {
+    for k in distinct(concat(
+      keys(local.iam),
+      keys(var.iam),
+      keys(local._enclave_org_iam_authoritative)
+      )) : k => distinct(concat(
+      lookup(local.iam, k, []),
+      lookup(var.iam, k, []),
+      lookup(local._enclave_org_iam_authoritative, k, [])
+    ))
+  }
   # additive bindings, used for roles co-managed by different stages
   iam_bindings_additive = !var.deploy_org_resources.iam ? {} : merge(
     local.iam_bindings_additive,
+    local._enclave_acm_bootstrap_sa_bindings,
+    local._enclave_org_iam_bindings_additive,
     var.iam_bindings_additive
   )
   # delegated role grant for resource manager service account
