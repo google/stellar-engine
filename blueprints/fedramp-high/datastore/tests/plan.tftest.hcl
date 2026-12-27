@@ -34,32 +34,27 @@ run "plan_default_from_index_yaml" {
   }
 
   assert {
-    condition     = length(module.firestore.firestore_indexes) == 0
-    error_message = "Expected module.firestore to manage zero indexes directly."
-  }
-
-  assert {
-    condition     = length(google_firestore_index.firestore_indexes) == 2
+    condition     = length(module.firestore.firestore_indexes) == 2
     error_message = "Expected two composite indexes parsed from index.yaml."
   }
 
   assert {
-    condition     = contains(keys(google_firestore_index.firestore_indexes), "Task-noanc-done-asc-priority-desc")
+    condition     = contains(keys(module.firestore.firestore_indexes), "Task-noanc-done-asc-priority-desc")
     error_message = "Expected deterministic Task composite index key."
   }
 
   assert {
-    condition     = google_firestore_index.firestore_indexes["Task-noanc-done-asc-priority-desc"].api_scope == "DATASTORE_MODE_API"
+    condition     = module.firestore.firestore_indexes["Task-noanc-done-asc-priority-desc"].api_scope == "DATASTORE_MODE_API"
     error_message = "Expected DATASTORE_MODE_API api_scope on YAML composite index."
   }
 
   assert {
-    condition     = google_firestore_index.firestore_indexes["Task-noanc-done-asc-priority-desc"].query_scope == "COLLECTION_GROUP"
+    condition     = module.firestore.firestore_indexes["Task-noanc-done-asc-priority-desc"].query_scope == "COLLECTION_GROUP"
     error_message = "Expected COLLECTION_GROUP query_scope on non-ancestor Datastore mode composite index."
   }
 
   assert {
-    condition     = google_firestore_index.firestore_indexes["Task-noanc-done-asc-priority-desc"].database == "(default)"
+    condition     = module.firestore.firestore_indexes["Task-noanc-done-asc-priority-desc"].database == "(default)"
     error_message = "Expected default database name when database_create is true."
   }
 
@@ -77,7 +72,7 @@ run "plan_empty_index_yaml" {
   }
 
   assert {
-    condition     = length(google_firestore_index.firestore_indexes) == 0
+    condition     = length(module.firestore.firestore_indexes) == 0
     error_message = "Expected empty indexes key in YAML to plan zero composite indexes."
   }
 }
@@ -90,17 +85,17 @@ run "plan_descending_and_null_yaml_defaults" {
   }
 
   assert {
-    condition     = google_firestore_index.firestore_indexes["Event-noanc-created_at-desc-severity-asc"].fields[0].order == "DESCENDING"
+    condition     = module.firestore.firestore_indexes["Event-noanc-created_at-desc-severity-asc"].fields[0].order == "DESCENDING"
     error_message = "Expected descending in YAML to map to DESCENDING."
   }
 
   assert {
-    condition     = google_firestore_index.firestore_indexes["Event-noanc-created_at-desc-severity-asc"].fields[1].order == "ASCENDING"
+    condition     = module.firestore.firestore_indexes["Event-noanc-created_at-desc-severity-asc"].fields[1].order == "ASCENDING"
     error_message = "Expected null direction in YAML to default to ASCENDING."
   }
 
   assert {
-    condition     = google_firestore_index.firestore_indexes["Event-noanc-created_at-desc-severity-asc"].query_scope == "COLLECTION_GROUP"
+    condition     = module.firestore.firestore_indexes["Event-noanc-created_at-desc-severity-asc"].query_scope == "COLLECTION_GROUP"
     error_message = "Expected null ancestor in YAML to map to COLLECTION_GROUP."
   }
 }
@@ -113,12 +108,12 @@ run "plan_ancestor_yes_maps_to_collection_recursive" {
   }
 
   assert {
-    condition     = google_firestore_index.firestore_indexes["Task-anc-done-asc-priority-desc"].api_scope == "DATASTORE_MODE_API"
+    condition     = module.firestore.firestore_indexes["Task-anc-done-asc-priority-desc"].api_scope == "DATASTORE_MODE_API"
     error_message = "Expected DATASTORE_MODE_API on ancestor index."
   }
 
   assert {
-    condition     = google_firestore_index.firestore_indexes["Task-anc-done-asc-priority-desc"].query_scope == "COLLECTION_RECURSIVE"
+    condition     = module.firestore.firestore_indexes["Task-anc-done-asc-priority-desc"].query_scope == "COLLECTION_RECURSIVE"
     error_message = "Expected COLLECTION_RECURSIVE query_scope when ancestor is yes."
   }
 }
@@ -150,22 +145,22 @@ run "plan_with_cmek_and_existing_database" {
   }
 
   assert {
-    condition     = length(google_firestore_index.firestore_indexes) == 1
+    condition     = length(module.firestore.firestore_indexes) == 1
     error_message = "Expected explicit indexes variable to override index.yaml."
   }
 
   assert {
-    condition     = google_firestore_index.firestore_indexes["custom-idx"].database == "existing-datastore"
+    condition     = module.firestore.firestore_indexes["custom-idx"].database == "existing-datastore"
     error_message = "Expected database_create = false to pass var.database_name to google_firestore_index."
   }
 
   assert {
-    condition     = google_firestore_index.firestore_indexes["custom-idx"].api_scope == "DATASTORE_MODE_API"
+    condition     = module.firestore.firestore_indexes["custom-idx"].api_scope == "DATASTORE_MODE_API"
     error_message = "Expected omitted api_scope on var.indexes to default to DATASTORE_MODE_API."
   }
 
   assert {
-    condition     = google_firestore_index.firestore_indexes["custom-idx"].query_scope == "COLLECTION_GROUP"
+    condition     = module.firestore.firestore_indexes["custom-idx"].query_scope == "COLLECTION_GROUP"
     error_message = "Expected omitted query_scope on var.indexes to default to COLLECTION_GROUP."
   }
 }
@@ -205,3 +200,4 @@ run "plan_rejects_duplicate_indexes" {
     google_project_service.apis
   ]
 }
+

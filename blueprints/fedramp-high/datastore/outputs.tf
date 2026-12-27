@@ -19,10 +19,10 @@ output "firestore_database" {
 
 output "firestore_index_ids" {
   description = "Map of Datastore composite index resource IDs."
-  value       = { for k, v in google_firestore_index.firestore_indexes : k => v.id }
+  value       = module.firestore.firestore_index_ids
 }
 
 output "firestore_indexes" {
   description = "Provisioned Datastore composite index resources."
-  value       = google_firestore_index.firestore_indexes
+  value       = module.firestore.firestore_indexes
 }
