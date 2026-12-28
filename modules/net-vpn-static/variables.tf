@@ -41,6 +41,21 @@ variable "project_id" {
   type        = string
 }
 
+variable "random_secret_byte_length" {
+  description = "Byte length of the generated random shared secret."
+  type        = number
+  default     = 16
+  nullable    = false
+  validation {
+    condition = (
+      var.random_secret_byte_length >= 1 &&
+      var.random_secret_byte_length <= 96 &&
+      floor(var.random_secret_byte_length) == var.random_secret_byte_length
+    )
+    error_message = "Byte length must be an integer between 1 and 96."
+  }
+}
+
 variable "region" {
   description = "Region used for resources."
   type        = string
@@ -75,9 +90,13 @@ variable "tunnels" {
         pfs        = optional(list(string))
       }))
     }))
-    ike_version   = optional(number, 2)
-    peer_ip       = string
-    shared_secret = optional(string)
+    ike_version = optional(number, 2)
+    peer_ip     = string
+    shared_secret = optional(object({
+      value      = optional(string)
+      path       = optional(string)
+      wo_version = optional(number)
+    }))
     traffic_selectors = object({
       local  = list(string)
       remote = list(string)
@@ -85,4 +104,12 @@ variable "tunnels" {
   }))
   default  = {}
   nullable = false
+
+  validation {
+    condition = alltrue([
+      for k, v in var.tunnels :
+      try(v.shared_secret.value, null) == null || try(v.shared_secret.path, null) == null
+    ])
+    error_message = "Only one of shared_secret.value and shared_secret.path can be set."
+  }
 }
