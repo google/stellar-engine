@@ -48,12 +48,16 @@
     <br>*additional properties: number*
   - **boost_configs**: *object*
     <br>*additional properties: object*
-- **iam**: *object*
-  <br>*additional properties: array*
-- **iam_bindings**: *object*
-  <br>*additional properties: object*
-- **iam_bindings_additive**: *object*
-  <br>*additional properties: object*
+    - *object*
+      - **machine_type**: *string*
+      - **boot_disk_size_gb**: *number*
+      - **enable_nested_virtualization**: *boolean*
+      - **pool_size**: *number*
+      - **accelerators**: *object*
+        <br>*additional properties: number*
+- **iam**: *reference([iam](#refs-iam))*
+- **iam_bindings**: *reference([iam_bindings](#refs-iam_bindings))*
+- **iam_bindings_additive**: *reference([iam_bindings_additive](#refs-iam_bindings_additive))*
 - **labels**: *object*
   <br>*additional properties: false*
   - **`^[a-z][a-z0-9_-]{0,62}$`**: *string*
@@ -78,5 +82,52 @@
   - **running**: *number*
 - **workstations**: *object*
   <br>*additional properties: object*
+  - *object*
+    <br>*additional properties: false*
+    - **annotations**: *object*
+      <br>*additional properties: string*
+    - **display_name**: *string*
+    - **env**: *object*
+      <br>*additional properties: string*
+    - **iam**: *reference([iam](#refs-iam))*
+    - **iam_bindings**: *reference([iam_bindings](#refs-iam_bindings))*
+    - **iam_bindings_additive**: *reference([iam_bindings_additive](#refs-iam_bindings_additive))*
+    - **labels**: *object*
+      <br>*additional properties: false*
+      - **`^[a-z][a-z0-9_-]{0,62}$`**: *string*
+        <br>*pattern: ^[a-z0-9_-]{0,63}$*
 
 ## Definitions
+
+- **iam**<a name="refs-iam"></a>: *object*
+  <br>*additional properties: false*
+  - **`^(?:roles/|\$custom_roles:|organizations/[0-9]+/roles/|([a-z0-9.]+:)?projects/[a-z0-9-]+/roles/)`**: *array*
+    - items: *string*
+      <br>*pattern: ^(?:domain:|group:|serviceAccount:|user:|principal:|principalSet:|\$iam_principals:[a-zA-Z0-9_./-]+)*
+- **iam_bindings**<a name="refs-iam_bindings"></a>: *object*
+  <br>*additional properties: false*
+  - **`^[a-z0-9_-]+$`**: *object*
+    <br>*additional properties: false*
+    - ⁺**members**: *array*
+      - items: *string*
+        <br>*pattern: ^(?:domain:|group:|serviceAccount:|user:|principal:|principalSet:|\$iam_principals:[a-zA-Z0-9_./-]+)*
+    - ⁺**role**: *string*
+      <br>*pattern: ^(?:roles/|\$custom_roles:|organizations/[0-9]+/roles/|([a-z0-9.]+:)?projects/[a-z0-9-]+/roles/)*
+    - **condition**: *object*
+      <br>*additional properties: false*
+      - ⁺**expression**: *string*
+      - ⁺**title**: *string*
+      - **description**: *string*
+- **iam_bindings_additive**<a name="refs-iam_bindings_additive"></a>: *object*
+  <br>*additional properties: false*
+  - **`^[a-z0-9_-]+$`**: *object*
+    <br>*additional properties: false*
+    - ⁺**member**: *string*
+      <br>*pattern: ^(?:domain:|group:|serviceAccount:|user:|principal:|principalSet:|\$iam_principals:[a-zA-Z0-9_./-]+)*
+    - ⁺**role**: *string*
+      <br>*pattern: ^(?:roles/|\$custom_roles:|organizations/[0-9]+/roles/|([a-z0-9.]+:)?projects/[a-z0-9-]+/roles/)*
+    - **condition**: *object*
+      <br>*additional properties: false*
+      - ⁺**expression**: *string*
+      - ⁺**title**: *string*
+      - **description**: *string*

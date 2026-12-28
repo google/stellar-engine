@@ -25,6 +25,8 @@ This module allows the creation and management of folders, including support for
 - [Cloud Asset Inventory Feeds](#cloud-asset-inventory-feeds)
 - [Tags](#tags)
 - [IAM Deny Policies](#iam-deny-policies)
+- [Model Armor Floor Settings](#model-armor-floor-settings)
+- [Management Boundaries and Capability Configurations](#management-boundaries-and-capability-configurations)
 - [Files](#files)
 - [Variables](#variables)
 - [Outputs](#outputs)
@@ -117,6 +119,7 @@ module "folder" {
     display_name              = "workload-name"
     location                  = "europe-west1"
     organization              = var.organization_id
+    billing_account           = "billingAccounts/012345-567890-ABCDEF"
     enable_sovereign_controls = true
   }
   iam = {
@@ -836,6 +839,76 @@ module "folder" {
 # tftest modules=1 resources=3 inventory=iam-deny-policies.yaml
 ```
 
+## Model Armor Floor Settings
+
+A [Model Armor floor setting](https://docs.cloud.google.com/model-armor/configure-floor-settings) defines the minimum filters that Model Armor templates in the folder must apply. It is managed via the `model_armor_floor_setting` variable. The `modelarmor.googleapis.com` service needs to be enabled in the quota project.
+
+Inline screening of Vertex AI and Google Cloud MCP server traffic (`integrated_services`) is only supported by the API on projects, so setting it here fails at plan time; use the `project` module instead. Enforcement is enabled by default when the variable is set, and multi-language detection is disabled by default.
+
+The floor setting is a singleton that always exists: removing the variable only removes the resource from the Terraform state, and does not reset the floor setting in GCP.
+
+```hcl
+module "folder" {
+  source = "./fabric/modules/folder"
+  parent = var.folder_id
+  name   = "Folder name"
+  model_armor_floor_setting = {
+    filters = {
+      malicious_uris = true
+      pi_and_jailbreak = {
+        confidence_level = "MEDIUM_AND_ABOVE"
+      }
+      rai = {
+        DANGEROUS         = "MEDIUM_AND_ABOVE"
+        HARASSMENT        = "MEDIUM_AND_ABOVE"
+        HATE_SPEECH       = "MEDIUM_AND_ABOVE"
+        SEXUALLY_EXPLICIT = "MEDIUM_AND_ABOVE"
+      }
+      sdp = {
+        basic = true
+      }
+    }
+  }
+}
+# tftest modules=1 resources=2 inventory=model-armor-floor-setting.yaml
+```
+
+## Management Boundaries and Capability Configurations
+
+Resource Manager [management boundaries and capability configurations](https://docs.cloud.google.com/resource-manager/docs/manage-capability-configs) group member projects under the folder into a central management project for cross-project services such as [Agent Registry](https://docs.cloud.google.com/agent-registry/setup#configure-boundary).
+
+Use `boundary_configs` to configure the folder's partitioning `tag_key` (in namespaced `{org_id}/{short_name}` format, supporting `templatestring` via `context.tag_vars`) and tag-filtered `boundaries`, or omit `tag_key` and `tag_value` to create a single folder-wide boundary covering all descendant projects. Use `capability_configs` to link boundaries (by key from `boundary_configs.boundaries` or full resource name) to an optional `management_project` (`projects/{number}` or `$project_numbers:` context reference; omit for a Google-managed project).
+
+```hcl
+module "folder" {
+  source = "./fabric/modules/folder"
+  parent = var.folder_id
+  name   = "Folder name"
+  context = {
+    project_numbers = {
+      agent-mgmt-prod = "1234567890"
+    }
+  }
+  boundary_configs = {
+    tag_key = "123456789012/environment"
+    boundaries = {
+      prod-agents = {
+        display_name = "Production Agents"
+        tag_value    = "prod"
+      }
+    }
+  }
+  capability_configs = {
+    prod-agent-registry = {
+      display_name       = "Prod Agent Registry"
+      boundaries         = ["prod-agents"]
+      management_project = "$project_numbers:agent-mgmt-prod"
+    }
+  }
+}
+# tftest modules=1 resources=4 inventory=boundaries.yaml
+```
+
 <!-- TFDOC OPTS files:1 -->
 <!-- BEGIN TFDOC -->
 ## Files
@@ -843,10 +916,13 @@ module "folder" {
 | name | description | resources |
 |---|---|---|
 | [assets.tf](./assets.tf) | None | <code>google_cloud_asset_folder_feed</code> |
+| [boundaries.tf](./boundaries.tf) | Resource Manager boundaries and boundary configuration. | <code>google_resource_manager_boundary</code> · <code>google_resource_manager_boundary_config</code> |
+| [capabilities.tf](./capabilities.tf) | Resource Manager capability configurations. | <code>google_resource_manager_capability_config</code> |
 | [deny-policies.tf](./deny-policies.tf) | IAM Deny policies. | <code>google_iam_deny_policy</code> |
 | [iam.tf](./iam.tf) | IAM bindings. | <code>google_folder_iam_binding</code> · <code>google_folder_iam_member</code> |
 | [logging.tf](./logging.tf) | Log sinks and supporting resources. | <code>google_bigquery_dataset_iam_member</code> · <code>google_folder_iam_audit_config</code> · <code>google_logging_folder_exclusion</code> · <code>google_logging_folder_settings</code> · <code>google_logging_folder_sink</code> · <code>google_project_iam_member</code> · <code>google_pubsub_topic_iam_member</code> · <code>google_storage_bucket_iam_member</code> |
 | [main.tf](./main.tf) | Module-level locals and resources. | <code>google_assured_workloads_workload</code> · <code>google_compute_firewall_policy_association</code> · <code>google_compute_organization_security_policy_association</code> · <code>google_essential_contacts_contact</code> · <code>google_folder</code> · <code>google_kms_autokey_config</code> |
+| [model-armor.tf](./model-armor.tf) | Model Armor floor setting. | <code>google_model_armor_floorsetting</code> |
 | [organization-policies.tf](./organization-policies.tf) | Folder-level organization policies. | <code>google_org_policy_policy</code> |
 | [outputs.tf](./outputs.tf) | Module outputs. |  |
 | [pam.tf](./pam.tf) | None | <code>google_privileged_access_manager_entitlement</code> |
@@ -854,8 +930,11 @@ module "folder" {
 | [scc-sha-custom-modules.tf](./scc-sha-custom-modules.tf) | Folder-level Custom modules with Security Health Analytics. | <code>google_scc_management_folder_security_health_analytics_custom_module</code> |
 | [service-agents.tf](./service-agents.tf) | Service agents supporting resources. | <code>google_folder_service_identity</code> |
 | [tags.tf](./tags.tf) | None | <code>google_tags_tag_binding</code> |
+| [variables-boundaries.tf](./variables-boundaries.tf) | None |  |
+| [variables-capabilities.tf](./variables-capabilities.tf) | None |  |
 | [variables-iam.tf](./variables-iam.tf) | None |  |
 | [variables-logging.tf](./variables-logging.tf) | None |  |
+| [variables-model-armor.tf](./variables-model-armor.tf) | None |  |
 | [variables-pam.tf](./variables-pam.tf) | None |  |
 | [variables-scc.tf](./variables-scc.tf) | None |  |
 | [variables.tf](./variables.tf) | Module variables. |  |
@@ -868,14 +947,16 @@ module "folder" {
 | [asset_feeds](variables.tf#L18) | Cloud Asset Inventory feeds. | <code>map&#40;object&#40;&#123;&#8230;&#125;&#41;&#41;</code> |  | <code>&#123;&#125;</code> |
 | [asset_search](variables.tf#L51) | Cloud Asset Inventory search configurations. | <code>map&#40;object&#40;&#123;&#8230;&#125;&#41;&#41;</code> |  | <code>&#123;&#125;</code> |
 | [assured_workload_config](variables.tf#L61) | Create AssuredWorkloads folder instead of regular folder when value is provided. Incompatible with folder_create=false. | <code>object&#40;&#123;&#8230;&#125;&#41;</code> |  | <code>null</code> |
-| [autokey_config](variables.tf#L144) | Enable autokey support for this folder's children. Project accepts either project id or number. | <code>object&#40;&#123;&#8230;&#125;&#41;</code> |  | <code>null</code> |
-| [cloud_armor_policy](variables.tf#L153) | Hierarchical Cloud Armor policy to associate to this folder, excluded projects use the `projects/nnn` (project number) format or `$project_numbers:` context references. Folders can only be excluded from organization-level associations. The association name defaults to `folder-<id>`. The policy id accepts `$security_policies:` context references. Manage each association either here or via the `attachments` variable of the `net-cloud-armor` module, not both. | <code>object&#40;&#123;&#8230;&#125;&#41;</code> |  | <code>null</code> |
-| [contacts](variables.tf#L170) | List of essential contacts for this resource. Must be in the form EMAIL -> [NOTIFICATION_TYPES]. Valid notification types are ALL, SUSPENSION, SECURITY, TECHNICAL, BILLING, LEGAL, PRODUCT_UPDATES. | <code>map&#40;list&#40;string&#41;&#41;</code> |  | <code>&#123;&#125;</code> |
-| [context](variables.tf#L189) | Context-specific interpolations. | <code>object&#40;&#123;&#8230;&#125;&#41;</code> |  | <code>&#123;&#125;</code> |
-| [deletion_protection](variables.tf#L215) | Deletion protection setting for this folder. | <code>bool</code> |  | <code>false</code> |
-| [factories_config](variables.tf#L221) | Paths to data files and folders that enable factory functionality. | <code>object&#40;&#123;&#8230;&#125;&#41;</code> |  | <code>&#123;&#125;</code> |
-| [firewall_policy](variables.tf#L233) | Hierarchical firewall policy to associate to this folder. | <code>object&#40;&#123;&#8230;&#125;&#41;</code> |  | <code>null</code> |
-| [folder_create](variables.tf#L244) | Create folder. When set to false, uses id to reference an existing folder. | <code>bool</code> |  | <code>true</code> |
+| [autokey_config](variables.tf#L145) | Enable autokey support for this folder's children. Project accepts either project id or number. | <code>object&#40;&#123;&#8230;&#125;&#41;</code> |  | <code>null</code> |
+| [boundary_configs](variables-boundaries.tf#L17) | Resource Manager management boundary configuration and boundaries. When `tag_key` is set (namespaced `{parent_id}/{short_name}` format, supporting `templatestring` via `context.tag_vars`), a singleton `BoundaryConfig` is configured and each boundary must specify `tag_value`. When `tag_key` is omitted, at most one unfiltered boundary can be created. | <code>object&#40;&#123;&#8230;&#125;&#41;</code> |  | <code>&#123;&#125;</code> |
+| [capability_configs](variables-capabilities.tf#L17) | Resource Manager capability configurations keyed by capability config id. `boundaries` is only supported on organizations and folders (accepts keys from `boundary_configs.boundaries` or full resource names). `management_project` accepts `projects/{number}` or `$project_numbers:` context references; on projects it defaults to the project itself. | <code>map&#40;object&#40;&#123;&#8230;&#125;&#41;&#41;</code> |  | <code>&#123;&#125;</code> |
+| [cloud_armor_policy](variables.tf#L154) | Hierarchical Cloud Armor policy to associate to this folder, excluded projects use the `projects/nnn` (project number) format or `$project_numbers:` context references. Folders can only be excluded from organization-level associations. The association name defaults to `folder-<id>`. The policy id accepts `$security_policies:` context references. Manage each association either here or via the `attachments` variable of the `net-cloud-armor` module, not both. | <code>object&#40;&#123;&#8230;&#125;&#41;</code> |  | <code>null</code> |
+| [contacts](variables.tf#L171) | List of essential contacts for this resource. Must be in the form EMAIL -> [NOTIFICATION_TYPES]. Valid notification types are ALL, SUSPENSION, SECURITY, TECHNICAL, BILLING, LEGAL, PRODUCT_UPDATES. | <code>map&#40;list&#40;string&#41;&#41;</code> |  | <code>&#123;&#125;</code> |
+| [context](variables.tf#L190) | Context-specific interpolations. | <code>object&#40;&#123;&#8230;&#125;&#41;</code> |  | <code>&#123;&#125;</code> |
+| [deletion_protection](variables.tf#L216) | Deletion protection setting for this folder. | <code>bool</code> |  | <code>false</code> |
+| [factories_config](variables.tf#L222) | Paths to data files and folders that enable factory functionality. | <code>object&#40;&#123;&#8230;&#125;&#41;</code> |  | <code>&#123;&#125;</code> |
+| [firewall_policy](variables.tf#L234) | Hierarchical firewall policy to associate to this folder. | <code>object&#40;&#123;&#8230;&#125;&#41;</code> |  | <code>null</code> |
+| [folder_create](variables.tf#L245) | Create folder. When set to false, uses id to reference an existing folder. | <code>bool</code> |  | <code>true</code> |
 | [iam](variables-iam.tf#L17) | IAM bindings in {ROLE => [MEMBERS]} format. | <code>map&#40;list&#40;string&#41;&#41;</code> |  | <code>&#123;&#125;</code> |
 | [iam_bindings](variables-iam.tf#L24) | Authoritative IAM bindings in {KEY => {role = ROLE, members = [], condition = {}}}. Keys are arbitrary. | <code>map&#40;object&#40;&#123;&#8230;&#125;&#41;&#41;</code> |  | <code>&#123;&#125;</code> |
 | [iam_bindings_additive](variables-iam.tf#L39) | Individual additive IAM bindings. Keys are arbitrary. | <code>map&#40;object&#40;&#123;&#8230;&#125;&#41;&#41;</code> |  | <code>&#123;&#125;</code> |
@@ -883,19 +964,20 @@ module "folder" {
 | [iam_by_principals_additive](variables-iam.tf#L54) | Additive IAM binding in {PRINCIPAL => [ROLES]} format. Principals need to be statically defined to avoid errors. Merged internally with the `iam_bindings_additive` variable. | <code>map&#40;list&#40;string&#41;&#41;</code> |  | <code>&#123;&#125;</code> |
 | [iam_by_principals_conditional](variables-iam.tf#L68) | Authoritative IAM binding in {PRINCIPAL => {roles = [roles], condition = {cond}}} format. Principals need to be statically defined to avoid errors. Condition is required. | <code>map&#40;object&#40;&#123;&#8230;&#125;&#41;&#41;</code> |  | <code>&#123;&#125;</code> |
 | [iam_deny_policies](variables-iam.tf#L98) | IAM Deny policies to be applied to the folder. | <code>map&#40;object&#40;&#123;&#8230;&#125;&#41;&#41;</code> |  | <code>&#123;&#125;</code> |
-| [id](variables.tf#L254) | Folder ID in case you use folder_create=false. | <code>string</code> |  | <code>null</code> |
+| [id](variables.tf#L255) | Folder ID in case you use folder_create=false. | <code>string</code> |  | <code>null</code> |
 | [logging_data_access](variables-logging.tf#L17) | Control activation of data access logs. The special 'allServices' key denotes configuration for all services. | <code>map&#40;object&#40;&#123;&#8230;&#125;&#41;&#41;</code> |  | <code>&#123;&#125;</code> |
 | [logging_exclusions](variables-logging.tf#L28) | Logging exclusions for this folder in the form {NAME -> FILTER}. | <code>map&#40;string&#41;</code> |  | <code>&#123;&#125;</code> |
 | [logging_settings](variables-logging.tf#L35) | Default settings for logging resources. | <code>object&#40;&#123;&#8230;&#125;&#41;</code> |  | <code>null</code> |
 | [logging_sinks](variables-logging.tf#L45) | Logging sinks to create for the folder. | <code>map&#40;object&#40;&#123;&#8230;&#125;&#41;&#41;</code> |  | <code>&#123;&#125;</code> |
-| [name](variables.tf#L260) | Folder name. | <code>string</code> |  | <code>null</code> |
-| [org_policies](variables.tf#L266) | Organization policies applied to this folder keyed by policy name. | <code>map&#40;object&#40;&#123;&#8230;&#125;&#41;&#41;</code> |  | <code>&#123;&#125;</code> |
+| [model_armor_floor_setting](variables-model-armor.tf#L17) | Model Armor floor setting for this resource. Integrated services are only supported on projects. Removing it does not reset the floor setting in GCP. | <code>object&#40;&#123;&#8230;&#125;&#41;</code> |  | <code>null</code> |
+| [name](variables.tf#L261) | Folder name. | <code>string</code> |  | <code>null</code> |
+| [org_policies](variables.tf#L267) | Organization policies applied to this folder keyed by policy name. | <code>map&#40;object&#40;&#123;&#8230;&#125;&#41;&#41;</code> |  | <code>&#123;&#125;</code> |
 | [pam_entitlements](variables-pam.tf#L17) | Privileged Access Manager entitlements for this resource, keyed by entitlement ID. | <code>map&#40;object&#40;&#123;&#8230;&#125;&#41;&#41;</code> |  | <code>&#123;&#125;</code> |
-| [parent](variables.tf#L294) | Parent in folders/folder_id or organizations/org_id format. | <code>string</code> |  | <code>null</code> |
+| [parent](variables.tf#L295) | Parent in folders/folder_id or organizations/org_id format. | <code>string</code> |  | <code>null</code> |
 | [scc_mute_configs](variables-scc.tf#L17) | SCC mute configurations keyed by name. | <code>map&#40;object&#40;&#123;&#8230;&#125;&#41;&#41;</code> |  | <code>&#123;&#125;</code> |
 | [scc_sha_custom_modules](variables-scc.tf#L27) | SCC custom modules keyed by module name. | <code>map&#40;object&#40;&#123;&#8230;&#125;&#41;&#41;</code> |  | <code>&#123;&#125;</code> |
-| [service_agents_config](variables.tf#L308) | Service agents configuration. | <code>object&#40;&#123;&#8230;&#125;&#41;</code> |  | <code>&#123;&#125;</code> |
-| [tag_bindings](variables.tf#L318) | Tag bindings for this folder, in key => tag value id format. | <code>map&#40;string&#41;</code> |  | <code>null</code> |
+| [service_agents_config](variables.tf#L309) | Service agents configuration. | <code>object&#40;&#123;&#8230;&#125;&#41;</code> |  | <code>&#123;&#125;</code> |
+| [tag_bindings](variables.tf#L319) | Tag bindings for this folder, in key => tag value id format. | <code>map&#40;string&#41;</code> |  | <code>null</code> |
 
 ## Outputs
 
@@ -903,11 +985,13 @@ module "folder" {
 |---|---|:---:|
 | [asset_search_results](outputs.tf#L17) | Cloud Asset Inventory search results. |  |
 | [assured_workload](outputs.tf#L24) | Assured Workloads workload resource. |  |
-| [folder](outputs.tf#L29) | Folder resource. |  |
-| [id](outputs.tf#L34) | Fully qualified folder id. |  |
-| [name](outputs.tf#L45) | Folder name. |  |
-| [organization_policies_ids](outputs.tf#L54) | Map of ORGANIZATION_POLICIES => ID in the folder. |  |
-| [scc_custom_sha_modules_ids](outputs.tf#L59) | Map of SCC CUSTOM SHA MODULES => ID in the folder. |  |
-| [service_agents](outputs.tf#L64) | Identities of all folder-level service agents. |  |
-| [sink_writer_identities](outputs.tf#L72) | Writer identities created for each sink. |  |
+| [boundaries](outputs.tf#L29) | Resource Manager boundary resources. |  |
+| [capability_configs](outputs.tf#L39) | Resource Manager capability config resources. |  |
+| [folder](outputs.tf#L49) | Folder resource. |  |
+| [id](outputs.tf#L54) | Fully qualified folder id. |  |
+| [name](outputs.tf#L65) | Folder name. |  |
+| [organization_policies_ids](outputs.tf#L74) | Map of ORGANIZATION_POLICIES => ID in the folder. |  |
+| [scc_custom_sha_modules_ids](outputs.tf#L79) | Map of SCC CUSTOM SHA MODULES => ID in the folder. |  |
+| [service_agents](outputs.tf#L84) | Identities of all folder-level service agents. |  |
+| [sink_writer_identities](outputs.tf#L92) | Writer identities created for each sink. |  |
 <!-- END TFDOC -->
