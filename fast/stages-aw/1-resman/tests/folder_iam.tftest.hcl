@@ -12,6 +12,10 @@
 # See the License for the specific language governing permissions and
 # limitations under the License.
 
+test {
+  parallel = true
+}
+
 mock_provider "google" {}
 mock_provider "google-beta" {}
 
@@ -83,7 +87,8 @@ variables {
 }
 
 run "default_org_iam_mode_preserves_org_bindings" {
-  command = plan
+  command   = plan
+  state_key = "default_org_iam_mode_preserves_org_bindings"
 
   providers = {
     google              = google
@@ -121,7 +126,8 @@ run "default_org_iam_mode_preserves_org_bindings" {
 }
 
 run "folder_iam_mode_strips_org_only_roles" {
-  command = plan
+  command   = plan
+  state_key = "folder_iam_mode_strips_org_only_roles"
 
   providers = {
     google              = google

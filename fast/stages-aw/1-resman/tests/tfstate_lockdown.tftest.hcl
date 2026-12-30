@@ -12,6 +12,10 @@
 # See the License for the specific language governing permissions and
 # limitations under the License.
 
+test {
+  parallel = true
+}
+
 mock_provider "google" {}
 mock_provider "google-beta" {}
 
@@ -91,7 +95,8 @@ variables {
 }
 
 run "all_stage1_buckets_and_network_folder_storage_roles_plan_cleanly" {
-  command = plan
+  command   = plan
+  state_key = "all_stage1_buckets_and_network_folder_storage_roles_plan_cleanly"
 
   providers = {
     google              = google
@@ -160,7 +165,8 @@ run "all_stage1_buckets_and_network_folder_storage_roles_plan_cleanly" {
 }
 
 run "network_folder_storage_viewer_falls_back_when_custom_roles_null" {
-  command = plan
+  command   = plan
+  state_key = "network_folder_storage_viewer_falls_back_when_custom_roles_null"
 
   providers = {
     google              = google
@@ -183,7 +189,8 @@ run "network_folder_storage_viewer_falls_back_when_custom_roles_null" {
 }
 
 run "tenant_self_iac_buckets_keep_resman_teardown_grant_outside_bucket_iam" {
-  command = plan
+  command   = plan
+  state_key = "tenant_self_iac_buckets_keep_resman_teardown_grant_outside_bucket_iam"
 
   providers = {
     google              = google

@@ -12,6 +12,10 @@
 # See the License for the specific language governing permissions and
 # limitations under the License.
 
+test {
+  parallel = true
+}
+
 mock_provider "google" {}
 
 mock_provider "google" {
@@ -61,7 +65,8 @@ variables {
 }
 
 run "default_omits_vpc_accessible_services" {
-  command = plan
+  command   = plan
+  state_key = "default_omits_vpc_accessible_services"
 
   providers = {
     google              = google
@@ -93,7 +98,8 @@ run "default_omits_vpc_accessible_services" {
 }
 
 run "enforced_perimeter_sets_vpc_accessible_services" {
-  command = plan
+  command   = plan
+  state_key = "enforced_perimeter_sets_vpc_accessible_services"
 
   providers = {
     google              = google
@@ -140,7 +146,8 @@ run "enforced_perimeter_sets_vpc_accessible_services" {
 }
 
 run "dry_run_spec_combines_vpc_accessible_services_and_list_override" {
-  command = plan
+  command   = plan
+  state_key = "dry_run_spec_combines_vpc_accessible_services_and_list_override"
 
   providers = {
     google              = google
@@ -190,7 +197,8 @@ run "dry_run_spec_combines_vpc_accessible_services_and_list_override" {
 }
 
 run "dry_run_spec_inherits_enforced_vpc_accessible_services" {
-  command = plan
+  command   = plan
+  state_key = "dry_run_spec_inherits_enforced_vpc_accessible_services"
 
   providers = {
     google              = google
@@ -235,7 +243,8 @@ run "dry_run_spec_inherits_enforced_vpc_accessible_services" {
 }
 
 run "dry_run_spec_disables_vpc_accessible_services_with_enable_restriction_false" {
-  command = plan
+  command   = plan
+  state_key = "dry_run_spec_disables_vpc_accessible_services_with_enable_restriction_false"
 
   providers = {
     google              = google
@@ -287,7 +296,8 @@ run "dry_run_spec_disables_vpc_accessible_services_with_enable_restriction_false
 }
 
 run "dry_run_true_passes_vpc_accessible_services_to_spec_only" {
-  command = plan
+  command   = plan
+  state_key = "dry_run_true_passes_vpc_accessible_services_to_spec_only"
 
   providers = {
     google              = google
@@ -330,7 +340,8 @@ run "dry_run_true_passes_vpc_accessible_services_to_spec_only" {
 }
 
 run "rejects_empty_dry_run_spec" {
-  command = plan
+  command   = plan
+  state_key = "rejects_empty_dry_run_spec"
 
   providers = {
     google              = google

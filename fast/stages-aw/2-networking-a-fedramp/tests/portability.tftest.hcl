@@ -12,6 +12,10 @@
 # See the License for the specific language governing permissions and
 # limitations under the License.
 
+test {
+  parallel = true
+}
+
 mock_provider "google" {}
 
 mock_provider "google" {
@@ -102,7 +106,8 @@ variables {
 }
 
 run "psc_service_directory_defaults_to_primary_region_and_envs_portability" {
-  command = plan
+  command   = plan
+  state_key = "psc_service_directory_defaults_to_primary_region_and_envs_portability"
 
   override_resource {
     target          = module.env-spoke-vpc["Prod"].google_compute_subnetwork.subnetwork["us-west1/prod-tenant-1-subnet"]
@@ -187,7 +192,8 @@ run "psc_service_directory_defaults_to_primary_region_and_envs_portability" {
 }
 
 run "psc_service_directory_explicit_override_and_lowercase_proxy_precedence" {
-  command = plan
+  command   = plan
+  state_key = "psc_service_directory_explicit_override_and_lowercase_proxy_precedence"
 
   providers = {
     google              = google
@@ -231,7 +237,8 @@ run "psc_service_directory_explicit_override_and_lowercase_proxy_precedence" {
 }
 
 run "rejects_missing_proxy_subnets_entry" {
-  command = plan
+  command   = plan
+  state_key = "rejects_missing_proxy_subnets_entry"
 
   providers = {
     google              = google
@@ -254,7 +261,8 @@ run "rejects_missing_proxy_subnets_entry" {
 }
 
 run "rejects_empty_proxy_subnets_entry" {
-  command = plan
+  command   = plan
+  state_key = "rejects_empty_proxy_subnets_entry"
 
   providers = {
     google              = google

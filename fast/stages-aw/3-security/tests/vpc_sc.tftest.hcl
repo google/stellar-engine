@@ -12,6 +12,10 @@
 # See the License for the specific language governing permissions and
 # limitations under the License.
 
+test {
+  parallel = true
+}
+
 mock_provider "google" {}
 
 mock_provider "google" {
@@ -61,7 +65,8 @@ variables {
 }
 
 run "default_creates_access_policy_and_uses_org_discovery" {
-  command = plan
+  command   = plan
+  state_key = "default_creates_access_policy_and_uses_org_discovery"
 
   providers = {
     google              = google
@@ -108,7 +113,8 @@ run "default_creates_access_policy_and_uses_org_discovery" {
 }
 
 run "reuses_existing_access_policy_scopes_discovery_and_translates_project_ids" {
-  command = plan
+  command   = plan
+  state_key = "reuses_existing_access_policy_scopes_discovery_and_translates_project_ids"
 
   providers = {
     google              = google
@@ -171,7 +177,8 @@ run "reuses_existing_access_policy_scopes_discovery_and_translates_project_ids" 
 }
 
 run "null_resource_discovery_uses_default_org_discovery_and_disabled_sets_count_zero" {
-  command = plan
+  command   = plan
+  state_key = "null_resource_discovery_uses_default_org_discovery_and_disabled_sets_count_zero"
 
   providers = {
     google              = google
@@ -202,7 +209,8 @@ run "null_resource_discovery_uses_default_org_discovery_and_disabled_sets_count_
 }
 
 run "disabled_resource_discovery_omits_discovery_module" {
-  command = plan
+  command   = plan
+  state_key = "disabled_resource_discovery_omits_discovery_module"
 
   providers = {
     google              = google
@@ -230,7 +238,8 @@ run "disabled_resource_discovery_omits_discovery_module" {
 }
 
 run "rejects_prefixed_access_policy" {
-  command = plan
+  command   = plan
+  state_key = "rejects_prefixed_access_policy"
 
   providers = {
     google              = google
@@ -252,7 +261,8 @@ run "rejects_prefixed_access_policy" {
 }
 
 run "rejects_invalid_project_id_search_scope" {
-  command = plan
+  command   = plan
+  state_key = "rejects_invalid_project_id_search_scope"
 
   providers = {
     google              = google
@@ -274,7 +284,8 @@ run "rejects_invalid_project_id_search_scope" {
 }
 
 run "rejects_invalid_resource_discovery_parent" {
-  command = plan
+  command   = plan
+  state_key = "rejects_invalid_resource_discovery_parent"
 
   providers = {
     google              = google
@@ -298,7 +309,8 @@ run "rejects_invalid_resource_discovery_parent" {
 }
 
 run "rejects_prefix_over_7_chars" {
-  command = plan
+  command   = plan
+  state_key = "rejects_prefix_over_7_chars"
 
   providers = {
     google              = google

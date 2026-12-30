@@ -16,6 +16,10 @@
 # child modules, so each run passes every mock explicitly. Without the
 # providers map Terraform leaves the default google-beta unmocked and the run
 # fails while loading credentials.
+test {
+  parallel = true
+}
+
 mock_provider "google" {}
 
 mock_provider "google" {
@@ -78,7 +82,8 @@ variables {
 # compute.requireOsLogin already sets enable-oslogin on new projects for these
 # regimes, so a metadata item for the same key fails with "already present".
 run "fedramp_high_leaves_oslogin_to_the_constraint" {
-  command = plan
+  command   = plan
+  state_key = "fedramp_high_leaves_oslogin_to_the_constraint"
 
   providers = {
     google              = google
@@ -101,7 +106,8 @@ run "fedramp_high_leaves_oslogin_to_the_constraint" {
 }
 
 run "fedramp_moderate_leaves_oslogin_to_the_constraint" {
-  command = plan
+  command   = plan
+  state_key = "fedramp_moderate_leaves_oslogin_to_the_constraint"
 
   providers = {
     google              = google
@@ -126,7 +132,8 @@ run "fedramp_moderate_leaves_oslogin_to_the_constraint" {
 # Stage 0 does not enforce compute.requireOsLogin for IL4 and IL5, so the
 # stage has to set the key itself on every host project.
 run "il5_sets_oslogin_on_every_host_project" {
-  command = plan
+  command   = plan
+  state_key = "il5_sets_oslogin_on_every_host_project"
 
   providers = {
     google              = google
@@ -160,7 +167,8 @@ run "il5_sets_oslogin_on_every_host_project" {
 }
 
 run "unknown_regime_sets_oslogin" {
-  command = plan
+  command   = plan
+  state_key = "unknown_regime_sets_oslogin"
 
   providers = {
     google              = google
@@ -176,7 +184,8 @@ run "unknown_regime_sets_oslogin" {
 }
 
 run "override_sets_oslogin_without_the_constraint" {
-  command = plan
+  command   = plan
+  state_key = "override_sets_oslogin_without_the_constraint"
 
   providers = {
     google              = google
@@ -200,7 +209,8 @@ run "override_sets_oslogin_without_the_constraint" {
 }
 
 run "override_skips_oslogin_under_an_external_constraint" {
-  command = plan
+  command   = plan
+  state_key = "override_skips_oslogin_under_an_external_constraint"
 
   providers = {
     google              = google
@@ -224,7 +234,8 @@ run "override_skips_oslogin_under_an_external_constraint" {
 }
 
 run "rejects_prefix_over_7_chars" {
-  command = plan
+  command   = plan
+  state_key = "rejects_prefix_over_7_chars"
 
   providers = {
     google              = google

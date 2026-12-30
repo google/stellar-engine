@@ -12,6 +12,10 @@
 # See the License for the specific language governing permissions and
 # limitations under the License.
 
+test {
+  parallel = true
+}
+
 mock_provider "google" {}
 
 mock_provider "google" {
@@ -61,7 +65,8 @@ variables {
 }
 
 run "default_restricted_services_includes_six_il5_apis" {
-  command = plan
+  command   = plan
+  state_key = "default_restricted_services_includes_six_il5_apis"
 
   providers = {
     google              = google
@@ -113,7 +118,8 @@ run "default_restricted_services_includes_six_il5_apis" {
 }
 
 run "dry_run_spec_additional_restricted_services_merges_and_deduplicates" {
-  command = plan
+  command   = plan
+  state_key = "dry_run_spec_additional_restricted_services_merges_and_deduplicates"
 
   providers = {
     google              = google
@@ -170,7 +176,8 @@ run "dry_run_spec_additional_restricted_services_merges_and_deduplicates" {
 }
 
 run "rejects_both_restricted_services_and_additional_restricted_services" {
-  command = plan
+  command   = plan
+  state_key = "rejects_both_restricted_services_and_additional_restricted_services"
 
   providers = {
     google              = google
@@ -197,7 +204,8 @@ run "rejects_both_restricted_services_and_additional_restricted_services" {
 }
 
 run "rejects_empty_additional_restricted_services" {
-  command = plan
+  command   = plan
+  state_key = "rejects_empty_additional_restricted_services"
 
   providers = {
     google              = google
@@ -223,7 +231,8 @@ run "rejects_empty_additional_restricted_services" {
 }
 
 run "ignore_resource_changes_uses_additive_perimeter" {
-  command = plan
+  command   = plan
+  state_key = "ignore_resource_changes_uses_additive_perimeter"
 
   providers = {
     google              = google
@@ -258,7 +267,8 @@ run "ignore_resource_changes_uses_additive_perimeter" {
 }
 
 run "factories_config_perimeters_loads_yaml_alongside_default" {
-  command = plan
+  command   = plan
+  state_key = "factories_config_perimeters_loads_yaml_alongside_default"
 
   providers = {
     google              = google
@@ -293,7 +303,8 @@ run "factories_config_perimeters_loads_yaml_alongside_default" {
 }
 
 run "factories_config_perimeters_works_without_perimeter_default" {
-  command = plan
+  command   = plan
+  state_key = "factories_config_perimeters_works_without_perimeter_default"
 
   providers = {
     google              = google
@@ -332,7 +343,8 @@ run "factories_config_perimeters_works_without_perimeter_default" {
 }
 
 run "disabled_vpc_sc_keeps_module_count_zero" {
-  command = plan
+  command   = plan
+  state_key = "disabled_vpc_sc_keeps_module_count_zero"
 
   providers = {
     google              = google

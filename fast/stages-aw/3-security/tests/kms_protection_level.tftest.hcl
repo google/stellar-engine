@@ -12,6 +12,10 @@
 # See the License for the specific language governing permissions and
 # limitations under the License.
 
+test {
+  parallel = true
+}
+
 mock_provider "google" {}
 
 mock_provider "google" {
@@ -61,7 +65,8 @@ variables {
 }
 
 run "unset_version_template_inherits_software_protection_level" {
-  command = plan
+  command   = plan
+  state_key = "unset_version_template_inherits_software_protection_level"
 
   providers = {
     google              = google
@@ -99,7 +104,8 @@ run "unset_version_template_inherits_software_protection_level" {
 }
 
 run "unset_version_template_inherits_hsm_and_explicit_overrides" {
-  command = plan
+  command   = plan
+  state_key = "unset_version_template_inherits_hsm_and_explicit_overrides"
 
   providers = {
     google              = google
@@ -140,7 +146,8 @@ run "unset_version_template_inherits_hsm_and_explicit_overrides" {
 }
 
 run "omitted_locations_defaults_to_primary_region" {
-  command = plan
+  command   = plan
+  state_key = "omitted_locations_defaults_to_primary_region"
 
   providers = {
     google              = google
@@ -184,7 +191,8 @@ run "omitted_locations_defaults_to_primary_region" {
 }
 
 run "explicit_locations_and_empty_list_override_primary_region" {
-  command = plan
+  command   = plan
+  state_key = "explicit_locations_and_empty_list_override_primary_region"
 
   providers = {
     google              = google
@@ -236,7 +244,8 @@ run "explicit_locations_and_empty_list_override_primary_region" {
 }
 
 run "post_quantum_software_keys_beside_hsm_default" {
-  command = plan
+  command   = plan
+  state_key = "post_quantum_software_keys_beside_hsm_default"
 
   providers = {
     google              = google
@@ -358,7 +367,8 @@ run "post_quantum_software_keys_beside_hsm_default" {
 }
 
 run "non_symmetric_purpose_requires_version_template" {
-  command = plan
+  command   = plan
+  state_key = "non_symmetric_purpose_requires_version_template"
 
   providers = {
     google              = google
@@ -385,7 +395,8 @@ run "non_symmetric_purpose_requires_version_template" {
 }
 
 run "non_symmetric_purpose_rejects_rotation_period" {
-  command = plan
+  command   = plan
+  state_key = "non_symmetric_purpose_rejects_rotation_period"
 
   providers = {
     google              = google

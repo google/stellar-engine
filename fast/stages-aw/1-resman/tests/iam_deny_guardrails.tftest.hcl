@@ -12,6 +12,10 @@
 # See the License for the specific language governing permissions and
 # limitations under the License.
 
+test {
+  parallel = true
+}
+
 mock_provider "google" {}
 mock_provider "google-beta" {}
 
@@ -81,7 +85,8 @@ variables {
 }
 
 run "disabled_by_default" {
-  command = plan
+  command   = plan
+  state_key = "disabled_by_default"
 
   providers = {
     google              = google
@@ -104,7 +109,8 @@ run "disabled_by_default" {
 }
 
 run "enabled_defaults_consolidate_single_policy_and_bind_tag_viewer" {
-  command = plan
+  command   = plan
+  state_key = "enabled_defaults_consolidate_single_policy_and_bind_tag_viewer"
 
   providers = {
     google              = google
@@ -264,7 +270,8 @@ run "enabled_defaults_consolidate_single_policy_and_bind_tag_viewer" {
 }
 
 run "enabled_all_four_rules_and_single_sa_lockdown_rule" {
-  command = plan
+  command   = plan
+  state_key = "enabled_all_four_rules_and_single_sa_lockdown_rule"
 
   providers = {
     google              = google
@@ -310,7 +317,8 @@ run "enabled_all_four_rules_and_single_sa_lockdown_rule" {
 }
 
 run "deduplicates_manual_service_agent_exception_principal" {
-  command = plan
+  command   = plan
+  state_key = "deduplicates_manual_service_agent_exception_principal"
 
   override_resource {
     target          = module.tenant-top-folders["Prod-alpha"].google_folder.folder[0]
@@ -360,7 +368,8 @@ run "deduplicates_manual_service_agent_exception_principal" {
 }
 
 run "enabled_with_all_sub_toggles_false_creates_zero_policies" {
-  command = plan
+  command   = plan
+  state_key = "enabled_with_all_sub_toggles_false_creates_zero_policies"
 
   providers = {
     google              = google
@@ -389,7 +398,8 @@ run "enabled_with_all_sub_toggles_false_creates_zero_policies" {
 }
 
 run "enabled_platform_boundary_blocks_self_iac_and_exempts_platform_sas" {
-  command = plan
+  command   = plan
+  state_key = "enabled_platform_boundary_blocks_self_iac_and_exempts_platform_sas"
 
   override_resource {
     target          = module.tenant-top-folders["Prod-alpha"].google_folder.folder[0]
@@ -621,7 +631,8 @@ run "enabled_platform_boundary_blocks_self_iac_and_exempts_platform_sas" {
 }
 
 run "enabled_platform_boundary_standalone_with_other_rules_false" {
-  command = plan
+  command   = plan
+  state_key = "enabled_platform_boundary_standalone_with_other_rules_false"
 
   providers = {
     google              = google
@@ -663,7 +674,8 @@ run "enabled_platform_boundary_standalone_with_other_rules_false" {
 }
 
 run "deduplicates_manual_service_agent_in_platform_boundary_exceptions" {
-  command = plan
+  command   = plan
+  state_key = "deduplicates_manual_service_agent_in_platform_boundary_exceptions"
 
   override_resource {
     target          = module.tenant-top-folders["Prod-alpha"].google_folder.folder[0]
@@ -713,7 +725,8 @@ run "deduplicates_manual_service_agent_in_platform_boundary_exceptions" {
 }
 
 run "rejects_non_v2_platform_boundary_exception_principal" {
-  command = plan
+  command   = plan
+  state_key = "rejects_non_v2_platform_boundary_exception_principal"
 
   providers = {
     google              = google
@@ -738,7 +751,8 @@ run "rejects_non_v2_platform_boundary_exception_principal" {
 }
 
 run "rejects_sa_impersonation_lockdown_without_tag" {
-  command = plan
+  command   = plan
+  state_key = "rejects_sa_impersonation_lockdown_without_tag"
 
   providers = {
     google              = google
@@ -760,7 +774,8 @@ run "rejects_sa_impersonation_lockdown_without_tag" {
 }
 
 run "rejects_non_v2_exception_principal" {
-  command = plan
+  command   = plan
+  state_key = "rejects_non_v2_exception_principal"
 
   providers = {
     google              = google
@@ -782,7 +797,8 @@ run "rejects_non_v2_exception_principal" {
 }
 
 run "rejects_malformed_sa_impersonation_tag" {
-  command = plan
+  command   = plan
+  state_key = "rejects_malformed_sa_impersonation_tag"
 
   providers = {
     google              = google
