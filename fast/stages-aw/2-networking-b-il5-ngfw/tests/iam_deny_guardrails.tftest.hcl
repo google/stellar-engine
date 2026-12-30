@@ -12,6 +12,10 @@
 # See the License for the specific language governing permissions and
 # limitations under the License.
 
+test {
+  parallel = true
+}
+
 mock_provider "google" {}
 
 mock_provider "google" {
@@ -111,7 +115,8 @@ variables {
 }
 
 run "disabled_by_default" {
-  command = plan
+  command   = plan
+  state_key = "disabled_by_default"
 
   providers = {
     google              = google
@@ -147,7 +152,8 @@ run "disabled_by_default" {
 }
 
 run "enabled_with_networking_service_accounts" {
-  command = plan
+  command   = plan
+  state_key = "enabled_with_networking_service_accounts"
 
   override_resource {
     target          = module.vdss-host-project.google_project.project[0]
@@ -306,7 +312,8 @@ run "enabled_with_networking_service_accounts" {
 }
 
 run "deduplicates_manual_service_agent_exception_principal" {
-  command = plan
+  command   = plan
+  state_key = "deduplicates_manual_service_agent_exception_principal"
 
   override_resource {
     target          = module.vdss-host-project.google_project.project[0]
@@ -379,7 +386,8 @@ run "deduplicates_manual_service_agent_exception_principal" {
 }
 
 run "rejects_whitespace_only_networking_sa_without_exceptions" {
-  command = plan
+  command   = plan
+  state_key = "rejects_whitespace_only_networking_sa_without_exceptions"
 
   providers = {
     google              = google
@@ -416,7 +424,8 @@ run "rejects_whitespace_only_networking_sa_without_exceptions" {
 }
 
 run "rejects_enabled_without_networking_sa_or_exceptions" {
-  command = plan
+  command   = plan
+  state_key = "rejects_enabled_without_networking_sa_or_exceptions"
 
   providers = {
     google              = google
@@ -444,7 +453,8 @@ run "rejects_enabled_without_networking_sa_or_exceptions" {
 }
 
 run "rejects_invalid_v1_exception_principal" {
-  command = plan
+  command   = plan
+  state_key = "rejects_invalid_v1_exception_principal"
 
   providers = {
     google              = google

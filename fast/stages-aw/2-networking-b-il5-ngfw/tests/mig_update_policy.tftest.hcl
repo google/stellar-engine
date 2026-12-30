@@ -12,6 +12,10 @@
 # See the License for the specific language governing permissions and
 # limitations under the License.
 
+test {
+  parallel = true
+}
+
 mock_provider "google" {}
 mock_provider "google" {
   alias = "billing"
@@ -57,7 +61,8 @@ variables {
 }
 
 run "defaults_preserve_legacy_update_policy" {
-  command = plan
+  command   = plan
+  state_key = "defaults_preserve_legacy_update_policy"
 
   override_module {
     target = module.vdss-host-project
@@ -100,7 +105,8 @@ run "defaults_preserve_legacy_update_policy" {
 }
 
 run "opportunistic_greenfield_plan_passes_through" {
-  command = plan
+  command   = plan
+  state_key = "opportunistic_greenfield_plan_passes_through"
 
   variables {
     ngfw_mig_update_policy = {
@@ -129,7 +135,8 @@ run "opportunistic_greenfield_plan_passes_through" {
 }
 
 run "recreate_greenfield_plan_passes_through" {
-  command = plan
+  command   = plan
+  state_key = "recreate_greenfield_plan_passes_through"
 
   variables {
     ngfw_mig_update_policy = {
@@ -153,7 +160,8 @@ run "recreate_greenfield_plan_passes_through" {
 }
 
 run "rejects_invalid_update_type" {
-  command = plan
+  command   = plan
+  state_key = "rejects_invalid_update_type"
   variables {
     ngfw_mig_update_policy = { type = "ROLLING" }
   }
@@ -161,7 +169,8 @@ run "rejects_invalid_update_type" {
 }
 
 run "rejects_invalid_minimal_action" {
-  command = plan
+  command   = plan
+  state_key = "rejects_invalid_minimal_action"
   variables {
     ngfw_mig_update_policy = { minimal_action = "REBOOT" }
   }
@@ -169,7 +178,8 @@ run "rejects_invalid_minimal_action" {
 }
 
 run "rejects_invalid_most_disruptive_action" {
-  command = plan
+  command   = plan
+  state_key = "rejects_invalid_most_disruptive_action"
   variables {
     ngfw_mig_update_policy = { most_disruptive_action = "DELETE" }
   }
@@ -177,7 +187,8 @@ run "rejects_invalid_most_disruptive_action" {
 }
 
 run "rejects_empty_most_disruptive_action" {
-  command = plan
+  command   = plan
+  state_key = "rejects_empty_most_disruptive_action"
   variables {
     ngfw_mig_update_policy = { most_disruptive_action = "" }
   }
@@ -185,7 +196,8 @@ run "rejects_empty_most_disruptive_action" {
 }
 
 run "rejects_most_disruptive_below_minimal" {
-  command = plan
+  command   = plan
+  state_key = "rejects_most_disruptive_below_minimal"
   variables {
     ngfw_mig_update_policy = {
       minimal_action         = "REPLACE"
@@ -196,7 +208,8 @@ run "rejects_most_disruptive_below_minimal" {
 }
 
 run "rejects_invalid_replacement_method" {
-  command = plan
+  command   = plan
+  state_key = "rejects_invalid_replacement_method"
   variables {
     ngfw_mig_update_policy = { replacement_method = "SWAP" }
   }
@@ -204,7 +217,8 @@ run "rejects_invalid_replacement_method" {
 }
 
 run "rejects_empty_replacement_method" {
-  command = plan
+  command   = plan
+  state_key = "rejects_empty_replacement_method"
   variables {
     ngfw_mig_update_policy = { replacement_method = "" }
   }
@@ -212,7 +226,8 @@ run "rejects_empty_replacement_method" {
 }
 
 run "rejects_min_ready_sec_above_limit" {
-  command = plan
+  command   = plan
+  state_key = "rejects_min_ready_sec_above_limit"
   variables {
     ngfw_mig_update_policy = { min_ready_sec = 3601 }
   }
@@ -220,7 +235,8 @@ run "rejects_min_ready_sec_above_limit" {
 }
 
 run "rejects_fractional_max_surge" {
-  command = plan
+  command   = plan
+  state_key = "rejects_fractional_max_surge"
   variables {
     ngfw_mig_update_policy = { max_surge_fixed = 2.5 }
   }
@@ -228,7 +244,8 @@ run "rejects_fractional_max_surge" {
 }
 
 run "rejects_negative_max_unavailable" {
-  command = plan
+  command   = plan
+  state_key = "rejects_negative_max_unavailable"
   variables {
     ngfw_mig_update_policy = { max_unavailable_fixed = -1 }
   }
@@ -236,7 +253,8 @@ run "rejects_negative_max_unavailable" {
 }
 
 run "rejects_surge_below_zone_count" {
-  command = plan
+  command   = plan
+  state_key = "rejects_surge_below_zone_count"
   variables {
     ngfw_mig_update_policy = { max_surge_fixed = 1 }
   }
@@ -244,7 +262,8 @@ run "rejects_surge_below_zone_count" {
 }
 
 run "rejects_unavailable_below_zone_count" {
-  command = plan
+  command   = plan
+  state_key = "rejects_unavailable_below_zone_count"
   variables {
     ngfw_mig_update_policy = { max_unavailable_fixed = 1 }
   }
@@ -252,7 +271,8 @@ run "rejects_unavailable_below_zone_count" {
 }
 
 run "rejects_zero_surge_and_unavailable" {
-  command = plan
+  command   = plan
+  state_key = "rejects_zero_surge_and_unavailable"
   variables {
     ngfw_mig_update_policy = {
       max_surge_fixed       = 0
@@ -263,7 +283,8 @@ run "rejects_zero_surge_and_unavailable" {
 }
 
 run "rejects_recreate_with_surge" {
-  command = plan
+  command   = plan
+  state_key = "rejects_recreate_with_surge"
   variables {
     ngfw_mig_update_policy = {
       replacement_method    = "RECREATE"
@@ -274,7 +295,8 @@ run "rejects_recreate_with_surge" {
 }
 
 run "rejects_recreate_without_unavailable" {
-  command = plan
+  command   = plan
+  state_key = "rejects_recreate_without_unavailable"
   variables {
     ngfw_mig_update_policy = {
       replacement_method = "RECREATE"

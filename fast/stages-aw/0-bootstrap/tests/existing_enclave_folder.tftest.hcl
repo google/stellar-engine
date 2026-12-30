@@ -12,6 +12,10 @@
 # See the License for the specific language governing permissions and
 # limitations under the License.
 
+test {
+  parallel = true
+}
+
 mock_provider "google" {
   mock_resource "google_assured_workloads_workload" {
     defaults = {
@@ -55,7 +59,8 @@ variables {
 }
 
 run "existing_folder_id_skips_aw_workload_creation" {
-  command = plan
+  command   = plan
+  state_key = "existing_folder_id_skips_aw_workload_creation"
 
   providers = {
     google      = google
@@ -140,7 +145,8 @@ run "existing_folder_id_skips_aw_workload_creation" {
 }
 
 run "existing_folder_id_skips_no_compliance_folder" {
-  command = plan
+  command   = plan
+  state_key = "existing_folder_id_skips_no_compliance_folder"
 
   providers = {
     google      = google
@@ -179,7 +185,8 @@ run "existing_folder_id_skips_no_compliance_folder" {
 }
 
 run "invalid_existing_folder_id_rejected" {
-  command = plan
+  command   = plan
+  state_key = "invalid_existing_folder_id_rejected"
 
   providers = {
     google      = google
@@ -203,7 +210,8 @@ run "invalid_existing_folder_id_rejected" {
 }
 
 run "mutually_exclusive_existing_folder_and_parent_rejected" {
-  command = plan
+  command   = plan
+  state_key = "mutually_exclusive_existing_folder_and_parent_rejected"
 
   providers = {
     google      = google
@@ -228,7 +236,8 @@ run "mutually_exclusive_existing_folder_and_parent_rejected" {
 }
 
 run "omitted_existing_folder_id_preserves_workload_creation" {
-  command = plan
+  command   = plan
+  state_key = "omitted_existing_folder_id_preserves_workload_creation"
 
   providers = {
     google      = google
@@ -271,7 +280,8 @@ run "omitted_existing_folder_id_preserves_workload_creation" {
 }
 
 run "existing_folder_id_org_scoped_mode" {
-  command = plan
+  command   = plan
+  state_key = "existing_folder_id_org_scoped_mode"
 
   providers = {
     google      = google
@@ -339,7 +349,8 @@ run "existing_folder_id_org_scoped_mode" {
 }
 
 run "existing_folder_id_unspecified_non_prod_budget" {
-  command = plan
+  command   = plan
+  state_key = "existing_folder_id_unspecified_non_prod_budget"
 
   providers = {
     google      = google
@@ -397,7 +408,8 @@ run "existing_folder_id_unspecified_non_prod_budget" {
 }
 
 run "empty_existing_folder_id_rejected" {
-  command = plan
+  command   = plan
+  state_key = "empty_existing_folder_id_rejected"
 
   providers = {
     google      = google

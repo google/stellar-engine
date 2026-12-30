@@ -12,6 +12,10 @@
 # See the License for the specific language governing permissions and
 # limitations under the License.
 
+test {
+  parallel = true
+}
+
 mock_provider "google" {
   mock_resource "google_assured_workloads_workload" {
     defaults = {
@@ -93,7 +97,8 @@ variables {
 }
 
 run "default_config_is_backward_compatible" {
-  command = plan
+  command   = plan
+  state_key = "default_config_is_backward_compatible"
 
   providers = {
     google      = google
@@ -155,7 +160,8 @@ run "default_config_is_backward_compatible" {
 }
 
 run "monitoring_project_enabled_scopes_core_and_extra_projects" {
-  command = plan
+  command   = plan
+  state_key = "monitoring_project_enabled_scopes_core_and_extra_projects"
 
   providers = {
     google      = google
@@ -235,7 +241,8 @@ run "monitoring_project_enabled_scopes_core_and_extra_projects" {
 }
 
 run "monitoring_project_without_core_projects" {
-  command = plan
+  command   = plan
+  state_key = "monitoring_project_without_core_projects"
 
   providers = {
     google      = google
@@ -256,7 +263,8 @@ run "monitoring_project_without_core_projects" {
 }
 
 run "monitoring_project_inherits_stage_deletion_policy_and_parent" {
-  command = plan
+  command   = plan
+  state_key = "monitoring_project_inherits_stage_deletion_policy_and_parent"
 
   providers = {
     google      = google
@@ -286,7 +294,8 @@ run "monitoring_project_inherits_stage_deletion_policy_and_parent" {
 }
 
 run "monitoring_project_explicit_policy_and_parent_override_stage_defaults" {
-  command = plan
+  command   = plan
+  state_key = "monitoring_project_explicit_policy_and_parent_override_stage_defaults"
 
   providers = {
     google      = google
@@ -318,7 +327,8 @@ run "monitoring_project_explicit_policy_and_parent_override_stage_defaults" {
 }
 
 run "log_sinks_exclusions_and_pubsub_subscriptions" {
-  command = plan
+  command   = plan
+  state_key = "log_sinks_exclusions_and_pubsub_subscriptions"
 
   providers = {
     google      = google
@@ -420,7 +430,8 @@ run "log_sinks_exclusions_and_pubsub_subscriptions" {
 }
 
 run "siem_export_multi_tier_multi_region_composite_keys" {
-  command = plan
+  command   = plan
+  state_key = "siem_export_multi_tier_multi_region_composite_keys"
 
   providers = {
     google      = google
@@ -558,7 +569,8 @@ run "siem_export_multi_tier_multi_region_composite_keys" {
 }
 
 run "siem_export_manage_kms_iam_false_skips_external_kms_iam" {
-  command = plan
+  command   = plan
+  state_key = "siem_export_manage_kms_iam_false_skips_external_kms_iam"
 
   providers = {
     google      = google
@@ -587,7 +599,8 @@ run "siem_export_manage_kms_iam_false_skips_external_kms_iam" {
 }
 
 run "siem_export_folder_scoped_sinks" {
-  command = plan
+  command   = plan
+  state_key = "siem_export_folder_scoped_sinks"
 
   providers = {
     google      = google
@@ -615,7 +628,8 @@ run "siem_export_folder_scoped_sinks" {
 }
 
 run "siem_export_rejects_missing_regional_kms_key" {
-  command = plan
+  command   = plan
+  state_key = "siem_export_rejects_missing_regional_kms_key"
 
   providers = {
     google      = google
@@ -639,7 +653,8 @@ run "siem_export_rejects_missing_regional_kms_key" {
 }
 
 run "siem_export_rejects_mismatched_kms_key_region" {
-  command = plan
+  command   = plan
+  state_key = "siem_export_rejects_mismatched_kms_key_region"
 
   providers = {
     google      = google
@@ -666,7 +681,8 @@ run "siem_export_rejects_mismatched_kms_key_region" {
 }
 
 run "log_sinks_rejects_subscriptions_on_non_pubsub_sink" {
-  command = plan
+  command   = plan
+  state_key = "log_sinks_rejects_subscriptions_on_non_pubsub_sink"
 
   providers = {
     google      = google
@@ -691,7 +707,8 @@ run "log_sinks_rejects_subscriptions_on_non_pubsub_sink" {
 }
 
 run "monitoring_project_rejects_invalid_deletion_policy" {
-  command = plan
+  command   = plan
+  state_key = "monitoring_project_rejects_invalid_deletion_policy"
 
   providers = {
     google      = google
@@ -710,7 +727,8 @@ run "monitoring_project_rejects_invalid_deletion_policy" {
 }
 
 run "siem_export_rejects_unanchored_kms_key" {
-  command = plan
+  command   = plan
+  state_key = "siem_export_rejects_unanchored_kms_key"
 
   providers = {
     google      = google
@@ -737,7 +755,8 @@ run "siem_export_rejects_unanchored_kms_key" {
 }
 
 run "siem_export_rejects_out_of_range_ack_deadline" {
-  command = plan
+  command   = plan
+  state_key = "siem_export_rejects_out_of_range_ack_deadline"
 
   providers = {
     google      = google
@@ -762,7 +781,8 @@ run "siem_export_rejects_out_of_range_ack_deadline" {
 }
 
 run "log_sinks_rejects_out_of_range_ack_deadline" {
-  command = plan
+  command   = plan
+  state_key = "log_sinks_rejects_out_of_range_ack_deadline"
 
   providers = {
     google      = google

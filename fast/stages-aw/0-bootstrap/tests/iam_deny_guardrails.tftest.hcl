@@ -12,6 +12,10 @@
 # See the License for the specific language governing permissions and
 # limitations under the License.
 
+test {
+  parallel = true
+}
+
 mock_provider "google" {
   mock_resource "google_assured_workloads_workload" {
     defaults = {
@@ -114,7 +118,8 @@ variables {
 }
 
 run "default_disabled_creates_zero_resources" {
-  command = plan
+  command   = plan
+  state_key = "default_disabled_creates_zero_resources"
 
   providers = {
     google      = google
@@ -181,7 +186,8 @@ run "default_disabled_creates_zero_resources" {
 }
 
 run "enabled_creates_org_tags_bindings_and_default_four_rule_policy" {
-  command = plan
+  command   = plan
+  state_key = "enabled_creates_org_tags_bindings_and_default_four_rule_policy"
 
   providers = {
     google      = google
@@ -462,7 +468,8 @@ run "enabled_creates_org_tags_bindings_and_default_four_rule_policy" {
 }
 
 run "optional_projects_omitted_binds_only_automation_and_log_export" {
-  command = plan
+  command   = plan
+  state_key = "optional_projects_omitted_binds_only_automation_and_log_export"
 
   providers = {
     google      = google
@@ -493,7 +500,8 @@ run "optional_projects_omitted_binds_only_automation_and_log_export" {
 }
 
 run "checklist_bucket_gets_lockdown_tag_and_state_bucket_deny" {
-  command = plan
+  command   = plan
+  state_key = "checklist_bucket_gets_lockdown_tag_and_state_bucket_deny"
 
   providers = {
     google      = google
@@ -595,7 +603,8 @@ run "checklist_bucket_gets_lockdown_tag_and_state_bucket_deny" {
 }
 
 run "checklist_bucket_without_guardrails_adds_no_lockdown_tag" {
-  command = plan
+  command   = plan
+  state_key = "checklist_bucket_without_guardrails_adds_no_lockdown_tag"
 
   providers = {
     google      = google
@@ -628,7 +637,8 @@ run "checklist_bucket_without_guardrails_adds_no_lockdown_tag" {
 }
 
 run "per_rule_toggles_and_sa_impersonation_lockdown_with_cicd" {
-  command = plan
+  command   = plan
+  state_key = "per_rule_toggles_and_sa_impersonation_lockdown_with_cicd"
 
   providers = {
     google      = google
@@ -716,7 +726,8 @@ run "per_rule_toggles_and_sa_impersonation_lockdown_with_cicd" {
 }
 
 run "all_rules_disabled_creates_zero_deny_policies" {
-  command = plan
+  command   = plan
+  state_key = "all_rules_disabled_creates_zero_deny_policies"
 
   providers = {
     google      = google
@@ -749,7 +760,8 @@ run "all_rules_disabled_creates_zero_deny_policies" {
 }
 
 run "organization_attachment_and_org_deny_roles_provisioning" {
-  command = plan
+  command   = plan
+  state_key = "organization_attachment_and_org_deny_roles_provisioning"
 
   providers = {
     google      = google
@@ -833,7 +845,8 @@ run "organization_attachment_and_org_deny_roles_provisioning" {
 }
 
 run "enclave_mode_skips_org_resources_and_reuses_existing_tags" {
-  command = plan
+  command   = plan
+  state_key = "enclave_mode_skips_org_resources_and_reuses_existing_tags"
 
   providers = {
     google      = google
@@ -908,7 +921,8 @@ run "enclave_mode_skips_org_resources_and_reuses_existing_tags" {
 }
 
 run "enclave_mode_without_existing_tags_fails_precondition" {
-  command = plan
+  command   = plan
+  state_key = "enclave_mode_without_existing_tags_fails_precondition"
 
   providers = {
     google      = google
@@ -933,7 +947,8 @@ run "enclave_mode_without_existing_tags_fails_precondition" {
 }
 
 run "enclave_mode_missing_scope_platform_tag_fails_precondition" {
-  command = plan
+  command   = plan
+  state_key = "enclave_mode_missing_scope_platform_tag_fails_precondition"
 
   providers = {
     google      = google
@@ -961,7 +976,8 @@ run "enclave_mode_missing_scope_platform_tag_fails_precondition" {
 }
 
 run "enclave_mode_missing_bucket_lockdown_tag_fails_precondition" {
-  command = plan
+  command   = plan
+  state_key = "enclave_mode_missing_bucket_lockdown_tag_fails_precondition"
 
   providers = {
     google      = google
@@ -989,7 +1005,8 @@ run "enclave_mode_missing_bucket_lockdown_tag_fails_precondition" {
 }
 
 run "enclave_mode_bucket_only_rule_succeeds_with_bucket_tag_only" {
-  command = plan
+  command   = plan
+  state_key = "enclave_mode_bucket_only_rule_succeeds_with_bucket_tag_only"
 
   providers = {
     google      = google
@@ -1033,7 +1050,8 @@ run "enclave_mode_bucket_only_rule_succeeds_with_bucket_tag_only" {
 }
 
 run "validation_rejects_org_scope_when_deploy_org_iam_false" {
-  command = plan
+  command   = plan
+  state_key = "validation_rejects_org_scope_when_deploy_org_iam_false"
 
   providers = {
     google      = google
@@ -1059,7 +1077,8 @@ run "validation_rejects_org_scope_when_deploy_org_iam_false" {
 }
 
 run "validation_rejects_invalid_attachment_scope" {
-  command = plan
+  command   = plan
+  state_key = "validation_rejects_invalid_attachment_scope"
 
   providers = {
     google      = google
@@ -1082,7 +1101,8 @@ run "validation_rejects_invalid_attachment_scope" {
 }
 
 run "validation_rejects_v1_exception_principal" {
-  command = plan
+  command   = plan
+  state_key = "validation_rejects_v1_exception_principal"
 
   providers = {
     google      = google
@@ -1107,7 +1127,8 @@ run "validation_rejects_v1_exception_principal" {
 }
 
 run "validation_rejects_bare_org_deny_member" {
-  command = plan
+  command   = plan
+  state_key = "validation_rejects_bare_org_deny_member"
 
   providers = {
     google      = google
@@ -1133,7 +1154,8 @@ run "validation_rejects_bare_org_deny_member" {
 }
 
 run "validation_rejects_invalid_existing_tag_value_id" {
-  command = plan
+  command   = plan
+  state_key = "validation_rejects_invalid_existing_tag_value_id"
 
   providers = {
     google      = google
@@ -1159,7 +1181,8 @@ run "validation_rejects_invalid_existing_tag_value_id" {
 }
 
 run "validation_rejects_duplicate_tag_key_names" {
-  command = plan
+  command   = plan
+  state_key = "validation_rejects_duplicate_tag_key_names"
 
   providers = {
     google      = google
@@ -1185,7 +1208,8 @@ run "validation_rejects_duplicate_tag_key_names" {
 }
 
 run "validation_prevents_sa_impersonation_lockout" {
-  command = plan
+  command   = plan
+  state_key = "validation_prevents_sa_impersonation_lockout"
 
   providers = {
     google      = google

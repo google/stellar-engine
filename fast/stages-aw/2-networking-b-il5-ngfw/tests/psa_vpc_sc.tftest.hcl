@@ -12,6 +12,10 @@
 # See the License for the specific language governing permissions and
 # limitations under the License.
 
+test {
+  parallel = true
+}
+
 mock_provider "google" {}
 
 mock_provider "google" {
@@ -124,7 +128,8 @@ variables {
 }
 
 run "default_disabled_creates_no_psa_vpc_sc" {
-  command = plan
+  command   = plan
+  state_key = "default_disabled_creates_no_psa_vpc_sc"
 
   providers = {
     google              = google
@@ -146,7 +151,8 @@ run "default_disabled_creates_no_psa_vpc_sc" {
 }
 
 run "enabled_with_default_psa_peering_covers_all_envs" {
-  command = plan
+  command   = plan
+  state_key = "enabled_with_default_psa_peering_covers_all_envs"
 
   providers = {
     google              = google
@@ -200,7 +206,8 @@ run "enabled_with_default_psa_peering_covers_all_envs" {
 }
 
 run "enabled_with_explicit_psa_ranges_covers_all_envs" {
-  command = plan
+  command   = plan
+  state_key = "enabled_with_explicit_psa_ranges_covers_all_envs"
 
   providers = {
     google              = google
@@ -243,7 +250,8 @@ run "enabled_with_explicit_psa_ranges_covers_all_envs" {
 }
 
 run "enabled_skips_env_with_only_non_servicenetworking_producer" {
-  command = plan
+  command   = plan
+  state_key = "enabled_skips_env_with_only_non_servicenetworking_producer"
 
   providers = {
     google              = google
@@ -280,7 +288,8 @@ run "enabled_skips_env_with_only_non_servicenetworking_producer" {
 }
 
 run "enabled_supports_exact_case_and_explicit_empty_opt_out" {
-  command = plan
+  command   = plan
+  state_key = "enabled_supports_exact_case_and_explicit_empty_opt_out"
 
   providers = {
     google              = google

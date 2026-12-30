@@ -12,6 +12,10 @@
 # See the License for the specific language governing permissions and
 # limitations under the License.
 
+test {
+  parallel = true
+}
+
 mock_provider "google" {}
 
 mock_provider "google-beta" {}
@@ -41,7 +45,8 @@ variables {
 }
 
 run "il5_omits_bigquerydatatransfer_from_billing_export" {
-  command = plan
+  command   = plan
+  state_key = "il5_omits_bigquerydatatransfer_from_billing_export"
 
   providers = {
     google      = google
@@ -84,7 +89,8 @@ run "il5_omits_bigquerydatatransfer_from_billing_export" {
 }
 
 run "data_boundary_for_il4_omits_bigquerydatatransfer" {
-  command = plan
+  command   = plan
+  state_key = "data_boundary_for_il4_omits_bigquerydatatransfer"
 
   providers = {
     google      = google
@@ -122,7 +128,8 @@ run "data_boundary_for_il4_omits_bigquerydatatransfer" {
 }
 
 run "fedramp_high_keeps_bigquerydatatransfer" {
-  command = plan
+  command   = plan
+  state_key = "fedramp_high_keeps_bigquerydatatransfer"
 
   providers = {
     google      = google

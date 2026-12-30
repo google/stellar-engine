@@ -12,6 +12,10 @@
 # See the License for the specific language governing permissions and
 # limitations under the License.
 
+test {
+  parallel = true
+}
+
 mock_provider "google" {}
 
 mock_provider "google-beta" {}
@@ -40,7 +44,8 @@ variables {
 }
 
 run "omitted_fedramp_moderate_defaults_to_software" {
-  command = plan
+  command   = plan
+  state_key = "omitted_fedramp_moderate_defaults_to_software"
 
   providers = {
     google      = google
@@ -78,7 +83,8 @@ run "omitted_fedramp_moderate_defaults_to_software" {
 }
 
 run "omitted_il5_defaults_to_hsm" {
-  command = plan
+  command   = plan
+  state_key = "omitted_il5_defaults_to_hsm"
 
   providers = {
     google      = google
@@ -116,7 +122,8 @@ run "omitted_il5_defaults_to_hsm" {
 }
 
 run "explicit_null_fedramp_high_defaults_to_hsm" {
-  command = plan
+  command   = plan
+  state_key = "explicit_null_fedramp_high_defaults_to_hsm"
 
   providers = {
     google      = google
@@ -155,7 +162,8 @@ run "explicit_null_fedramp_high_defaults_to_hsm" {
 }
 
 run "explicit_override_software_wins_for_il5" {
-  command = plan
+  command   = plan
+  state_key = "explicit_override_software_wins_for_il5"
 
   providers = {
     google      = google
@@ -194,7 +202,8 @@ run "explicit_override_software_wins_for_il5" {
 }
 
 run "rejects_empty_kms_protection_level" {
-  command = plan
+  command   = plan
+  state_key = "rejects_empty_kms_protection_level"
 
   providers = {
     google      = google
@@ -218,7 +227,8 @@ run "rejects_empty_kms_protection_level" {
 }
 
 run "rejects_invalid_kms_protection_level" {
-  command = plan
+  command   = plan
+  state_key = "rejects_invalid_kms_protection_level"
 
   providers = {
     google      = google

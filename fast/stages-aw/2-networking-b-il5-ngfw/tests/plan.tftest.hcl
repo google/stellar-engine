@@ -14,6 +14,10 @@
 
 # Pass every mock provider explicitly in each run block because child modules
 # reference google-beta and auxiliary providers that have no stage-root block.
+test {
+  parallel = true
+}
+
 mock_provider "google" {}
 
 mock_provider "google" {
@@ -126,7 +130,8 @@ variables {
 }
 
 run "plan_default_stage_and_write_only_ngfw_ssh_secrets" {
-  command = plan
+  command   = plan
+  state_key = "plan_default_stage_and_write_only_ngfw_ssh_secrets"
 
   override_resource {
     target          = module.kms.google_kms_crypto_key.default["default"]
@@ -186,7 +191,8 @@ run "plan_default_stage_and_write_only_ngfw_ssh_secrets" {
 }
 
 run "plan_spoke_subnets_with_secondary_ip_cidr_ranges" {
-  command = plan
+  command   = plan
+  state_key = "plan_spoke_subnets_with_secondary_ip_cidr_ranges"
 
   providers = {
     google              = google
@@ -267,7 +273,8 @@ run "plan_spoke_subnets_with_secondary_ip_cidr_ranges" {
 }
 
 run "plan_spoke_subnets_with_reserved_internal_range" {
-  command = plan
+  command   = plan
+  state_key = "plan_spoke_subnets_with_reserved_internal_range"
 
   providers = {
     google              = google
@@ -339,7 +346,8 @@ run "plan_spoke_subnets_with_reserved_internal_range" {
 }
 
 run "plan_kms_protection_level_defaults_to_hsm" {
-  command = plan
+  command   = plan
+  state_key = "plan_kms_protection_level_defaults_to_hsm"
 
   providers = {
     google              = google
@@ -363,7 +371,8 @@ run "plan_kms_protection_level_defaults_to_hsm" {
 }
 
 run "plan_kms_protection_level_honors_software" {
-  command = plan
+  command   = plan
+  state_key = "plan_kms_protection_level_honors_software"
 
   providers = {
     google              = google
@@ -391,7 +400,8 @@ run "plan_kms_protection_level_honors_software" {
 }
 
 run "plan_rejects_invalid_kms_protection_level" {
-  command = plan
+  command   = plan
+  state_key = "plan_rejects_invalid_kms_protection_level"
 
   providers = {
     google              = google
@@ -416,7 +426,8 @@ run "plan_rejects_invalid_kms_protection_level" {
 }
 
 run "plan_rejects_external_kms_protection_level" {
-  command = plan
+  command   = plan
+  state_key = "plan_rejects_external_kms_protection_level"
 
   providers = {
     google              = google
@@ -441,7 +452,8 @@ run "plan_rejects_external_kms_protection_level" {
 }
 
 run "plan_rejects_external_vpc_kms_protection_level" {
-  command = plan
+  command   = plan
+  state_key = "plan_rejects_external_vpc_kms_protection_level"
 
   providers = {
     google              = google
@@ -466,7 +478,8 @@ run "plan_rejects_external_vpc_kms_protection_level" {
 }
 
 run "plan_rejects_empty_kms_protection_level" {
-  command = plan
+  command   = plan
+  state_key = "plan_rejects_empty_kms_protection_level"
 
   providers = {
     google              = google
@@ -491,7 +504,8 @@ run "plan_rejects_empty_kms_protection_level" {
 }
 
 run "plan_psa_ranges_supports_int_and_test_envs" {
-  command = plan
+  command   = plan
+  state_key = "plan_psa_ranges_supports_int_and_test_envs"
 
   providers = {
     google              = google
@@ -542,7 +556,8 @@ run "plan_psa_ranges_supports_int_and_test_envs" {
 }
 
 run "plan_psa_ranges_selective_env_and_explicit_empty" {
-  command = plan
+  command   = plan
+  state_key = "plan_psa_ranges_selective_env_and_explicit_empty"
 
   providers = {
     google              = google
@@ -591,7 +606,8 @@ run "plan_psa_ranges_selective_env_and_explicit_empty" {
 }
 
 run "plan_psa_ranges_dev_fallback_and_explicit_empty_opt_out" {
-  command = plan
+  command   = plan
+  state_key = "plan_psa_ranges_dev_fallback_and_explicit_empty_opt_out"
 
   providers = {
     google              = google
@@ -641,7 +657,8 @@ run "plan_psa_ranges_dev_fallback_and_explicit_empty_opt_out" {
 }
 
 run "plan_forwards_int_psa_ranges_to_spoke_vpc_module" {
-  command = plan
+  command   = plan
+  state_key = "plan_forwards_int_psa_ranges_to_spoke_vpc_module"
 
   providers = {
     google              = google
@@ -718,7 +735,8 @@ run "plan_forwards_int_psa_ranges_to_spoke_vpc_module" {
 }
 
 run "plan_psa_ranges_exact_case_env_key" {
-  command = plan
+  command   = plan
+  state_key = "plan_psa_ranges_exact_case_env_key"
 
   providers = {
     google              = google
@@ -770,7 +788,8 @@ run "plan_psa_ranges_exact_case_env_key" {
 }
 
 run "plan_rejects_null_psa_ranges_entry" {
-  command = plan
+  command   = plan
+  state_key = "plan_rejects_null_psa_ranges_entry"
 
   providers = {
     google              = google
@@ -797,7 +816,8 @@ run "plan_rejects_null_psa_ranges_entry" {
 }
 
 run "plan_rejects_prefix_over_7_chars" {
-  command = plan
+  command   = plan
+  state_key = "plan_rejects_prefix_over_7_chars"
 
   providers = {
     google              = google

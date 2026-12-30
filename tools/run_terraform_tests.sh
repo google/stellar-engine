@@ -14,10 +14,11 @@
 # limitations under the License.
 
 # Discovers canonical (non-symlink) Terraform roots that contain
-# tests/*.tftest.hcl under blueprints/, fast/, and modules/ (or explicit
+# tests/*.tftest.hcl under blueprints/, fast/, and modules/ (or under explicit
 # target directories passed as arguments), initializes each directory serially
 # with a shared plugin cache to avoid concurrent plugin-cache writes, and runs
-# `terraform test` in parallel (configurable via TF_TEST_JOBS).
+# `terraform test` in parallel (configurable via TF_TEST_JOBS) ordered by
+# descending `run` block count so the largest roots start first.
 
 set -euo pipefail
 
@@ -80,21 +81,66 @@ trap cleanup EXIT
 
 cd "${REPO_ROOT}"
 
-DIRS=()
+discover_canonical_dirs() {
+  find "$@" \
+    \( -name .git -o -name .terraform -o -name .venv -o -name venv \
+    -o -name node_modules -o -name __pycache__ \) -prune \
+    -o -type f -path '*/tests/*.tftest.hcl' -print |
+    awk '{sub(/\/tests\/[^\/]+$/, ""); print}' |
+    sort -u
+}
+
+count_run_blocks() {
+  local dir="$1"
+  local files=()
+  local f
+  for f in "${dir}"/tests/*.tftest.hcl; do
+    [ -f "${f}" ] && files+=("${f}")
+  done
+  if [ "${#files[@]}" -eq 0 ]; then
+    printf '0\n'
+    return
+  fi
+  awk '/^[[:space:]]*run[[:space:]]+"/ { count++ } END { print count + 0 }' \
+    "${files[@]}"
+}
+
+RAW_DIRS=()
 if [ "$#" -gt 0 ]; then
   for arg in "$@"; do
-    DIRS+=("${arg%/}")
+    arg="${arg%/}"
+    if [ ! -d "${arg}" ]; then
+      RAW_DIRS+=("${arg}")
+      continue
+    fi
+    found_any=false
+    while IFS= read -r tf_dir; do
+      if [ -n "${tf_dir}" ]; then
+        RAW_DIRS+=("${tf_dir}")
+        found_any=true
+      fi
+    done < <(discover_canonical_dirs "${arg}")
+    if [ "${found_any}" = "false" ]; then
+      RAW_DIRS+=("${arg}")
+    fi
   done
 else
   while IFS= read -r tf_dir; do
+    [ -n "${tf_dir}" ] && RAW_DIRS+=("${tf_dir}")
+  done < <(discover_canonical_dirs blueprints fast modules)
+fi
+
+DIRS=()
+if [ "${#RAW_DIRS[@]}" -gt 0 ]; then
+  while IFS=$'\t' read -r _count tf_dir; do
     [ -n "${tf_dir}" ] && DIRS+=("${tf_dir}")
   done < <(
-    find blueprints fast modules \
-      \( -name .git -o -name .terraform -o -name .venv -o -name venv \
-      -o -name node_modules -o -name __pycache__ \) -prune \
-      -o -type f -path '*/tests/*.tftest.hcl' -print |
-      awk '{sub(/\/tests\/[^\/]+$/, ""); print}' |
-      sort -u
+    printf '%s\n' "${RAW_DIRS[@]}" | sort -u |
+      while IFS= read -r tf_dir; do
+        [ -z "${tf_dir}" ] && continue
+        printf '%s\t%s\n' "$(count_run_blocks "${tf_dir}")" "${tf_dir}"
+      done |
+      LC_ALL=C sort -t $'\t' -k1,1nr -k2,2
   )
 fi
 

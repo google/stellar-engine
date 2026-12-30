@@ -12,6 +12,10 @@
 # See the License for the specific language governing permissions and
 # limitations under the License.
 
+test {
+  parallel = true
+}
+
 mock_provider "google" {
   mock_resource "google_assured_workloads_workload" {
     defaults = {
@@ -59,7 +63,8 @@ variables {
 }
 
 run "folder_logging_sinks_skip_org_only_workspace_sink" {
-  command = plan
+  command   = plan
+  state_key = "folder_logging_sinks_skip_org_only_workspace_sink"
 
   providers = {
     google      = google
@@ -110,7 +115,8 @@ run "folder_logging_sinks_skip_org_only_workspace_sink" {
 }
 
 run "org_logging_sinks_keep_workspace_sink" {
-  command = plan
+  command   = plan
+  state_key = "org_logging_sinks_keep_workspace_sink"
 
   providers = {
     google      = google

@@ -12,6 +12,10 @@
 # See the License for the specific language governing permissions and
 # limitations under the License.
 
+test {
+  parallel = true
+}
+
 mock_provider "google" {
   mock_resource "google_assured_workloads_workload" {
     defaults = {
@@ -58,7 +62,8 @@ variables {
 }
 
 run "default_env_preserves_prod_naming" {
-  command = plan
+  command   = plan
+  state_key = "default_env_preserves_prod_naming"
 
   providers = {
     google      = google
@@ -139,7 +144,8 @@ run "default_env_preserves_prod_naming" {
 }
 
 run "custom_env_dev_isolates_resource_names" {
-  command = plan
+  command   = plan
+  state_key = "custom_env_dev_isolates_resource_names"
 
   providers = {
     google      = google
@@ -214,7 +220,8 @@ run "custom_env_dev_isolates_resource_names" {
 }
 
 run "enclave_only_mode_plans_zero_org_mutations" {
-  command = plan
+  command   = plan
+  state_key = "enclave_only_mode_plans_zero_org_mutations"
 
   providers = {
     google      = google
@@ -349,7 +356,8 @@ run "enclave_only_mode_plans_zero_org_mutations" {
 }
 
 run "enclave_only_mode_unknown_folder_plans_cleanly" {
-  command = plan
+  command   = plan
+  state_key = "enclave_only_mode_unknown_folder_plans_cleanly"
 
   providers = {
     google      = google
@@ -383,7 +391,8 @@ run "enclave_only_mode_unknown_folder_plans_cleanly" {
 }
 
 run "enclave_only_no_compliance_folder_uses_env" {
-  command = plan
+  command   = plan
+  state_key = "enclave_only_no_compliance_folder_uses_env"
 
   providers = {
     google      = google
@@ -416,7 +425,8 @@ run "enclave_only_no_compliance_folder_uses_env" {
 }
 
 run "max_length_prefix_and_env_respect_gcp_limits" {
-  command = plan
+  command   = plan
+  state_key = "max_length_prefix_and_env_respect_gcp_limits"
 
   providers = {
     google      = google
@@ -457,7 +467,8 @@ run "max_length_prefix_and_env_respect_gcp_limits" {
 }
 
 run "reject_uppercase_env" {
-  command = plan
+  command   = plan
+  state_key = "reject_uppercase_env"
 
   providers = {
     google      = google
@@ -476,7 +487,8 @@ run "reject_uppercase_env" {
 }
 
 run "reject_spaces_in_env" {
-  command = plan
+  command   = plan
+  state_key = "reject_spaces_in_env"
 
   providers = {
     google      = google
@@ -495,7 +507,8 @@ run "reject_spaces_in_env" {
 }
 
 run "reject_too_long_env" {
-  command = plan
+  command   = plan
+  state_key = "reject_too_long_env"
 
   providers = {
     google      = google
@@ -514,7 +527,8 @@ run "reject_too_long_env" {
 }
 
 run "reject_trailing_hyphen_env" {
-  command = plan
+  command   = plan
+  state_key = "reject_trailing_hyphen_env"
 
   providers = {
     google      = google

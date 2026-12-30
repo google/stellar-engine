@@ -14,6 +14,10 @@
 
 # Pass every mock provider explicitly in each run block because child modules
 # reference google-beta and auxiliary providers that have no stage-root block.
+test {
+  parallel = true
+}
+
 mock_provider "google" {}
 
 mock_provider "google" {
@@ -104,7 +108,8 @@ variables {
 }
 
 run "plan_single_subnet_preserves_legacy_state_key" {
-  command = plan
+  command   = plan
+  state_key = "plan_single_subnet_preserves_legacy_state_key"
 
   override_resource {
     target          = module.kms.google_kms_crypto_key.default["default"]
@@ -137,7 +142,8 @@ run "plan_single_subnet_preserves_legacy_state_key" {
 }
 
 run "plan_unmapped_tenant_skips_iam_and_warns" {
-  command = plan
+  command   = plan
+  state_key = "plan_unmapped_tenant_skips_iam_and_warns"
 
   override_resource {
     target          = module.kms.google_kms_crypto_key.default["default"]
@@ -188,7 +194,8 @@ run "plan_unmapped_tenant_skips_iam_and_warns" {
 }
 
 run "plan_multiple_subnets_per_tenant" {
-  command = plan
+  command   = plan
+  state_key = "plan_multiple_subnets_per_tenant"
 
   override_resource {
     target          = module.kms.google_kms_crypto_key.default["default"]
@@ -246,7 +253,8 @@ run "plan_multiple_subnets_per_tenant" {
 }
 
 run "plan_renamed_and_additional_tenants_with_matching_subnets" {
-  command = plan
+  command   = plan
+  state_key = "plan_renamed_and_additional_tenants_with_matching_subnets"
 
   override_resource {
     target          = module.kms.google_kms_crypto_key.default["default"]
