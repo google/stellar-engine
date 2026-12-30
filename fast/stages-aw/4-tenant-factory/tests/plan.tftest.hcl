@@ -12,6 +12,10 @@
 # See the License for the specific language governing permissions and
 # limitations under the License.
 
+test {
+  parallel = true
+}
+
 mock_provider "google" {}
 mock_provider "google-beta" {}
 mock_provider "time" {}
@@ -53,7 +57,8 @@ variables {
 #    and prod folders, multi-subnet Shared VPC, BigQuery + GCS CMEK, VPC-SC,
 #    controlling-project automation, and deletion_policy = PREVENT.
 run "plan_yaml_and_hcl_multi_project_tenants" {
-  command = plan
+  command   = plan
+  state_key = "plan_yaml_and_hcl_multi_project_tenants"
 
   variables {
     tenants = {
@@ -289,7 +294,8 @@ run "plan_yaml_and_hcl_multi_project_tenants" {
 
 # 1b. Same tenant slug (acme) coexists across dev (YAML) and prod (HCL).
 run "plan_same_tenant_slug_across_dev_and_prod" {
-  command = plan
+  command   = plan
+  state_key = "plan_same_tenant_slug_across_dev_and_prod"
 
   variables {
     tenants = {
@@ -332,7 +338,8 @@ run "plan_same_tenant_slug_across_dev_and_prod" {
 # 1c. Composite CMEK companion APIs and Shared VPC service-agent backing APIs
 #     auto-populate into services so modules/project never hits Invalid index.
 run "plan_composite_cmek_and_svpc_agent_backing_apis" {
-  command = plan
+  command   = plan
+  state_key = "plan_composite_cmek_and_svpc_agent_backing_apis"
 
   variables {
     tenants = {
@@ -378,7 +385,8 @@ run "plan_composite_cmek_and_svpc_agent_backing_apis" {
 
 # 2. billing_linkage_mode = external_gate with billing_account = null plans.
 run "plan_external_gate_billing_mode" {
-  command = plan
+  command   = plan
+  state_key = "plan_external_gate_billing_mode"
 
   variables {
     billing_account      = null
@@ -396,7 +404,8 @@ run "plan_external_gate_billing_mode" {
 # 3a. lifecycle_state = archived (force_destroy = false) switches
 #     deletion_policy to ABANDON and removes project liens.
 run "plan_archived_tenant_abandons_and_removes_lien" {
-  command = plan
+  command   = plan
+  state_key = "plan_archived_tenant_abandons_and_removes_lien"
 
   variables {
     tenants = {
@@ -446,7 +455,8 @@ run "plan_archived_tenant_abandons_and_removes_lien" {
 #     projects to DELETE and sets force_destroy on archived state buckets
 #     only, while active tenants keep PREVENT and non-destroyable buckets.
 run "plan_archived_tenant_with_force_destroy_deletes" {
-  command = plan
+  command   = plan
+  state_key = "plan_archived_tenant_with_force_destroy_deletes"
 
   variables {
     force_destroy = true
@@ -510,7 +520,8 @@ run "plan_archived_tenant_with_force_destroy_deletes" {
 
 # 4a. Reject roles/owner in tenant project IAM at plan time.
 run "reject_owner_role_in_tenant_iam" {
-  command = plan
+  command   = plan
+  state_key = "reject_owner_role_in_tenant_iam"
 
   variables {
     tenants = {
@@ -535,7 +546,8 @@ run "reject_owner_role_in_tenant_iam" {
 
 # 4b. Reject roles/editor in tenant folder IAM at plan time.
 run "reject_editor_role_in_tenant_folder_iam" {
-  command = plan
+  command   = plan
+  state_key = "reject_editor_role_in_tenant_folder_iam"
 
   variables {
     tenants = {
@@ -559,7 +571,8 @@ run "reject_editor_role_in_tenant_folder_iam" {
 
 # 4c. Reject roles/resourcemanager.organizationAdmin in tenant IAM.
 run "reject_org_admin_role_in_tenant_iam" {
-  command = plan
+  command   = plan
+  state_key = "reject_org_admin_role_in_tenant_iam"
 
   variables {
     tenants = {
@@ -586,7 +599,8 @@ run "reject_org_admin_role_in_tenant_iam" {
 
 # 4d. Reject expanded privilege-escalation denylist roles at plan time.
 run "reject_expanded_denylist_roles" {
-  command = plan
+  command   = plan
+  state_key = "reject_expanded_denylist_roles"
 
   variables {
     tenants = {
@@ -614,7 +628,8 @@ run "reject_expanded_denylist_roles" {
 
 # 4e. Reject non-allowlisted role in shared_vpc_service_agent_iam at plan time.
 run "reject_non_allowlisted_role_in_shared_vpc_service_agent_iam" {
-  command = plan
+  command   = plan
+  state_key = "reject_non_allowlisted_role_in_shared_vpc_service_agent_iam"
 
   variables {
     tenants = {
@@ -640,7 +655,8 @@ run "reject_non_allowlisted_role_in_shared_vpc_service_agent_iam" {
 
 # 4f. Reject raw principal in shared_vpc_service_agent_iam at plan time.
 run "reject_raw_principal_in_shared_vpc_service_agent_iam" {
-  command = plan
+  command   = plan
+  state_key = "reject_raw_principal_in_shared_vpc_service_agent_iam"
 
   variables {
     tenants = {
@@ -668,7 +684,8 @@ run "reject_raw_principal_in_shared_vpc_service_agent_iam" {
 
 # 4g. Reject malformed shared_vpc_service_grants entry at plan time.
 run "reject_invalid_shared_vpc_service_grants" {
-  command = plan
+  command   = plan
+  state_key = "reject_invalid_shared_vpc_service_grants"
 
   variables {
     tenants = {
@@ -691,7 +708,8 @@ run "reject_invalid_shared_vpc_service_grants" {
 
 # 4h. Reject invalid lifecycle_state at plan time.
 run "reject_invalid_lifecycle_state" {
-  command = plan
+  command   = plan
+  state_key = "reject_invalid_lifecycle_state"
 
   variables {
     tenants = {
@@ -712,7 +730,8 @@ run "reject_invalid_lifecycle_state" {
 
 # 4i. Reject billing_linkage_mode = managed when billing_account is null.
 run "reject_managed_billing_with_null_account" {
-  command = plan
+  command   = plan
+  state_key = "reject_managed_billing_with_null_account"
 
   variables {
     billing_account      = null
@@ -726,7 +745,8 @@ run "reject_managed_billing_with_null_account" {
 
 # 4j. Reject unknown environment key not in environment_folders.
 run "reject_unknown_environment_key" {
-  command = plan
+  command   = plan
+  state_key = "reject_unknown_environment_key"
 
   variables {
     tenants = {
@@ -747,7 +767,8 @@ run "reject_unknown_environment_key" {
 
 # 4k. Reject duplicate computed project IDs across tenants/projects.
 run "reject_duplicate_computed_project_ids" {
-  command = plan
+  command   = plan
+  state_key = "reject_duplicate_computed_project_ids"
 
   variables {
     tenants = {
@@ -770,7 +791,8 @@ run "reject_duplicate_computed_project_ids" {
 
 # 4l. Reject computed project ID with trailing hyphen.
 run "reject_project_id_with_trailing_hyphen" {
-  command = plan
+  command   = plan
+  state_key = "reject_project_id_with_trailing_hyphen"
 
   variables {
     tenants = {
@@ -793,7 +815,8 @@ run "reject_project_id_with_trailing_hyphen" {
 
 # 4m. Reject tenant automation when neither tenant nor stage sets project_id.
 run "reject_automation_without_project_id" {
-  command = plan
+  command   = plan
+  state_key = "reject_automation_without_project_id"
 
   variables {
     automation = {
@@ -821,7 +844,8 @@ run "reject_automation_without_project_id" {
 
 # 4n. Reject invalid vpc_sc_perimeter format at plan time.
 run "reject_invalid_vpc_sc_perimeter_name" {
-  command = plan
+  command   = plan
+  state_key = "reject_invalid_vpc_sc_perimeter_name"
 
   variables {
     tenants = {
@@ -846,7 +870,8 @@ run "reject_invalid_vpc_sc_perimeter_name" {
 
 # 4o. Reject unknown $service_agents alias before modules/project fallback.
 run "reject_unknown_service_agent_alias" {
-  command = plan
+  command   = plan
+  state_key = "reject_unknown_service_agent_alias"
 
   variables {
     tenants = {
@@ -872,7 +897,8 @@ run "reject_unknown_service_agent_alias" {
 # 5a. Curated Stage 1 GCS manifest read resolves environment folders without
 #     accessing core Terraform state buckets.
 run "plan_curated_gcs_stage_outputs_read" {
-  command = plan
+  command   = plan
+  state_key = "plan_curated_gcs_stage_outputs_read"
 
   override_data {
     target = data.google_storage_bucket_object_content.resman_outputs[0]
@@ -898,7 +924,8 @@ run "plan_curated_gcs_stage_outputs_read" {
 # 5b. Stage 1 1-resman.auto.tfvars.json folder_ids.envs auto-wires environment
 #     folders, with explicit environment_folders taking precedence.
 run "plan_stage_1_folder_ids_envs_auto_wiring" {
-  command = plan
+  command   = plan
+  state_key = "plan_stage_1_folder_ids_envs_auto_wiring"
 
   variables {
     environment_folders = {
@@ -936,7 +963,8 @@ run "plan_stage_1_folder_ids_envs_auto_wiring" {
 
 # 6a. Reject project-scoped service account token minting.
 run "reject_project_scoped_token_creator" {
-  command = plan
+  command   = plan
+  state_key = "reject_project_scoped_token_creator"
 
   variables {
     tenants = {
@@ -963,7 +991,8 @@ run "reject_project_scoped_token_creator" {
 
 # 6b. Normalized comparisons reject case variants of denylisted roles.
 run "reject_case_variant_denylisted_role" {
-  command = plan
+  command   = plan
+  state_key = "reject_case_variant_denylisted_role"
 
   variables {
     tenants = {
@@ -991,7 +1020,8 @@ run "reject_case_variant_denylisted_role" {
 
 # 6c. Reject roles/iam.serviceAccountAdmin granted through iam_self_roles.
 run "reject_service_account_admin_in_iam_self_roles" {
-  command = plan
+  command   = plan
+  state_key = "reject_service_account_admin_in_iam_self_roles"
 
   variables {
     tenants = {
@@ -1018,7 +1048,8 @@ run "reject_service_account_admin_in_iam_self_roles" {
 
 # 6d. Reject roles/compute.networkAdmin on the tenant folder.
 run "reject_network_admin_in_tenant_folder_iam" {
-  command = plan
+  command   = plan
+  state_key = "reject_network_admin_in_tenant_folder_iam"
 
   variables {
     tenants = {
@@ -1042,7 +1073,8 @@ run "reject_network_admin_in_tenant_folder_iam" {
 
 # 6e. Service-account-scoped actAs and Workload Identity grants plan.
 run "plan_sa_scoped_actas_and_wif_allowed" {
-  command = plan
+  command   = plan
+  state_key = "plan_sa_scoped_actas_and_wif_allowed"
 
   variables {
     tenants = {
@@ -1086,7 +1118,8 @@ run "plan_sa_scoped_actas_and_wif_allowed" {
 
 # 6f. Reject non-actAs denylisted roles on a service account resource.
 run "reject_sa_scoped_service_account_admin" {
-  command = plan
+  command   = plan
+  state_key = "reject_sa_scoped_service_account_admin"
 
   variables {
     tenants = {
@@ -1117,7 +1150,8 @@ run "reject_sa_scoped_service_account_admin" {
 
 # 6g. Reject service agent roles in authoritative project IAM.
 run "reject_service_agent_role_in_authoritative_iam" {
-  command = plan
+  command   = plan
+  state_key = "reject_service_agent_role_in_authoritative_iam"
 
   variables {
     tenants = {
@@ -1144,7 +1178,8 @@ run "reject_service_agent_role_in_authoritative_iam" {
 
 # 6h. Reject service agent roles in additive project IAM.
 run "reject_service_agent_role_in_additive_iam" {
-  command = plan
+  command   = plan
+  state_key = "reject_service_agent_role_in_additive_iam"
 
   variables {
     tenants = {
@@ -1172,7 +1207,8 @@ run "reject_service_agent_role_in_additive_iam" {
 
 # 6i. allowed_privileged_roles deliberately exempts listed roles.
 run "plan_allowed_privileged_roles_escape_hatch" {
-  command = plan
+  command   = plan
+  state_key = "plan_allowed_privileged_roles_escape_hatch"
 
   variables {
     allowed_privileged_roles = [
@@ -1211,7 +1247,8 @@ run "plan_allowed_privileged_roles_escape_hatch" {
 
 # 6j. allowed_privileged_roles accepts only denylisted or agent roles.
 run "reject_non_denylisted_allowed_privileged_role" {
-  command = plan
+  command   = plan
+  state_key = "reject_non_denylisted_allowed_privileged_role"
 
   variables {
     allowed_privileged_roles = ["roles/viewer"]
@@ -1224,7 +1261,8 @@ run "reject_non_denylisted_allowed_privileged_role" {
 
 # 6k. Reject custom role IDs that are not in allowed_custom_roles.
 run "reject_unallowlisted_custom_role" {
-  command = plan
+  command   = plan
+  state_key = "reject_unallowlisted_custom_role"
 
   variables {
     tenants = {
@@ -1252,7 +1290,8 @@ run "reject_unallowlisted_custom_role" {
 # 6l. Allowlisted custom role IDs and Stage 0 $custom_roles references plan
 #     and resolve through the forwarded custom_roles context.
 run "plan_allowlisted_custom_roles_and_stage_0_refs" {
-  command = plan
+  command   = plan
+  state_key = "plan_allowlisted_custom_roles_and_stage_0_refs"
 
   variables {
     allowed_custom_roles = [
@@ -1304,7 +1343,8 @@ run "plan_allowlisted_custom_roles_and_stage_0_refs" {
 # 6m. Stage 0 references still need allowlisting, so administrative Stage 0
 #     roles such as organization_iam_admin cannot be granted by tenants.
 run "reject_unallowlisted_stage_0_custom_role_ref" {
-  command = plan
+  command   = plan
+  state_key = "reject_unallowlisted_stage_0_custom_role_ref"
 
   variables {
     custom_roles = {
@@ -1335,7 +1375,8 @@ run "reject_unallowlisted_stage_0_custom_role_ref" {
 
 # 6n. Reject allowlisted $custom_roles references that do not resolve.
 run "reject_unresolvable_custom_role_ref" {
-  command = plan
+  command   = plan
+  state_key = "reject_unresolvable_custom_role_ref"
 
   variables {
     allowed_custom_roles = ["$custom_roles:missing"]
@@ -1361,7 +1402,8 @@ run "reject_unresolvable_custom_role_ref" {
 
 # 6o. Stage 0 exports custom_roles = null when it skips custom roles.
 run "plan_null_stage_0_custom_roles_defaults_to_empty" {
-  command = plan
+  command   = plan
+  state_key = "plan_null_stage_0_custom_roles_defaults_to_empty"
 
   variables {
     custom_roles = null
@@ -1375,7 +1417,8 @@ run "plan_null_stage_0_custom_roles_defaults_to_empty" {
 
 # 7a. Reject a dev tenant asserting the prod Shared VPC host project.
 run "reject_host_project_override_mismatch" {
-  command = plan
+  command   = plan
+  state_key = "reject_host_project_override_mismatch"
 
   variables {
     tenants = {
@@ -1400,7 +1443,8 @@ run "reject_host_project_override_mismatch" {
 
 # 7b. The same host project override in YAML fails tenant_validation.
 run "reject_host_project_override_mismatch_yaml" {
-  command = plan
+  command   = plan
+  state_key = "reject_host_project_override_mismatch_yaml"
 
   variables {
     factories_config = {
@@ -1415,7 +1459,8 @@ run "reject_host_project_override_mismatch_yaml" {
 
 # 7c. Reject network users without subnets (host-project-wide access).
 run "reject_network_users_without_subnets" {
-  command = plan
+  command   = plan
+  state_key = "reject_network_users_without_subnets"
 
   variables {
     tenants = {
@@ -1439,7 +1484,8 @@ run "reject_network_users_without_subnets" {
 
 # 7d. The same network users manifest in YAML fails tenant_validation.
 run "reject_network_users_without_subnets_yaml" {
-  command = plan
+  command   = plan
+  state_key = "reject_network_users_without_subnets_yaml"
 
   variables {
     factories_config = {
@@ -1454,7 +1500,8 @@ run "reject_network_users_without_subnets_yaml" {
 
 # 7e. shared_vpc_subnet_allowlist permits allocated subnets.
 run "plan_subnet_allowlist_permits_allocated_subnets" {
-  command = plan
+  command   = plan
+  state_key = "plan_subnet_allowlist_permits_allocated_subnets"
 
   variables {
     shared_vpc_subnet_allowlist = {
@@ -1476,7 +1523,8 @@ run "plan_subnet_allowlist_permits_allocated_subnets" {
 
 # 7f. An HCL tenant cannot attach another tenant's subnet.
 run "reject_subnet_outside_allowlist" {
-  command = plan
+  command   = plan
+  state_key = "reject_subnet_outside_allowlist"
 
   variables {
     shared_vpc_subnet_allowlist = {
@@ -1507,7 +1555,8 @@ run "reject_subnet_outside_allowlist" {
 
 # 7g. YAML tenants outside their allowlist fail tenant_validation.
 run "reject_yaml_subnet_outside_allowlist" {
-  command = plan
+  command   = plan
+  state_key = "reject_yaml_subnet_outside_allowlist"
 
   variables {
     shared_vpc_subnet_allowlist = {
@@ -1523,7 +1572,8 @@ run "reject_yaml_subnet_outside_allowlist" {
 # 7h. Stage 2 host_project_ids backfills environments, explicit
 #     shared_vpc_host_projects entries win, and the hub is never used.
 run "plan_stage_2_host_project_ids_fallback" {
-  command = plan
+  command   = plan
+  state_key = "plan_stage_2_host_project_ids_fallback"
 
   variables {
     host_project_ids = {
@@ -1564,7 +1614,8 @@ run "plan_stage_2_host_project_ids_fallback" {
 
 # 8a. Reject privileged Shared VPC presets without an explicit opt-in.
 run "reject_privileged_shared_vpc_service_grant" {
-  command = plan
+  command   = plan
+  state_key = "reject_privileged_shared_vpc_service_grant"
 
   variables {
     tenants = {
@@ -1589,7 +1640,8 @@ run "reject_privileged_shared_vpc_service_grant" {
 
 # 8b. privileged_shared_vpc_service_grants opts a preset in.
 run "plan_privileged_shared_vpc_service_grant_opt_in" {
-  command = plan
+  command   = plan
+  state_key = "plan_privileged_shared_vpc_service_grant_opt_in"
 
   variables {
     privileged_shared_vpc_service_grants = ["container.googleapis.com"]
@@ -1620,7 +1672,8 @@ run "plan_privileged_shared_vpc_service_grant_opt_in" {
 
 # 8c. Reject grants that do not name a sharedvpc-agent-iam.yaml preset.
 run "reject_unknown_shared_vpc_service_grant_preset" {
-  command = plan
+  command   = plan
+  state_key = "reject_unknown_shared_vpc_service_grant_preset"
 
   variables {
     tenants = {
@@ -1645,7 +1698,8 @@ run "reject_unknown_shared_vpc_service_grant_preset" {
 
 # 8d. Template-inherited shared_vpc_service_grants attach the project.
 run "plan_template_inherited_shared_vpc_grants" {
-  command = plan
+  command   = plan
+  state_key = "plan_template_inherited_shared_vpc_grants"
 
   variables {
     factories_config = {
@@ -1689,7 +1743,8 @@ run "plan_template_inherited_shared_vpc_grants" {
 
 # 8e. Privileged presets inherited from a template still need opt-in.
 run "reject_template_inherited_privileged_grant" {
-  command = plan
+  command   = plan
+  state_key = "reject_template_inherited_privileged_grant"
 
   variables {
     factories_config = {
@@ -1718,7 +1773,8 @@ run "reject_template_inherited_privileged_grant" {
 # 8f. The same template plans once the operator opts the preset in, which
 #     ties the 8e failure to the privileged preset check.
 run "plan_template_inherited_privileged_grant_opt_in" {
-  command = plan
+  command   = plan
+  state_key = "plan_template_inherited_privileged_grant_opt_in"
 
   variables {
     factories_config = {
@@ -1751,7 +1807,8 @@ run "plan_template_inherited_privileged_grant_opt_in" {
 
 # 8g. Reject template keys outside the documented merge scope.
 run "reject_unknown_template_key" {
-  command = plan
+  command   = plan
+  state_key = "reject_unknown_template_key"
 
   variables {
     factories_config = {
@@ -1778,7 +1835,8 @@ run "reject_unknown_template_key" {
 
 # 9a. An empty or comment-only manifest fails instead of dropping a tenant.
 run "reject_empty_yaml_manifest" {
-  command = plan
+  command   = plan
+  state_key = "reject_empty_yaml_manifest"
 
   variables {
     factories_config = {
@@ -1793,7 +1851,8 @@ run "reject_empty_yaml_manifest" {
 
 # 9b. A non-mapping manifest fails instead of dropping a tenant.
 run "reject_non_mapping_yaml_manifest" {
-  command = plan
+  command   = plan
+  state_key = "reject_non_mapping_yaml_manifest"
 
   variables {
     factories_config = {
@@ -1808,7 +1867,8 @@ run "reject_non_mapping_yaml_manifest" {
 
 # 9c. YAML manifests hit the same denylist through tenant_validation.
 run "reject_yaml_project_scoped_forbidden_role" {
-  command = plan
+  command   = plan
+  state_key = "reject_yaml_project_scoped_forbidden_role"
 
   variables {
     factories_config = {
@@ -1823,7 +1883,8 @@ run "reject_yaml_project_scoped_forbidden_role" {
 
 # 10a. A non-Stage 0 automation project needs its own bucket KMS key.
 run "reject_custom_automation_project_without_bucket_kms_key" {
-  command = plan
+  command   = plan
+  state_key = "reject_custom_automation_project_without_bucket_kms_key"
 
   variables {
     tenants = {
@@ -1851,7 +1912,8 @@ run "reject_custom_automation_project_without_bucket_kms_key" {
 # 10b. A tenant-scoped bucket key plans for a custom automation project,
 #      and full crypto key IDs are accepted in kms_services.
 run "plan_custom_automation_project_with_tenant_key" {
-  command = plan
+  command   = plan
+  state_key = "plan_custom_automation_project_with_tenant_key"
 
   variables {
     tenants = {
@@ -1891,7 +1953,8 @@ run "plan_custom_automation_project_with_tenant_key" {
 
 # 10c. Reject kms_services keys that are not service API names.
 run "reject_kms_services_key_without_api_suffix" {
-  command = plan
+  command   = plan
+  state_key = "reject_kms_services_key_without_api_suffix"
 
   variables {
     tenants = {
@@ -1916,7 +1979,8 @@ run "reject_kms_services_key_without_api_suffix" {
 
 # 10d. Reject kms_services references to unknown kms_keys aliases.
 run "reject_unknown_kms_alias" {
-  command = plan
+  command   = plan
+  state_key = "reject_unknown_kms_alias"
 
   variables {
     tenants = {
@@ -1941,7 +2005,8 @@ run "reject_unknown_kms_alias" {
 
 # 10e. Reject automation bucket keys that are unknown aliases.
 run "reject_unknown_bucket_kms_alias" {
-  command = plan
+  command   = plan
+  state_key = "reject_unknown_bucket_kms_alias"
 
   variables {
     tenants = {
@@ -1965,7 +2030,8 @@ run "reject_unknown_bucket_kms_alias" {
 
 # 10f. kms_keys values must be full Cloud KMS crypto key IDs.
 run "reject_malformed_kms_keys_value" {
-  command = plan
+  command   = plan
+  state_key = "reject_malformed_kms_keys_value"
 
   variables {
     kms_keys = {
@@ -1981,7 +2047,8 @@ run "reject_malformed_kms_keys_value" {
 # 11a. Omitted storage_location derives bucket, project-factory, and tenant
 #      logging / SIEM Pub/Sub locations from var.regions.primary.
 run "plan_regions_primary_routes_default_storage_and_logging_locations" {
-  command = plan
+  command   = plan
+  state_key = "plan_regions_primary_routes_default_storage_and_logging_locations"
 
   override_data {
     target = data.google_logging_project_settings.tenant_logging["se-prod-audit-logs-0"]
@@ -2053,7 +2120,8 @@ run "plan_regions_primary_routes_default_storage_and_logging_locations" {
 
 # 11b. Explicit storage_location overrides regions.primary for all defaults.
 run "plan_explicit_storage_location_overrides_regions_primary" {
-  command = plan
+  command   = plan
+  state_key = "plan_explicit_storage_location_overrides_regions_primary"
 
   override_data {
     target = data.google_logging_project_settings.tenant_logging["se-prod-audit-logs-0"]
@@ -2123,7 +2191,8 @@ run "plan_explicit_storage_location_overrides_regions_primary" {
 
 # 11c. Tenant validation checks local.default_storage_location when regions.primary is invalid.
 run "reject_global_regions_primary_for_tenant_logging_fallback" {
-  command = plan
+  command   = plan
+  state_key = "reject_global_regions_primary_for_tenant_logging_fallback"
 
   variables {
     regions = {

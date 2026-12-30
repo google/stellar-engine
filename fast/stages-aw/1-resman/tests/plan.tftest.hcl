@@ -12,6 +12,10 @@
 # See the License for the specific language governing permissions and
 # limitations under the License.
 
+test {
+  parallel = true
+}
+
 mock_provider "google" {}
 mock_provider "google-beta" {}
 
@@ -100,7 +104,8 @@ variables {
 # The stage declares no google-beta resource in its root module, so the run
 # maps every provider explicitly to keep child modules on the mocks.
 run "plan_tenant_gcs_locations" {
-  command = plan
+  command   = plan
+  state_key = "plan_tenant_gcs_locations"
 
   providers = {
     google              = google
@@ -149,7 +154,8 @@ run "plan_tenant_gcs_locations" {
 }
 
 run "plan_envs_folders_without_admin" {
-  command = plan
+  command   = plan
+  state_key = "plan_envs_folders_without_admin"
 
   providers = {
     google              = google
@@ -172,7 +178,8 @@ run "plan_envs_folders_without_admin" {
 }
 
 run "ssm_cicd_rejected_in_il5" {
-  command = plan
+  command   = plan
+  state_key = "ssm_cicd_rejected_in_il5"
 
   providers = {
     google              = google
@@ -196,7 +203,8 @@ run "ssm_cicd_rejected_in_il5" {
 }
 
 run "ssm_team_cicd_rejected_in_il4" {
-  command = plan
+  command   = plan
+  state_key = "ssm_team_cicd_rejected_in_il4"
 
   providers = {
     google              = google
@@ -233,7 +241,8 @@ run "ssm_team_cicd_rejected_in_il4" {
 }
 
 run "ssm_cicd_in_fedramp_high" {
-  command = plan
+  command   = plan
+  state_key = "ssm_cicd_in_fedramp_high"
 
   providers = {
     google              = google
@@ -314,7 +323,8 @@ run "ssm_cicd_in_fedramp_high" {
 }
 
 run "ssm_team_triggers_and_workflow" {
-  command = plan
+  command   = plan
+  state_key = "ssm_team_triggers_and_workflow"
 
   providers = {
     google              = google

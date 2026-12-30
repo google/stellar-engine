@@ -12,6 +12,10 @@
 # See the License for the specific language governing permissions and
 # limitations under the License.
 
+test {
+  parallel = true
+}
+
 mock_provider "google" {
   mock_resource "google_assured_workloads_workload" {
     defaults = {
@@ -59,7 +63,8 @@ variables {
 }
 
 run "folder_mode_defaults_skip_custom_constraints_and_policies" {
-  command = plan
+  command   = plan
+  state_key = "folder_mode_defaults_skip_custom_constraints_and_policies"
 
   providers = {
     google      = google
@@ -111,7 +116,8 @@ run "folder_mode_defaults_skip_custom_constraints_and_policies" {
 }
 
 run "org_custom_constraints_decoupled_from_org_policy_enforcement" {
-  command = plan
+  command   = plan
+  state_key = "org_custom_constraints_decoupled_from_org_policy_enforcement"
 
   providers = {
     google      = google
@@ -179,7 +185,8 @@ run "org_custom_constraints_decoupled_from_org_policy_enforcement" {
 }
 
 run "enclave_can_enforce_preexisting_org_custom_constraints_on_folder" {
-  command = plan
+  command   = plan
+  state_key = "enclave_can_enforce_preexisting_org_custom_constraints_on_folder"
 
   providers = {
     google      = google
@@ -230,7 +237,8 @@ run "enclave_can_enforce_preexisting_org_custom_constraints_on_folder" {
 }
 
 run "org_policies_enabled_can_skip_custom_constraint_creation" {
-  command = plan
+  command   = plan
+  state_key = "org_policies_enabled_can_skip_custom_constraint_creation"
 
   providers = {
     google      = google

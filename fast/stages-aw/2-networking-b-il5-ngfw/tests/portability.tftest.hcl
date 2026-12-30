@@ -12,6 +12,10 @@
 # See the License for the specific language governing permissions and
 # limitations under the License.
 
+test {
+  parallel = true
+}
+
 mock_provider "google" {}
 
 mock_provider "google" {
@@ -132,7 +136,8 @@ variables {
 }
 
 run "greenfield_unknown_zones_and_envs_portability_and_outputs" {
-  command = plan
+  command   = plan
+  state_key = "greenfield_unknown_zones_and_envs_portability_and_outputs"
 
   override_resource {
     target          = module.vdss-host-project.google_project.project[0]
@@ -262,7 +267,8 @@ run "greenfield_unknown_zones_and_envs_portability_and_outputs" {
 }
 
 run "vmseries_custom_family_and_bastion_zone_prefers_c_when_present" {
-  command = plan
+  command   = plan
+  state_key = "vmseries_custom_family_and_bastion_zone_prefers_c_when_present"
 
   override_module {
     target = module.vdss-host-project
@@ -331,7 +337,8 @@ run "vmseries_custom_family_and_bastion_zone_prefers_c_when_present" {
 }
 
 run "bastion_zone_falls_back_to_first_available_zone_without_c" {
-  command = plan
+  command   = plan
+  state_key = "bastion_zone_falls_back_to_first_available_zone_without_c"
 
   override_module {
     target = module.vdss-host-project
@@ -419,7 +426,8 @@ run "bastion_zone_falls_back_to_first_available_zone_without_c" {
 }
 
 run "vmseries_explicit_image_upgrade" {
-  command = plan
+  command   = plan
+  state_key = "vmseries_explicit_image_upgrade"
 
   providers = {
     google              = google
@@ -448,7 +456,8 @@ run "vmseries_explicit_image_upgrade" {
 }
 
 run "vmseries_name_only_lookup" {
-  command = plan
+  command   = plan
+  state_key = "vmseries_name_only_lookup"
 
   providers = {
     google              = google
@@ -477,7 +486,8 @@ run "vmseries_name_only_lookup" {
 }
 
 run "rejects_both_vmseries_image_and_name_null" {
-  command = plan
+  command   = plan
+  state_key = "rejects_both_vmseries_image_and_name_null"
 
   providers = {
     google              = google
@@ -503,7 +513,8 @@ run "rejects_both_vmseries_image_and_name_null" {
 }
 
 run "rejects_invalid_vmseries_image" {
-  command = plan
+  command   = plan
+  state_key = "rejects_invalid_vmseries_image"
 
   providers = {
     google              = google
@@ -528,7 +539,8 @@ run "rejects_invalid_vmseries_image" {
 }
 
 run "rejects_invalid_vmseries_image_name" {
-  command = plan
+  command   = plan
+  state_key = "rejects_invalid_vmseries_image_name"
 
   providers = {
     google              = google
@@ -553,7 +565,8 @@ run "rejects_invalid_vmseries_image_name" {
 }
 
 run "rejects_missing_proxy_subnets_entry" {
-  command = plan
+  command   = plan
+  state_key = "rejects_missing_proxy_subnets_entry"
 
   providers = {
     google              = google
@@ -582,7 +595,8 @@ run "rejects_missing_proxy_subnets_entry" {
 }
 
 run "rejects_empty_proxy_subnets_entry" {
-  command = plan
+  command   = plan
+  state_key = "rejects_empty_proxy_subnets_entry"
 
   providers = {
     google              = google

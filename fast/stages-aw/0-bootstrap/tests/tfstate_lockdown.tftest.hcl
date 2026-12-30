@@ -12,6 +12,10 @@
 # See the License for the specific language governing permissions and
 # limitations under the License.
 
+test {
+  parallel = true
+}
+
 mock_provider "google" {}
 
 mock_provider "google-beta" {}
@@ -45,7 +49,8 @@ variables {
 }
 
 run "steady_state_locks_down_buckets_and_stage0_sa_cel" {
-  command = plan
+  command   = plan
+  state_key = "steady_state_locks_down_buckets_and_stage0_sa_cel"
 
   providers = {
     google      = google
@@ -113,7 +118,8 @@ run "steady_state_locks_down_buckets_and_stage0_sa_cel" {
 }
 
 run "initial_bootstrap_user_keeps_temporary_bucket_access" {
-  command = plan
+  command   = plan
+  state_key = "initial_bootstrap_user_keeps_temporary_bucket_access"
 
   providers = {
     google      = google
@@ -142,7 +148,8 @@ run "initial_bootstrap_user_keeps_temporary_bucket_access" {
 }
 
 run "cicd_repositories_excluded_within_cel_operator_limit" {
-  command = plan
+  command   = plan
+  state_key = "cicd_repositories_excluded_within_cel_operator_limit"
 
   providers = {
     google      = google

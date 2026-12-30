@@ -12,6 +12,10 @@
 # See the License for the specific language governing permissions and
 # limitations under the License.
 
+test {
+  parallel = true
+}
+
 mock_provider "google" {
   mock_resource "google_assured_workloads_workload" {
     defaults = {
@@ -59,7 +63,8 @@ variables {
 }
 
 run "plan_default_disabled" {
-  command = plan
+  command   = plan
+  state_key = "plan_default_disabled"
 
   providers = {
     google      = google
@@ -95,7 +100,8 @@ run "plan_default_disabled" {
 }
 
 run "plan_opt_in_enabled" {
-  command = plan
+  command   = plan
+  state_key = "plan_opt_in_enabled"
 
   providers = {
     google      = google
@@ -223,7 +229,8 @@ run "plan_opt_in_enabled" {
 }
 
 run "plan_opt_in_respects_deploy_org_resources_false" {
-  command = plan
+  command   = plan
+  state_key = "plan_opt_in_respects_deploy_org_resources_false"
 
   providers = {
     google      = google
@@ -250,7 +257,8 @@ run "plan_opt_in_respects_deploy_org_resources_false" {
 }
 
 run "plan_opt_in_merges_with_caller_custom_roles" {
-  command = plan
+  command   = plan
+  state_key = "plan_opt_in_merges_with_caller_custom_roles"
 
   providers = {
     google      = google
@@ -276,7 +284,8 @@ run "plan_opt_in_merges_with_caller_custom_roles" {
 }
 
 run "plan_opt_in_rejects_custom_role_key_collision" {
-  command = plan
+  command   = plan
+  state_key = "plan_opt_in_rejects_custom_role_key_collision"
 
   providers = {
     google      = google
@@ -298,7 +307,8 @@ run "plan_opt_in_rejects_custom_role_key_collision" {
 }
 
 run "plan_opt_in_rejects_custom_role_id_collision" {
-  command = plan
+  command   = plan
+  state_key = "plan_opt_in_rejects_custom_role_id_collision"
 
   providers = {
     google      = google

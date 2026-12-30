@@ -12,6 +12,10 @@
 # See the License for the specific language governing permissions and
 # limitations under the License.
 
+test {
+  parallel = true
+}
+
 mock_provider "google" {
   mock_resource "google_assured_workloads_workload" {
     defaults = {
@@ -105,7 +109,8 @@ variables {
 }
 
 run "billing_dataset_defaults_to_stage0_cmek_and_grants_bq_sa" {
-  command = plan
+  command   = plan
+  state_key = "billing_dataset_defaults_to_stage0_cmek_and_grants_bq_sa"
 
   providers = {
     google      = google
@@ -160,7 +165,8 @@ run "billing_dataset_defaults_to_stage0_cmek_and_grants_bq_sa" {
 }
 
 run "billing_dataset_accepts_custom_regional_kms_key" {
-  command = plan
+  command   = plan
+  state_key = "billing_dataset_accepts_custom_regional_kms_key"
 
   providers = {
     google      = google
@@ -183,7 +189,8 @@ run "billing_dataset_accepts_custom_regional_kms_key" {
 }
 
 run "billing_cmek_resources_skipped_when_not_org_billing" {
-  command = plan
+  command   = plan
+  state_key = "billing_cmek_resources_skipped_when_not_org_billing"
 
   providers = {
     google      = google
@@ -209,7 +216,8 @@ run "billing_cmek_resources_skipped_when_not_org_billing" {
 }
 
 run "billing_kms_key_rejects_mismatched_region" {
-  command = plan
+  command   = plan
+  state_key = "billing_kms_key_rejects_mismatched_region"
 
   providers = {
     google      = google
@@ -224,7 +232,8 @@ run "billing_kms_key_rejects_mismatched_region" {
 }
 
 run "existing_custom_roles_passthrough_in_enclave_mode" {
-  command = plan
+  command   = plan
+  state_key = "existing_custom_roles_passthrough_in_enclave_mode"
 
   providers = {
     google      = google
@@ -287,7 +296,8 @@ run "existing_custom_roles_passthrough_in_enclave_mode" {
 }
 
 run "empty_existing_custom_roles_preserves_null_tfvars" {
-  command = plan
+  command   = plan
+  state_key = "empty_existing_custom_roles_preserves_null_tfvars"
 
   providers = {
     google      = google
@@ -307,7 +317,8 @@ run "empty_existing_custom_roles_preserves_null_tfvars" {
 }
 
 run "existing_custom_roles_rejects_invalid_role_id" {
-  command = plan
+  command   = plan
+  state_key = "existing_custom_roles_rejects_invalid_role_id"
 
   providers = {
     google      = google
@@ -327,7 +338,8 @@ run "existing_custom_roles_rejects_invalid_role_id" {
 }
 
 run "existing_custom_roles_rejected_when_creating_org_custom_roles" {
-  command = plan
+  command   = plan
+  state_key = "existing_custom_roles_rejected_when_creating_org_custom_roles"
 
   providers = {
     google      = google
@@ -347,7 +359,8 @@ run "existing_custom_roles_rejected_when_creating_org_custom_roles" {
 }
 
 run "assured_workloads_parent_and_location_normalization" {
-  command = plan
+  command   = plan
+  state_key = "assured_workloads_parent_and_location_normalization"
 
   providers = {
     google      = google
@@ -379,7 +392,8 @@ run "assured_workloads_parent_and_location_normalization" {
 }
 
 run "no_compliance_folder_uses_delegated_parent_when_set" {
-  command = plan
+  command   = plan
+  state_key = "no_compliance_folder_uses_delegated_parent_when_set"
 
   providers = {
     google      = google
@@ -404,7 +418,8 @@ run "no_compliance_folder_uses_delegated_parent_when_set" {
 }
 
 run "no_compliance_folder_defaults_to_organization_root" {
-  command = plan
+  command   = plan
+  state_key = "no_compliance_folder_defaults_to_organization_root"
 
   providers = {
     google      = google
@@ -428,7 +443,8 @@ run "no_compliance_folder_defaults_to_organization_root" {
 }
 
 run "assured_workloads_rejects_invalid_provisioned_resources_parent" {
-  command = plan
+  command   = plan
+  state_key = "assured_workloads_rejects_invalid_provisioned_resources_parent"
 
   providers = {
     google      = google
@@ -447,7 +463,8 @@ run "assured_workloads_rejects_invalid_provisioned_resources_parent" {
 }
 
 run "tfvars_exports_monitoring_and_siem_contract_when_disabled_and_enabled" {
-  command = plan
+  command   = plan
+  state_key = "tfvars_exports_monitoring_and_siem_contract_when_disabled_and_enabled"
 
   providers = {
     google      = google
@@ -465,7 +482,8 @@ run "tfvars_exports_monitoring_and_siem_contract_when_disabled_and_enabled" {
 }
 
 run "tfvars_exports_monitoring_and_siem_topics_when_enabled" {
-  command = plan
+  command   = plan
+  state_key = "tfvars_exports_monitoring_and_siem_topics_when_enabled"
 
   providers = {
     google      = google

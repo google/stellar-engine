@@ -12,6 +12,10 @@
 # See the License for the specific language governing permissions and
 # limitations under the License.
 
+test {
+  parallel = true
+}
+
 mock_provider "google" {}
 
 mock_provider "google" {
@@ -108,7 +112,8 @@ variables {
 }
 
 run "ngfw_bootstrap_bucket_clears_legacy_convenience_roles" {
-  command = plan
+  command   = plan
+  state_key = "ngfw_bootstrap_bucket_clears_legacy_convenience_roles"
 
   providers = {
     google              = google
@@ -146,7 +151,8 @@ run "ngfw_bootstrap_bucket_clears_legacy_convenience_roles" {
 }
 
 run "ngfw_bootstrap_bucket_binds_networking_service_accounts" {
-  command = plan
+  command   = plan
+  state_key = "ngfw_bootstrap_bucket_binds_networking_service_accounts"
 
   providers = {
     google              = google

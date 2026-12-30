@@ -12,6 +12,10 @@
 # See the License for the specific language governing permissions and
 # limitations under the License.
 
+test {
+  parallel = true
+}
+
 mock_provider "google" {}
 
 mock_provider "google-beta" {}
@@ -45,7 +49,8 @@ variables {
 }
 
 run "merges_github_defaults_and_binds_branch_and_repo" {
-  command = plan
+  command   = plan
+  state_key = "merges_github_defaults_and_binds_branch_and_repo"
 
   providers = {
     google      = google
@@ -129,7 +134,8 @@ run "merges_github_defaults_and_binds_branch_and_repo" {
 }
 
 run "gitlab_custom_settings_and_fail_closed_null_branch" {
-  command = plan
+  command   = plan
+  state_key = "gitlab_custom_settings_and_fail_closed_null_branch"
 
   providers = {
     google      = google
@@ -206,7 +212,8 @@ run "gitlab_custom_settings_and_fail_closed_null_branch" {
 }
 
 run "standalone_custom_url_oidc_and_audiences_precedence" {
-  command = plan
+  command   = plan
+  state_key = "standalone_custom_url_oidc_and_audiences_precedence"
 
   providers = {
     google      = google
@@ -260,7 +267,8 @@ run "standalone_custom_url_oidc_and_audiences_precedence" {
 }
 
 run "rejects_custom_url_issuer_referenced_by_cicd_repositories" {
-  command = plan
+  command   = plan
+  state_key = "rejects_custom_url_issuer_referenced_by_cicd_repositories"
 
   providers = {
     google      = google
@@ -293,7 +301,8 @@ run "rejects_custom_url_issuer_referenced_by_cicd_repositories" {
 }
 
 run "rejects_builtin_provider_attribute_mapping_without_google_subject" {
-  command = plan
+  command   = plan
+  state_key = "rejects_builtin_provider_attribute_mapping_without_google_subject"
 
   providers = {
     google      = google
@@ -318,7 +327,8 @@ run "rejects_builtin_provider_attribute_mapping_without_google_subject" {
 }
 
 run "rejects_invalid_workforce_pool_session_duration" {
-  command = plan
+  command   = plan
+  state_key = "rejects_invalid_workforce_pool_session_duration"
 
   providers = {
     google      = google
@@ -338,7 +348,8 @@ run "rejects_invalid_workforce_pool_session_duration" {
 }
 
 run "wires_workforce_identity_pool_attributes_and_safe_defaults" {
-  command = plan
+  command   = plan
+  state_key = "wires_workforce_identity_pool_attributes_and_safe_defaults"
 
   providers = {
     google      = google
@@ -359,7 +370,8 @@ run "wires_workforce_identity_pool_attributes_and_safe_defaults" {
 }
 
 run "wires_custom_workforce_identity_pool_attributes" {
-  command = plan
+  command   = plan
+  state_key = "wires_custom_workforce_identity_pool_attributes"
 
   providers = {
     google      = google
@@ -400,7 +412,8 @@ run "wires_custom_workforce_identity_pool_attributes" {
 }
 
 run "rejects_custom_oidc_issuer_without_attribute_mapping" {
-  command = plan
+  command   = plan
+  state_key = "rejects_custom_oidc_issuer_without_attribute_mapping"
 
   providers = {
     google      = google
@@ -422,7 +435,8 @@ run "rejects_custom_oidc_issuer_without_attribute_mapping" {
 }
 
 run "rejects_workforce_pool_display_name_over_32_chars" {
-  command = plan
+  command   = plan
+  state_key = "rejects_workforce_pool_display_name_over_32_chars"
 
   providers = {
     google      = google

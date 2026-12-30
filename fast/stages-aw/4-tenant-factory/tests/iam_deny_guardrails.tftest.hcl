@@ -12,6 +12,10 @@
 # See the License for the specific language governing permissions and
 # limitations under the License.
 
+test {
+  parallel = true
+}
+
 mock_provider "google" {}
 mock_provider "google-beta" {}
 mock_provider "time" {}
@@ -49,7 +53,8 @@ variables {
 
 # 1. Default (enabled = false) creates zero IAM Deny policies and empty output.
 run "disabled_by_default_creates_zero_policies" {
-  command = plan
+  command   = plan
+  state_key = "disabled_by_default_creates_zero_policies"
 
   assert {
     condition = (
@@ -64,7 +69,8 @@ run "disabled_by_default_creates_zero_policies" {
 # 2. Enabled with defaults plans cleanly even when folder IDs are unknown on
 #    first create (no override_resource on folders).
 run "enabled_plans_cleanly_with_unknown_folder_ids" {
-  command = plan
+  command   = plan
+  state_key = "enabled_plans_cleanly_with_unknown_folder_ids"
 
   variables {
     iam_deny_guardrails = {
@@ -87,7 +93,8 @@ run "enabled_plans_cleanly_with_unknown_folder_ids" {
 # 3. Enabled with default baseline rules creates 1 consolidated policy per
 #    Stage 4 folder, isolates per-env exceptions, and excludes tenant rw/ro SAs.
 run "enabled_defaults_consolidate_single_policy_per_folder" {
-  command = plan
+  command   = plan
+  state_key = "enabled_defaults_consolidate_single_policy_per_folder"
 
   override_resource {
     target          = module.project-factory.module.folder-2["dev/acme"].google_folder.folder[0]
@@ -224,7 +231,8 @@ run "enabled_defaults_consolidate_single_policy_per_folder" {
 # 4. Enabling all 5 rules adds tag-scoped SA impersonation and the exact 44
 #    verified tenant_platform_boundary permissions with zero cloudbilling perms.
 run "enabled_all_five_rules_with_platform_boundary_and_sa_tag" {
-  command = plan
+  command   = plan
+  state_key = "enabled_all_five_rules_with_platform_boundary_and_sa_tag"
 
   override_resource {
     target          = module.project-factory.module.folder-2["dev/acme"].google_folder.folder[0]
@@ -388,7 +396,8 @@ run "enabled_all_five_rules_with_platform_boundary_and_sa_tag" {
 
 # 5. Deduplicates duplicate stage SA, operator, and ServiceAgent exception principals.
 run "deduplicates_duplicate_exception_and_service_agent_principals" {
-  command = plan
+  command   = plan
+  state_key = "deduplicates_duplicate_exception_and_service_agent_principals"
 
   override_resource {
     target          = module.project-factory.module.folder-2["dev/acme"].google_folder.folder[0]
@@ -444,7 +453,8 @@ run "deduplicates_duplicate_exception_and_service_agent_principals" {
 
 # 6. Standalone tenant_platform_boundary with exception_principals only (no stage_service_account).
 run "enabled_standalone_platform_boundary_with_exception_principals_only" {
-  command = plan
+  command   = plan
+  state_key = "enabled_standalone_platform_boundary_with_exception_principals_only"
 
   variables {
     iam_deny_guardrails = {
@@ -472,7 +482,8 @@ run "enabled_standalone_platform_boundary_with_exception_principals_only" {
 
 # 7. Validation rejects lockout when enabled without stage_service_account or exception_principals.
 run "rejects_enabled_without_exception_principals_or_stage_sa" {
-  command = plan
+  command   = plan
+  state_key = "rejects_enabled_without_exception_principals_or_stage_sa"
 
   variables {
     iam_deny_guardrails = {
@@ -487,7 +498,8 @@ run "rejects_enabled_without_exception_principals_or_stage_sa" {
 
 # 8. Validation rejects lockout when only whitespace-only values are passed.
 run "rejects_whitespace_only_stage_sa_and_exception_principal" {
-  command = plan
+  command   = plan
+  state_key = "rejects_whitespace_only_stage_sa_and_exception_principal"
 
   variables {
     iam_deny_guardrails = {
@@ -504,7 +516,8 @@ run "rejects_whitespace_only_stage_sa_and_exception_principal" {
 
 # 9. Validation rejects enabled = true with only env_exception_principals and no global/stage SA.
 run "rejects_enabled_with_env_exceptions_only_no_global_exception" {
-  command = plan
+  command   = plan
+  state_key = "rejects_enabled_with_env_exceptions_only_no_global_exception"
 
   variables {
     iam_deny_guardrails = {
@@ -522,7 +535,8 @@ run "rejects_enabled_with_env_exceptions_only_no_global_exception" {
 
 # 10. Validation rejects enabled = true when all 5 rule toggles are false.
 run "rejects_enabled_with_all_rules_false" {
-  command = plan
+  command   = plan
+  state_key = "rejects_enabled_with_all_rules_false"
 
   variables {
     iam_deny_guardrails = {
@@ -543,7 +557,8 @@ run "rejects_enabled_with_all_rules_false" {
 
 # 11. Validation rejects sa_impersonation_lockdown = true without sa_impersonation_tag.
 run "rejects_sa_impersonation_lockdown_without_tag" {
-  command = plan
+  command   = plan
+  state_key = "rejects_sa_impersonation_lockdown_without_tag"
 
   variables {
     iam_deny_guardrails = {
@@ -560,7 +575,8 @@ run "rejects_sa_impersonation_lockdown_without_tag" {
 
 # 12. Validation rejects malformed sa_impersonation_tag (prevents CEL injection).
 run "rejects_malformed_sa_impersonation_tag" {
-  command = plan
+  command   = plan
+  state_key = "rejects_malformed_sa_impersonation_tag"
 
   variables {
     iam_deny_guardrails = {
@@ -581,7 +597,8 @@ run "rejects_malformed_sa_impersonation_tag" {
 
 # 13. Validation rejects IAM v1 principal format in exception_principals.
 run "rejects_non_v2_exception_principal" {
-  command = plan
+  command   = plan
+  state_key = "rejects_non_v2_exception_principal"
 
   variables {
     iam_deny_guardrails = {
@@ -597,7 +614,8 @@ run "rejects_non_v2_exception_principal" {
 
 # 14. Validation rejects IAM v1 principal format in platform_boundary_exception_principals.
 run "rejects_non_v2_platform_boundary_exception_principal" {
-  command = plan
+  command   = plan
+  state_key = "rejects_non_v2_platform_boundary_exception_principal"
 
   variables {
     iam_deny_guardrails = {
@@ -617,7 +635,8 @@ run "rejects_non_v2_platform_boundary_exception_principal" {
 
 # 15. Validation rejects malformed stage_service_account email.
 run "rejects_invalid_stage_service_account" {
-  command = plan
+  command   = plan
+  state_key = "rejects_invalid_stage_service_account"
 
   variables {
     iam_deny_guardrails = {

@@ -119,5 +119,38 @@ RC6=0
 PATH="${SB5}/bin:${PATH}" STUB_LOG="${LOG5}" TF_TEST_JOBS=0 bash "${SB5}/tools/run_terraform_tests.sh" >/dev/null 2>&1 || RC6=$?
 assert_eq "rejects invalid TF_TEST_JOBS=0" "1" "${RC6}"
 
+# 6. Parent directory arguments expand canonical roots and skip symlinks.
+SB6="${TMP_ROOT}/sb6"
+make_sandbox "${SB6}"
+mkdir -p "${SB6}/blueprints/fedramp-high/standalone/tests"
+touch "${SB6}/blueprints/fedramp-high/standalone/tests/plan.tftest.hcl"
+LOG6="${TMP_ROOT}/log6.txt"
+: > "${LOG6}"
+OUT6="$(PATH="${SB6}/bin:${PATH}" STUB_LOG="${LOG6}" TF_TEST_JOBS=1 bash "${SB6}/tools/run_terraform_tests.sh" blueprints/fedramp-high blueprints/il5)"
+assert_eq "parent discovery checks 2 canonical dirs" "1" "$(printf '%s\n' "${OUT6}" | grep -c 'checked 2 directories, 0 failed.')"
+assert_eq "parent discovery runs test twice" "2" "$(grep -c " test$" "${LOG6}")"
+assert_eq "parent discovery skips symlink alias" "0" "$(grep -c "fedramp-high/sample" "${LOG6}" || true)"
+
+# 7. Orders directories by descending run block count with alphabetical tie-break.
+SB7="${TMP_ROOT}/sb7"
+make_sandbox "${SB7}"
+mkdir -p "${SB7}/fast/small/tests" "${SB7}/fast/large/tests" "${SB7}/fast/alpha-tie/tests"
+cat > "${SB7}/fast/large/tests/plan.tftest.hcl" <<'EOF'
+run "one" { command = plan }
+run "two" { command = plan }
+run "three" { command = plan }
+EOF
+cat > "${SB7}/fast/small/tests/plan.tftest.hcl" <<'EOF'
+run "one" { command = plan }
+EOF
+cat > "${SB7}/fast/alpha-tie/tests/plan.tftest.hcl" <<'EOF'
+run "one" { command = plan }
+EOF
+LOG7="${TMP_ROOT}/log7.txt"
+: > "${LOG7}"
+PATH="${SB7}/bin:${PATH}" STUB_LOG="${LOG7}" TF_TEST_JOBS=1 bash "${SB7}/tools/run_terraform_tests.sh" >/dev/null
+TEST_ORDER="$(grep " test$" "${LOG7}" | sed "s|${SB7}/||; s| test$||" | tr '\n' ',')"
+assert_eq "orders largest run count first" "fast/large,fast/alpha-tie,fast/small,blueprints/il5/sample," "${TEST_ORDER}"
+
 echo "Summary: ${PASS} passed, ${FAIL} failed."
 [ "${FAIL}" -eq 0 ]

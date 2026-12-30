@@ -346,6 +346,8 @@ terraform {
             {
                 "security-scan": "Security Scans",
                 "repo-lint": "Repository Lint",
+                "repo-unit-tests": "Repository Unit Tests",
+                "terraform-tests": "Terraform Tests (${{ matrix.shard }})",
                 "repo-tests": "Repository Tests",
                 "cli-tests": "CLI Tests",
                 "pqc-kem-envelope-client-tests": (
@@ -354,31 +356,52 @@ terraform {
             },
         )
 
-        repo_tests_steps = jobs["repo-tests"]["steps"]
-        repo_tests_uses = [step.get("uses", "") for step in repo_tests_steps]
-        repo_tests_runs = "\n".join(
-            step.get("run", "") for step in repo_tests_steps
-        )
+        unit_steps = jobs["repo-unit-tests"]["steps"]
+        unit_uses = [step.get("uses", "") for step in unit_steps]
+        unit_runs = "\n".join(step.get("run", "") for step in unit_steps)
         self.assertTrue(
-            any(
-                u.startswith("hashicorp/setup-terraform@")
-                for u in repo_tests_uses
+            any(u.startswith("hashicorp/setup-terraform@") for u in unit_uses),
+            (
+                "repo-unit-tests must install Terraform so "
+                "test_il5_ngfw_return_routes.py does not skip"
             ),
-            "repo-tests must install Terraform for mock tests",
         )
         self.assertTrue(
             any(
                 u.startswith("terraform-linters/setup-tflint@")
-                for u in repo_tests_uses
+                for u in unit_uses
             ),
-            "repo-tests must install TFLint so test_tflint.sh does not skip",
+            (
+                "repo-unit-tests must install TFLint so test_tflint.sh does "
+                "not skip"
+            ),
         )
-        self.assertIn("uv run --locked pytest", repo_tests_runs)
-        self.assertIn("tests/test_*.sh", repo_tests_runs)
-        self.assertIn("bash tools/run_terraform_tests.sh", repo_tests_runs)
-        self.assertNotIn("ruff ", repo_tests_runs)
-        self.assertNotIn("check_boilerplate.py", repo_tests_runs)
-        self.assertNotIn("tools/tflint.sh", repo_tests_runs)
+        self.assertIn("uv run --locked pytest", unit_runs)
+        self.assertIn("tests/test_*.sh", unit_runs)
+        self.assertNotIn("ruff ", unit_runs)
+        self.assertNotIn("check_boilerplate.py", unit_runs)
+        self.assertNotIn("tools/tflint.sh", unit_runs)
+
+        tf_job = jobs["terraform-tests"]
+        self.assertFalse(tf_job["strategy"]["fail-fast"])
+        tf_steps = tf_job["steps"]
+        tf_uses = [step.get("uses", "") for step in tf_steps]
+        tf_runs = "\n".join(step.get("run", "") for step in tf_steps)
+        self.assertTrue(
+            any(u.startswith("hashicorp/setup-terraform@") for u in tf_uses),
+            "terraform-tests must install Terraform for mock tests",
+        )
+        self.assertTrue(
+            any(u.startswith("actions/cache@") for u in tf_uses),
+            "terraform-tests must cache TF_PLUGIN_CACHE_DIR across shards",
+        )
+        self.assertIn("bash tools/run_terraform_tests.sh", tf_runs)
+
+        repo_tests_job = jobs["repo-tests"]
+        self.assertEqual(
+            set(repo_tests_job["needs"]),
+            {"repo-unit-tests", "terraform-tests"},
+        )
 
         cli_tests_runs = "\n".join(
             step.get("run", "") for step in jobs["cli-tests"]["steps"]
@@ -421,6 +444,8 @@ terraform {
                 {
                     "security-scan": "Security Scans",
                     "repo-lint": "Repository Lint",
+                    "repo-unit-tests": "Repository Unit Tests",
+                    "terraform-tests": "Terraform Tests (${{ matrix.shard }})",
                     "repo-tests": "Repository Tests",
                     "cli-tests": "CLI Tests",
                     "pqc-kem-envelope-client-tests": (
@@ -468,3 +493,61 @@ terraform {
                     },
                     job_names,
                 )
+
+    def test_ci_terraform_matrix_partitions_all_canonical_test_dirs(self):
+        """Static terraform-tests shards must cover every test root once."""
+        ci_workflow = yaml.safe_load(
+            (self.repo_root / ".github" / "workflows" / "ci.yml").read_text(
+                encoding="utf-8"
+            )
+        )
+        entries = ci_workflow["jobs"]["terraform-tests"]["strategy"]["matrix"][
+            "include"
+        ]
+        skip = {
+            ".git",
+            ".terraform",
+            ".venv",
+            "venv",
+            "node_modules",
+            "__pycache__",
+        }
+
+        def discover(base_rel):
+            found = set()
+            base = self.repo_root / base_rel
+            for root, dirs, files in os.walk(base, followlinks=False):
+                dirs[:] = [
+                    d
+                    for d in dirs
+                    if d not in skip and not (Path(root) / d).is_symlink()
+                ]
+                root_path = Path(root)
+                if root_path.name == "tests" and any(
+                    f.endswith(".tftest.hcl") for f in files
+                ):
+                    found.add(
+                        root_path.parent.relative_to(self.repo_root).as_posix()
+                    )
+            return found
+
+        expected = (
+            discover("blueprints") | discover("fast") | discover("modules")
+        )
+        seen = {}
+        duplicates = []
+        for entry in entries:
+            shard = entry["shard"]
+            for rel_path in entry["paths"].split():
+                self.assertTrue(
+                    (self.repo_root / rel_path).is_dir(),
+                    f"Shard {shard} references missing path {rel_path}",
+                )
+                for tf_dir in discover(rel_path):
+                    if tf_dir in seen:
+                        duplicates.append((tf_dir, seen[tf_dir], shard))
+                    else:
+                        seen[tf_dir] = shard
+
+        self.assertEqual(duplicates, [], f"Overlapping shards: {duplicates}")
+        self.assertEqual(set(seen.keys()), expected)

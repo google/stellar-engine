@@ -12,6 +12,10 @@
 # See the License for the specific language governing permissions and
 # limitations under the License.
 
+test {
+  parallel = true
+}
+
 mock_provider "google" {}
 
 mock_provider "google" {
@@ -104,7 +108,8 @@ variables {
 }
 
 run "defaults_preserve_peering_and_legacy_behavior" {
-  command = plan
+  command   = plan
+  state_key = "defaults_preserve_peering_and_legacy_behavior"
 
   providers = {
     google              = google
@@ -316,7 +321,8 @@ run "defaults_preserve_peering_and_legacy_behavior" {
 }
 
 run "ncc_transit_and_per_vpc_psc_plan_cleanly" {
-  command = plan
+  command   = plan
+  state_key = "ncc_transit_and_per_vpc_psc_plan_cleanly"
 
   override_resource {
     target          = module.ilb-nva-vdss["primary"].google_compute_forwarding_rule.default[""]
@@ -444,7 +450,8 @@ run "ncc_transit_and_per_vpc_psc_plan_cleanly" {
 }
 
 run "ngfw_hardening_stig_secret_and_dns_forwarding_plan_cleanly" {
-  command = plan
+  command   = plan
+  state_key = "ngfw_hardening_stig_secret_and_dns_forwarding_plan_cleanly"
 
   providers = {
     google              = google
@@ -612,7 +619,8 @@ run "ngfw_hardening_stig_secret_and_dns_forwarding_plan_cleanly" {
 }
 
 run "rejects_invalid_transit_mode" {
-  command = plan
+  command   = plan
+  state_key = "rejects_invalid_transit_mode"
 
   providers = {
     google              = google
@@ -636,7 +644,8 @@ run "rejects_invalid_transit_mode" {
 }
 
 run "rejects_wildcard_ncc_auto_accept" {
-  command = plan
+  command   = plan
+  state_key = "rejects_wildcard_ncc_auto_accept"
 
   providers = {
     google              = google
@@ -668,7 +677,8 @@ run "rejects_wildcard_ncc_auto_accept" {
 }
 
 run "rejects_mgmt_vpc_on_ncc_hub" {
-  command = plan
+  command   = plan
+  state_key = "rejects_mgmt_vpc_on_ncc_hub"
 
   providers = {
     google              = google
@@ -702,7 +712,8 @@ run "rejects_mgmt_vpc_on_ncc_hub" {
 }
 
 run "rejects_root_domain_dns_forwarding_zone" {
-  command = plan
+  command   = plan
+  state_key = "rejects_root_domain_dns_forwarding_zone"
 
   providers = {
     google              = google
@@ -733,7 +744,8 @@ run "rejects_root_domain_dns_forwarding_zone" {
 }
 
 run "rejects_short_stig_password_length" {
-  command = plan
+  command   = plan
+  state_key = "rejects_short_stig_password_length"
 
   providers = {
     google              = google
@@ -759,7 +771,8 @@ run "rejects_short_stig_password_length" {
 }
 
 run "rejects_colliding_psc_forwarding_rule_names" {
-  command = plan
+  command   = plan
+  state_key = "rejects_colliding_psc_forwarding_rule_names"
 
   providers = {
     google              = google
@@ -812,7 +825,8 @@ run "rejects_colliding_psc_forwarding_rule_names" {
 }
 
 run "defaults_keep_legacy_dns_policy_rules_without_psc" {
-  command = plan
+  command   = plan
+  state_key = "defaults_keep_legacy_dns_policy_rules_without_psc"
 
   providers = {
     google              = google
@@ -860,7 +874,8 @@ run "defaults_keep_legacy_dns_policy_rules_without_psc" {
 }
 
 run "psc_keeps_custom_dns_rules_and_factory_google_api_rules" {
-  command = plan
+  command   = plan
+  state_key = "psc_keeps_custom_dns_rules_and_factory_google_api_rules"
 
   providers = {
     google              = google
@@ -935,7 +950,8 @@ run "psc_keeps_custom_dns_rules_and_factory_google_api_rules" {
 }
 
 run "psc_rejects_legacy_google_api_dns_policy_rules" {
-  command = plan
+  command   = plan
+  state_key = "psc_rejects_legacy_google_api_dns_policy_rules"
 
   providers = {
     google              = google
@@ -968,7 +984,8 @@ run "psc_rejects_legacy_google_api_dns_policy_rules" {
 }
 
 run "psc_rejects_dns_policy_rule_dns_name_collision" {
-  command = plan
+  command   = plan
+  state_key = "psc_rejects_dns_policy_rule_dns_name_collision"
 
   providers = {
     google              = google
@@ -1001,7 +1018,8 @@ run "psc_rejects_dns_policy_rule_dns_name_collision" {
 }
 
 run "psc_rejects_dns_policy_rule_targeting_pga_name" {
-  command = plan
+  command   = plan
+  state_key = "psc_rejects_dns_policy_rule_targeting_pga_name"
 
   providers = {
     google              = google
@@ -1034,7 +1052,8 @@ run "psc_rejects_dns_policy_rule_targeting_pga_name" {
 }
 
 run "psc_rejects_dns_policy_rule_targeting_pga_vip" {
-  command = plan
+  command   = plan
+  state_key = "psc_rejects_dns_policy_rule_targeting_pga_vip"
 
   providers = {
     google              = google
@@ -1067,7 +1086,8 @@ run "psc_rejects_dns_policy_rule_targeting_pga_vip" {
 }
 
 run "psc_rejects_missing_dns_policy_rules_file" {
-  command = plan
+  command   = plan
+  state_key = "psc_rejects_missing_dns_policy_rules_file"
 
   providers = {
     google              = google
@@ -1097,7 +1117,8 @@ run "psc_rejects_missing_dns_policy_rules_file" {
 }
 
 run "rejects_http_ngfw_health_check" {
-  command = plan
+  command   = plan
+  state_key = "rejects_http_ngfw_health_check"
 
   providers = {
     google              = google
@@ -1124,7 +1145,8 @@ run "rejects_http_ngfw_health_check" {
 }
 
 run "ngfw_syslog_tls_ietf_with_ca_secret_and_machine_type" {
-  command = plan
+  command   = plan
+  state_key = "ngfw_syslog_tls_ietf_with_ca_secret_and_machine_type"
 
   override_data {
     target = data.google_secret_manager_regional_secret_version.ngfw_syslog_ca
@@ -1232,7 +1254,8 @@ run "ngfw_syslog_tls_ietf_with_ca_secret_and_machine_type" {
 }
 
 run "ngfw_syslog_bsd_fqdn_without_default_rule_forwarding" {
-  command = plan
+  command   = plan
+  state_key = "ngfw_syslog_bsd_fqdn_without_default_rule_forwarding"
 
   providers = {
     google              = google
@@ -1339,7 +1362,8 @@ run "ngfw_syslog_bsd_fqdn_without_default_rule_forwarding" {
 }
 
 run "ngfw_byol_license_writes_authcodes_and_version_marker" {
-  command = plan
+  command   = plan
+  state_key = "ngfw_byol_license_writes_authcodes_and_version_marker"
 
   override_data {
     target = data.google_secret_manager_regional_secret_version.ngfw_auth_code
@@ -1459,7 +1483,8 @@ run "ngfw_byol_license_writes_authcodes_and_version_marker" {
 }
 
 run "ngfw_byol_new_secret_version_changes_marker" {
-  command = plan
+  command   = plan
+  state_key = "ngfw_byol_new_secret_version_changes_marker"
 
   override_data {
     target = data.google_secret_manager_regional_secret_version.ngfw_auth_code
@@ -1498,7 +1523,8 @@ run "ngfw_byol_new_secret_version_changes_marker" {
 }
 
 run "rejects_udp_syslog_transport" {
-  command = plan
+  command   = plan
+  state_key = "rejects_udp_syslog_transport"
 
   providers = {
     google              = google
@@ -1525,7 +1551,8 @@ run "rejects_udp_syslog_transport" {
 }
 
 run "rejects_inline_pem_in_syslog_ca_secret" {
-  command = plan
+  command   = plan
+  state_key = "rejects_inline_pem_in_syslog_ca_secret"
 
   providers = {
     google              = google
@@ -1554,7 +1581,8 @@ run "rejects_inline_pem_in_syslog_ca_secret" {
 }
 
 run "rejects_xml_chars_in_syslog_server" {
-  command = plan
+  command   = plan
+  state_key = "rejects_xml_chars_in_syslog_server"
 
   providers = {
     google              = google
@@ -1580,7 +1608,8 @@ run "rejects_xml_chars_in_syslog_server" {
 }
 
 run "rejects_invalid_stig_lockout_attempts" {
-  command = plan
+  command   = plan
+  state_key = "rejects_invalid_stig_lockout_attempts"
 
   providers = {
     google              = google
@@ -1606,7 +1635,8 @@ run "rejects_invalid_stig_lockout_attempts" {
 }
 
 run "rejects_invalid_stig_lockout_time" {
-  command = plan
+  command   = plan
+  state_key = "rejects_invalid_stig_lockout_time"
 
   providers = {
     google              = google
@@ -1632,7 +1662,8 @@ run "rejects_invalid_stig_lockout_time" {
 }
 
 run "rejects_invalid_ngfw_machine_type" {
-  command = plan
+  command   = plan
+  state_key = "rejects_invalid_ngfw_machine_type"
 
   providers = {
     google              = google
@@ -1656,7 +1687,8 @@ run "rejects_invalid_ngfw_machine_type" {
 }
 
 run "rejects_inline_auth_code_in_byol_license" {
-  command = plan
+  command   = plan
+  state_key = "rejects_inline_auth_code_in_byol_license"
 
   providers = {
     google              = google
@@ -1682,7 +1714,8 @@ run "rejects_inline_auth_code_in_byol_license" {
 }
 
 run "rejects_global_location_in_byol_license" {
-  command = plan
+  command   = plan
+  state_key = "rejects_global_location_in_byol_license"
 
   providers = {
     google              = google
@@ -1709,7 +1742,8 @@ run "rejects_global_location_in_byol_license" {
 }
 
 run "rejects_private_key_payload_in_syslog_ca_secret" {
-  command = plan
+  command   = plan
+  state_key = "rejects_private_key_payload_in_syslog_ca_secret"
 
   override_data {
     target = data.google_secret_manager_regional_secret_version.ngfw_syslog_ca
@@ -1745,7 +1779,8 @@ run "rejects_private_key_payload_in_syslog_ca_secret" {
 }
 
 run "rejects_multiline_payload_in_byol_auth_code_secret" {
-  command = plan
+  command   = plan
+  state_key = "rejects_multiline_payload_in_byol_auth_code_secret"
 
   override_data {
     target = data.google_secret_manager_regional_secret_version.ngfw_auth_code

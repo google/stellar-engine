@@ -12,6 +12,10 @@
 # See the License for the specific language governing permissions and
 # limitations under the License.
 
+test {
+  parallel = true
+}
+
 mock_provider "google" {}
 
 mock_provider "google" {
@@ -84,7 +88,8 @@ variables {
 }
 
 run "default_disabled_creates_no_psa_vpc_sc" {
-  command = plan
+  command   = plan
+  state_key = "default_disabled_creates_no_psa_vpc_sc"
 
   providers = {
     google              = google
@@ -106,7 +111,8 @@ run "default_disabled_creates_no_psa_vpc_sc" {
 }
 
 run "enabled_without_psa_ranges_creates_no_psa_vpc_sc" {
-  command = plan
+  command   = plan
+  state_key = "enabled_without_psa_ranges_creates_no_psa_vpc_sc"
 
   providers = {
     google              = google
@@ -126,7 +132,8 @@ run "enabled_without_psa_ranges_creates_no_psa_vpc_sc" {
 }
 
 run "enabled_attaches_only_to_envs_with_servicenetworking_psa" {
-  command = plan
+  command   = plan
+  state_key = "enabled_attaches_only_to_envs_with_servicenetworking_psa"
 
   providers = {
     google              = google

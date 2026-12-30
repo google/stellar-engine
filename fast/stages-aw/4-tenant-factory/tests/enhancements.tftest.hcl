@@ -12,6 +12,10 @@
 # See the License for the specific language governing permissions and
 # limitations under the License.
 
+test {
+  parallel = true
+}
+
 mock_provider "google" {}
 mock_provider "google-beta" {}
 mock_provider "time" {}
@@ -53,7 +57,8 @@ variables {
 
 # 1a. Automation SA keyless impersonation and WIF IAM bindings plan cleanly.
 run "plan_automation_sa_impersonation_and_wif_iam" {
-  command = plan
+  command   = plan
+  state_key = "plan_automation_sa_impersonation_and_wif_iam"
 
   variables {
     tenants = {
@@ -126,7 +131,8 @@ run "plan_automation_sa_impersonation_and_wif_iam" {
 
 # 1b. Reject non-allowlisted roles on automation.service_accounts.*.iam.
 run "reject_automation_sa_non_allowlisted_role" {
-  command = plan
+  command   = plan
+  state_key = "reject_automation_sa_non_allowlisted_role"
 
   variables {
     tenants = {
@@ -158,7 +164,8 @@ run "reject_automation_sa_non_allowlisted_role" {
 
 # 1c. Reject public or org-wide principals on automation.service_accounts.*.iam.
 run "reject_automation_sa_unsafe_member" {
-  command = plan
+  command   = plan
+  state_key = "reject_automation_sa_unsafe_member"
 
   variables {
     tenants = {
@@ -190,7 +197,8 @@ run "reject_automation_sa_unsafe_member" {
 
 # 2a. external_gate creates stage-owned project shells and reuses them.
 run "plan_external_gate_creates_shells_and_reuses_projects" {
-  command = plan
+  command   = plan
+  state_key = "plan_external_gate_creates_shells_and_reuses_projects"
 
   variables {
     billing_account      = null
@@ -214,7 +222,8 @@ run "plan_external_gate_creates_shells_and_reuses_projects" {
 
 # 2b. billing_enabled = false in external_gate holds project config cleanly.
 run "plan_external_gate_billing_enabled_false_holds_project_config" {
-  command = plan
+  command   = plan
+  state_key = "plan_external_gate_billing_enabled_false_holds_project_config"
 
   variables {
     billing_account      = null
@@ -266,7 +275,8 @@ run "plan_external_gate_billing_enabled_false_holds_project_config" {
 
 # 2d. Reject billing_enabled = false when billing_linkage_mode is managed.
 run "reject_billing_enabled_false_in_managed_mode" {
-  command = plan
+  command   = plan
+  state_key = "reject_billing_enabled_false_in_managed_mode"
 
   variables {
     tenants = {
@@ -289,7 +299,8 @@ run "reject_billing_enabled_false_in_managed_mode" {
 
 # 3a. Enabling aiplatform.googleapis.com skips non-primary lazy Vertex agents.
 run "plan_vertex_ai_auto_skips_lazy_service_agents" {
-  command = plan
+  command   = plan
+  state_key = "plan_vertex_ai_auto_skips_lazy_service_agents"
 
   variables {
     tenants = {
@@ -339,7 +350,8 @@ run "plan_vertex_ai_auto_skips_lazy_service_agents" {
 
 # 3b. Stage-level and per-project service_agents_config.skip_iam merge cleanly.
 run "plan_custom_service_agents_skip_iam_override" {
-  command = plan
+  command   = plan
+  state_key = "plan_custom_service_agents_skip_iam_override"
 
   variables {
     service_agents_config = {
@@ -383,7 +395,8 @@ run "plan_custom_service_agents_skip_iam_override" {
 
 # 3c. Reject unknown service agent name in service_agents_config.skip_iam.
 run "reject_unknown_service_agent_in_skip_iam" {
-  command = plan
+  command   = plan
+  state_key = "reject_unknown_service_agent_in_skip_iam"
 
   variables {
     tenants = {
@@ -408,7 +421,8 @@ run "reject_unknown_service_agent_in_skip_iam" {
 
 # 4a. Opt-in delegated projectIamAdmin defaults to Stage 0 SoD tenant roles.
 run "plan_delegated_project_iam_admin_default_sod_roles" {
-  command = plan
+  command   = plan
+  state_key = "plan_delegated_project_iam_admin_default_sod_roles"
 
   variables {
     custom_roles = {
@@ -470,7 +484,8 @@ run "plan_delegated_project_iam_admin_default_sod_roles" {
 
 # 4b. Opt-in delegated projectIamAdmin accepts explicit safe role allowlist.
 run "plan_delegated_project_iam_admin_custom_allowlist" {
-  command = plan
+  command   = plan
+  state_key = "plan_delegated_project_iam_admin_custom_allowlist"
 
   variables {
     custom_roles = {
@@ -510,7 +525,8 @@ run "plan_delegated_project_iam_admin_custom_allowlist" {
 
 # 4c. Reject delegated_iam_admin_principals when stage capability is off.
 run "reject_delegated_iam_principals_when_disabled" {
-  command = plan
+  command   = plan
+  state_key = "reject_delegated_iam_principals_when_disabled"
 
   variables {
     tenants = {
@@ -532,7 +548,8 @@ run "reject_delegated_iam_principals_when_disabled" {
 
 # 4d. Reject forbidden role in delegated_project_iam_admin even if exempted.
 run "reject_delegated_iam_admin_forbidden_role" {
-  command = plan
+  command   = plan
+  state_key = "reject_delegated_iam_admin_forbidden_role"
 
   variables {
     allowed_privileged_roles = ["roles/owner"]
@@ -549,7 +566,8 @@ run "reject_delegated_iam_admin_forbidden_role" {
 
 # 4e. Reject serviceAgent role in delegated_project_iam_admin.
 run "reject_delegated_iam_admin_service_agent_role" {
-  command = plan
+  command   = plan
+  state_key = "reject_delegated_iam_admin_service_agent_role"
 
   variables {
     delegated_project_iam_admin = {
@@ -565,7 +583,8 @@ run "reject_delegated_iam_admin_service_agent_role" {
 
 # 4f. Reject delegated_project_iam_admin enabled with zero resolved roles.
 run "reject_delegated_iam_admin_enabled_without_roles" {
-  command = plan
+  command   = plan
+  state_key = "reject_delegated_iam_admin_enabled_without_roles"
 
   variables {
     delegated_project_iam_admin = {
@@ -580,7 +599,8 @@ run "reject_delegated_iam_admin_enabled_without_roles" {
 
 # 4g. Reject public principal in delegated_iam_admin_principals.
 run "reject_delegated_iam_admin_public_principal" {
-  command = plan
+  command   = plan
+  state_key = "reject_delegated_iam_admin_public_principal"
 
   variables {
     delegated_project_iam_admin = {
@@ -606,7 +626,8 @@ run "reject_delegated_iam_admin_public_principal" {
 
 # 5a. Opt-in per-tenant logging provisions CMEK bucket, SIEM topic, and sinks.
 run "plan_tenant_logging_bucket_and_siem_pubsub" {
-  command = plan
+  command   = plan
+  state_key = "plan_tenant_logging_bucket_and_siem_pubsub"
 
   override_data {
     target = data.google_logging_project_settings.tenant_logging["se-prod-audit-logs-0"]
@@ -681,7 +702,8 @@ run "plan_tenant_logging_bucket_and_siem_pubsub" {
 
 # 5b. Logging stays completely off by default or when enabled = false.
 run "plan_tenant_logging_disabled_creates_zero_resources" {
-  command = plan
+  command   = plan
+  state_key = "plan_tenant_logging_disabled_creates_zero_resources"
 
   variables {
     tenants = {
@@ -712,7 +734,8 @@ run "plan_tenant_logging_disabled_creates_zero_resources" {
 
 # 5c. Reject global logging location.
 run "reject_tenant_logging_global_location" {
-  command = plan
+  command   = plan
+  state_key = "reject_tenant_logging_global_location"
 
   variables {
     tenants = {
@@ -738,7 +761,8 @@ run "reject_tenant_logging_global_location" {
 
 # 5d. Reject enabled tenant logging without any CMEK key.
 run "reject_tenant_logging_without_cmek" {
-  command = plan
+  command   = plan
+  state_key = "reject_tenant_logging_without_cmek"
 
   variables {
     automation = {
@@ -766,7 +790,8 @@ run "reject_tenant_logging_without_cmek" {
 
 # 5e. Reject public subscriber on tenant SIEM Pub/Sub topic.
 run "reject_tenant_logging_public_siem_subscriber" {
-  command = plan
+  command   = plan
+  state_key = "reject_tenant_logging_public_siem_subscriber"
 
   variables {
     tenants = {
@@ -795,7 +820,8 @@ run "reject_tenant_logging_public_siem_subscriber" {
 
 # 5f. Reject duplicate logging bucket names in the same project and location.
 run "reject_duplicate_tenant_log_bucket_names" {
-  command = plan
+  command   = plan
+  state_key = "reject_duplicate_tenant_log_bucket_names"
 
   variables {
     tenants = {
@@ -833,7 +859,8 @@ run "reject_duplicate_tenant_log_bucket_names" {
 
 # 6. YAML manifest exercises all new Stage 4 capabilities end to end.
 run "plan_yaml_all_enhancements_end_to_end" {
-  command = plan
+  command   = plan
+  state_key = "plan_yaml_all_enhancements_end_to_end"
 
   override_data {
     target = data.google_logging_project_settings.tenant_logging["se-prod-audit-logs-0"]

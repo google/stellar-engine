@@ -12,6 +12,10 @@
 # See the License for the specific language governing permissions and
 # limitations under the License.
 
+test {
+  parallel = true
+}
+
 mock_provider "google" {}
 mock_provider "google-beta" {}
 
@@ -78,7 +82,8 @@ variables {
 }
 
 run "disabled_by_default_plans_no_folder_org_policies" {
-  command = plan
+  command   = plan
+  state_key = "disabled_by_default_plans_no_folder_org_policies"
 
   providers = {
     google              = google
@@ -110,7 +115,8 @@ run "disabled_by_default_plans_no_folder_org_policies" {
 }
 
 run "env_folder_factory_attaches_policies" {
-  command = plan
+  command   = plan
+  state_key = "env_folder_factory_attaches_policies"
 
   providers = {
     google              = google
@@ -154,7 +160,8 @@ run "env_folder_factory_attaches_policies" {
 }
 
 run "tenant_folder_factory_attaches_matching_tenant_only" {
-  command = plan
+  command   = plan
+  state_key = "tenant_folder_factory_attaches_matching_tenant_only"
 
   providers = {
     google              = google
@@ -191,7 +198,8 @@ run "tenant_folder_factory_attaches_matching_tenant_only" {
 }
 
 run "tenant_inline_org_policies_apply_to_every_env_folder" {
-  command = plan
+  command   = plan
+  state_key = "tenant_inline_org_policies_apply_to_every_env_folder"
 
   providers = {
     google              = google
@@ -248,7 +256,8 @@ run "tenant_inline_org_policies_apply_to_every_env_folder" {
 }
 
 run "folder_mode_keeps_folder_scoped_factories" {
-  command = plan
+  command   = plan
+  state_key = "folder_mode_keeps_folder_scoped_factories"
 
   providers = {
     google              = google
@@ -285,7 +294,8 @@ run "folder_mode_keeps_folder_scoped_factories" {
 }
 
 run "invalid_factory_path_rejected" {
-  command = plan
+  command   = plan
+  state_key = "invalid_factory_path_rejected"
 
   providers = {
     google              = google
@@ -306,7 +316,8 @@ run "invalid_factory_path_rejected" {
 }
 
 run "unknown_folder_subdirectory_rejected" {
-  command = plan
+  command   = plan
+  state_key = "unknown_folder_subdirectory_rejected"
 
   providers = {
     google              = google
@@ -327,7 +338,8 @@ run "unknown_folder_subdirectory_rejected" {
 }
 
 run "aw_internal_constraint_in_factory_rejected" {
-  command = plan
+  command   = plan
+  state_key = "aw_internal_constraint_in_factory_rejected"
 
   providers = {
     google              = google
@@ -348,7 +360,8 @@ run "aw_internal_constraint_in_factory_rejected" {
 }
 
 run "aw_internal_constraint_inline_rejected" {
-  command = plan
+  command   = plan
+  state_key = "aw_internal_constraint_inline_rejected"
 
   providers = {
     google              = google
@@ -376,7 +389,8 @@ run "aw_internal_constraint_inline_rejected" {
 }
 
 run "ineligible_dry_run_constraint_rejected" {
-  command = plan
+  command   = plan
+  state_key = "ineligible_dry_run_constraint_rejected"
 
   providers = {
     google              = google
@@ -397,7 +411,8 @@ run "ineligible_dry_run_constraint_rejected" {
 }
 
 run "placeholder_in_factory_rejected" {
-  command = plan
+  command   = plan
+  state_key = "placeholder_in_factory_rejected"
 
   providers = {
     google              = google
@@ -418,7 +433,8 @@ run "placeholder_in_factory_rejected" {
 }
 
 run "placeholder_inline_rejected" {
-  command = plan
+  command   = plan
+  state_key = "placeholder_inline_rejected"
 
   providers = {
     google              = google
@@ -446,7 +462,8 @@ run "placeholder_inline_rejected" {
 }
 
 run "explicit_null_factory_and_tenant_policies_plan_zero" {
-  command = plan
+  command   = plan
+  state_key = "explicit_null_factory_and_tenant_policies_plan_zero"
 
   providers = {
     google              = google
@@ -497,7 +514,8 @@ run "explicit_null_factory_and_tenant_policies_plan_zero" {
 }
 
 run "explicit_null_tenant_org_policies_with_factory_enabled" {
-  command = plan
+  command   = plan
+  state_key = "explicit_null_tenant_org_policies_with_factory_enabled"
 
   providers = {
     google              = google
@@ -544,7 +562,8 @@ run "explicit_null_tenant_org_policies_with_factory_enabled" {
 }
 
 run "empty_env_factory_path_rejected" {
-  command = plan
+  command   = plan
+  state_key = "empty_env_factory_path_rejected"
 
   providers = {
     google              = google
@@ -565,7 +584,8 @@ run "empty_env_factory_path_rejected" {
 }
 
 run "empty_tenant_factory_path_rejected" {
-  command = plan
+  command   = plan
+  state_key = "empty_tenant_factory_path_rejected"
 
   providers = {
     google              = google
@@ -586,7 +606,8 @@ run "empty_tenant_factory_path_rejected" {
 }
 
 run "whitespace_env_factory_path_rejected" {
-  command = plan
+  command   = plan
+  state_key = "whitespace_env_factory_path_rejected"
 
   providers = {
     google              = google
@@ -607,7 +628,8 @@ run "whitespace_env_factory_path_rejected" {
 }
 
 run "malformed_yaml_factory_rejected" {
-  command = plan
+  command   = plan
+  state_key = "malformed_yaml_factory_rejected"
 
   providers = {
     google              = google
@@ -628,7 +650,8 @@ run "malformed_yaml_factory_rejected" {
 }
 
 run "comment_only_yaml_factory_rejected" {
-  command = plan
+  command   = plan
+  state_key = "comment_only_yaml_factory_rejected"
 
   providers = {
     google              = google
@@ -649,7 +672,8 @@ run "comment_only_yaml_factory_rejected" {
 }
 
 run "non_map_yaml_factory_rejected" {
-  command = plan
+  command   = plan
+  state_key = "non_map_yaml_factory_rejected"
 
   providers = {
     google              = google
@@ -670,7 +694,8 @@ run "non_map_yaml_factory_rejected" {
 }
 
 run "unexpected_factory_file_rejected" {
-  command = plan
+  command   = plan
+  state_key = "unexpected_factory_file_rejected"
 
   providers = {
     google              = google
@@ -700,7 +725,8 @@ run "unexpected_factory_file_rejected" {
 }
 
 run "scalar_constraint_value_rejected" {
-  command = plan
+  command   = plan
+  state_key = "scalar_constraint_value_rejected"
 
   providers = {
     google              = google
@@ -721,7 +747,8 @@ run "scalar_constraint_value_rejected" {
 }
 
 run "null_rules_yaml_factory_rejected" {
-  command = plan
+  command   = plan
+  state_key = "null_rules_yaml_factory_rejected"
 
   providers = {
     google              = google
@@ -742,7 +769,8 @@ run "null_rules_yaml_factory_rejected" {
 }
 
 run "malformed_managed_dry_run_key_rejected" {
-  command = plan
+  command   = plan
+  state_key = "malformed_managed_dry_run_key_rejected"
 
   providers = {
     google              = google
@@ -763,7 +791,8 @@ run "malformed_managed_dry_run_key_rejected" {
 }
 
 run "compute_data_managed_pack_mixed_kms_rules_accepted" {
-  command = plan
+  command   = plan
+  state_key = "compute_data_managed_pack_mixed_kms_rules_accepted"
 
   providers = {
     google              = google
@@ -816,7 +845,8 @@ run "compute_data_managed_pack_mixed_kms_rules_accepted" {
 # Stage 1 passes each folder factory path to modules/folder, whose plan
 # exposes the rendered rules that the stage outputs only as policy IDs.
 run "folder_module_factory_keeps_mixed_kms_rules" {
-  command = plan
+  command   = plan
+  state_key = "folder_module_factory_keeps_mixed_kms_rules"
 
   module {
     source = "../../../modules/folder"
@@ -859,7 +889,8 @@ run "folder_module_factory_keeps_mixed_kms_rules" {
 }
 
 run "string_rules_yaml_factory_rejected" {
-  command = plan
+  command   = plan
+  state_key = "string_rules_yaml_factory_rejected"
 
   providers = {
     google              = google

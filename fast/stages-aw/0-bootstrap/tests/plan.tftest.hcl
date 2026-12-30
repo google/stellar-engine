@@ -12,6 +12,10 @@
 # See the License for the specific language governing permissions and
 # limitations under the License.
 
+test {
+  parallel = true
+}
+
 mock_provider "google" {}
 mock_provider "google-beta" {}
 mock_provider "local" {}
@@ -40,7 +44,8 @@ variables {
 }
 
 run "default_il5_disables_ssm" {
-  command = plan
+  command   = plan
+  state_key = "default_il5_disables_ssm"
 
   providers = {
     google      = google
@@ -65,7 +70,8 @@ run "default_il5_disables_ssm" {
 }
 
 run "ssm_rejected_in_il4" {
-  command = plan
+  command   = plan
+  state_key = "ssm_rejected_in_il4"
 
   providers = {
     google      = google
@@ -92,7 +98,8 @@ run "ssm_rejected_in_il4" {
 }
 
 run "ssm_rejected_in_il5" {
-  command = plan
+  command   = plan
+  state_key = "ssm_rejected_in_il5"
 
   providers = {
     google      = google
@@ -119,7 +126,8 @@ run "ssm_rejected_in_il5" {
 }
 
 run "ssm_enabled_in_fedramp_high" {
-  command = plan
+  command   = plan
+  state_key = "ssm_enabled_in_fedramp_high"
 
   providers = {
     google      = google

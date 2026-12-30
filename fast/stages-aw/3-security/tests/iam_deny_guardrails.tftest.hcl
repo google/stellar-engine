@@ -12,6 +12,10 @@
 # See the License for the specific language governing permissions and
 # limitations under the License.
 
+test {
+  parallel = true
+}
+
 mock_provider "google" {}
 
 mock_provider "google" {
@@ -68,7 +72,8 @@ variables {
 }
 
 run "disabled_by_default" {
-  command = plan
+  command   = plan
+  state_key = "disabled_by_default"
 
   providers = {
     google              = google
@@ -86,7 +91,8 @@ run "disabled_by_default" {
 }
 
 run "enabled_defaults_to_organization_parent" {
-  command = plan
+  command   = plan
+  state_key = "enabled_defaults_to_organization_parent"
 
   providers = {
     google              = google
@@ -141,7 +147,8 @@ run "enabled_defaults_to_organization_parent" {
 }
 
 run "enabled_supports_folder_parent_override" {
-  command = plan
+  command   = plan
+  state_key = "enabled_supports_folder_parent_override"
 
   providers = {
     google              = google
@@ -172,7 +179,8 @@ run "enabled_supports_folder_parent_override" {
 }
 
 run "enabled_auto_exempts_service_accounts_security" {
-  command = plan
+  command   = plan
+  state_key = "enabled_auto_exempts_service_accounts_security"
 
   providers = {
     google              = google
@@ -211,7 +219,8 @@ run "enabled_auto_exempts_service_accounts_security" {
 }
 
 run "rejects_empty_exception_principals_when_enabled" {
-  command = plan
+  command   = plan
+  state_key = "rejects_empty_exception_principals_when_enabled"
 
   providers = {
     google              = google
@@ -235,7 +244,8 @@ run "rejects_empty_exception_principals_when_enabled" {
 }
 
 run "rejects_invalid_parent_format" {
-  command = plan
+  command   = plan
+  state_key = "rejects_invalid_parent_format"
 
   providers = {
     google              = google
@@ -262,7 +272,8 @@ run "rejects_invalid_parent_format" {
 }
 
 run "rejects_non_v2_exception_principal" {
-  command = plan
+  command   = plan
+  state_key = "rejects_non_v2_exception_principal"
 
   providers = {
     google              = google
@@ -286,7 +297,8 @@ run "rejects_non_v2_exception_principal" {
 }
 
 run "deduplicates_manual_security_sa_exception_principal" {
-  command = plan
+  command   = plan
+  state_key = "deduplicates_manual_security_sa_exception_principal"
 
   providers = {
     google              = google
@@ -317,7 +329,8 @@ run "deduplicates_manual_security_sa_exception_principal" {
 }
 
 run "rejects_whitespace_only_security_sa_without_exceptions" {
-  command = plan
+  command   = plan
+  state_key = "rejects_whitespace_only_security_sa_without_exceptions"
 
   providers = {
     google              = google

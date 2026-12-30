@@ -12,6 +12,10 @@
 # See the License for the specific language governing permissions and
 # limitations under the License.
 
+test {
+  parallel = true
+}
+
 mock_provider "google" {
   mock_resource "google_assured_workloads_workload" {
     defaults = {
@@ -59,7 +63,8 @@ variables {
 }
 
 run "il5_folder_mode_excludes_aw_managed_baseline_policies" {
-  command = plan
+  command   = plan
+  state_key = "il5_folder_mode_excludes_aw_managed_baseline_policies"
 
   providers = {
     google      = google
@@ -116,7 +121,8 @@ run "il5_folder_mode_excludes_aw_managed_baseline_policies" {
 }
 
 run "il4_folder_mode_excludes_il4_aw_managed_policies" {
-  command = plan
+  command   = plan
+  state_key = "il4_folder_mode_excludes_il4_aw_managed_policies"
 
   providers = {
     google      = google
@@ -166,7 +172,8 @@ run "il4_folder_mode_excludes_il4_aw_managed_policies" {
 }
 
 run "il2_folder_mode_excludes_il2_aw_managed_policies" {
-  command = plan
+  command   = plan
+  state_key = "il2_folder_mode_excludes_il2_aw_managed_policies"
 
   providers = {
     google      = google
@@ -216,7 +223,8 @@ run "il2_folder_mode_excludes_il2_aw_managed_policies" {
 }
 
 run "fedramp_high_folder_mode_excludes_require_os_login" {
-  command = plan
+  command   = plan
+  state_key = "fedramp_high_folder_mode_excludes_require_os_login"
 
   providers = {
     google      = google
@@ -271,7 +279,8 @@ run "fedramp_high_folder_mode_excludes_require_os_login" {
 }
 
 run "fedramp_moderate_folder_mode_excludes_require_os_login" {
-  command = plan
+  command   = plan
+  state_key = "fedramp_moderate_folder_mode_excludes_require_os_login"
 
   providers = {
     google      = google
@@ -324,7 +333,8 @@ run "fedramp_moderate_folder_mode_excludes_require_os_login" {
 }
 
 run "data_boundary_for_il5_normalizes_to_il5_policies" {
-  command = plan
+  command   = plan
+  state_key = "data_boundary_for_il5_normalizes_to_il5_policies"
 
   providers = {
     google      = google
@@ -369,7 +379,8 @@ run "data_boundary_for_il5_normalizes_to_il5_policies" {
 }
 
 run "unlisted_regime_falls_back_to_default_policies" {
-  command = plan
+  command   = plan
+  state_key = "unlisted_regime_falls_back_to_default_policies"
 
   providers = {
     google      = google
@@ -404,7 +415,8 @@ run "unlisted_regime_falls_back_to_default_policies" {
 }
 
 run "unspecified_regime_folder_mode_keeps_baseline_policies" {
-  command = plan
+  command   = plan
+  state_key = "unspecified_regime_folder_mode_keeps_baseline_policies"
 
   providers = {
     google      = google
@@ -450,7 +462,8 @@ run "unspecified_regime_folder_mode_keeps_baseline_policies" {
 }
 
 run "invalid_regime_rejected_by_validation" {
-  command = plan
+  command   = plan
+  state_key = "invalid_regime_rejected_by_validation"
 
   providers = {
     google      = google
@@ -473,7 +486,8 @@ run "invalid_regime_rejected_by_validation" {
 }
 
 run "compute_data_managed_pack_keeps_kms_pqc_tag_condition" {
-  command = plan
+  command   = plan
+  state_key = "compute_data_managed_pack_keeps_kms_pqc_tag_condition"
 
   providers = {
     google      = google
@@ -525,7 +539,8 @@ run "compute_data_managed_pack_keeps_kms_pqc_tag_condition" {
 }
 
 run "compute_data_managed_pack_kms_skipped_on_il5" {
-  command = plan
+  command   = plan
+  state_key = "compute_data_managed_pack_kms_skipped_on_il5"
 
   providers = {
     google      = google
@@ -562,7 +577,8 @@ run "compute_data_managed_pack_kms_skipped_on_il5" {
 }
 
 run "unreplaced_pack_placeholder_rejected" {
-  command = plan
+  command   = plan
+  state_key = "unreplaced_pack_placeholder_rejected"
 
   providers = {
     google      = google
