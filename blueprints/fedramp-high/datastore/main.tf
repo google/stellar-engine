@@ -151,40 +151,14 @@ module "firestore" {
     kms_key_name    = var.kms_key_name
   }
   backup_schedule = var.backup_schedule
-  indexes         = {}
+  indexes         = local.indexes
   depends_on = [
     google_project_service.apis,
     google_kms_crypto_key_iam_member.firestore_cmek,
   ]
 }
 
-# Managed here until upstream CFF modules/firestore wires api_scope and query_scope (#659).
-resource "google_firestore_index" "firestore_indexes" {
-  for_each    = local.indexes
-  project     = var.main_project_id
-  database    = var.database_create ? module.firestore.firestore_database.name : var.database_name
-  collection  = each.value.collection
-  api_scope   = each.value.api_scope
-  query_scope = each.value.query_scope
-
-  dynamic "fields" {
-    for_each = each.value.fields
-    content {
-      field_path   = fields.value.field_path
-      order        = fields.value.order
-      array_config = fields.value.array_config
-      dynamic "vector_config" {
-        for_each = fields.value.vector_config == null ? [] : [""]
-        content {
-          dimension = fields.value.vector_config.dimension
-          dynamic "flat" {
-            for_each = coalesce(fields.value.vector_config.flat, false) ? [""] : []
-            content {}
-          }
-        }
-      }
-    }
-  }
-
-  depends_on = [google_project_service.apis]
+moved {
+  from = google_firestore_index.firestore_indexes
+  to   = module.firestore.google_firestore_index.firestore_indexes
 }
